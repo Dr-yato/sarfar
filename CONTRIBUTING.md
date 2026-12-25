@@ -108,6 +108,7 @@ cargo run --release -p sarfar-bench -- --baseline /path/to/earlier/sarfar --pyth
 With either, everything is checked first as before, and then for each program SARFAR, the baseline, Rust, and Python take turns, one run each, so that a busy moment on the machine falls on all of them. The results file records both versions, and a wrong or failed run of any of them stops the suite. Without them the run is what it was: SARFAR's runs, then Rust's.
 
 - Published numbers come only from a results file committed under `bench/results/`, and each says which version and commit it measured. `docs/benchmarks.md`, the README, and any other document quote only those, with the file they come from; the tables come from `sarfar-bench --render`. Never a number from an uncommitted run or from memory.
+- `bench/limits.py OLD NEW` times the same programs under limits and with an audit log, and writes its own results file.
 - A program, its size, or its checksum is part of the suite: change the SARFAR, Rust, and Python versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
 
 ## Changing the interpreter
@@ -120,6 +121,8 @@ python3 scripts/fuzz_runs.py OLD NEW       # random programs, for as long as `--
 ```
 
 Both print each difference and exit with 1 when there is one. A change that means to move a number says so in the pull request and in `docs/roadmap.md`.
+
+Memory is counted by an estimate that must never be below the count of the program's values (v0.84, `interpreter/budget.rs`): whatever makes a value, or room for one, adds it to the estimate at once, and only what is certainly gone is taken off. A debug build compares the two as it runs and panics when that is broken, so run the tests in one. A change to when the memory is counted, and not to what counts, passes both scripts with `--peaks-may-differ`; one that sees something earlier than before, with `--earlier-memory-stops` too.
 
 ## Rules that keep the tree honest
 

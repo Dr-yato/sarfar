@@ -304,8 +304,10 @@ fn reading_a_variable_costs_the_same_inside_many_blocks() {
         }
         main_of(&body)
     };
-    let flat = ns_per_step(&program(0), &RunOptions::default(), 200_000, 1_200_000);
-    let nested = ns_per_step(&program(400), &RunOptions::default(), 200_000, 1_200_000);
+    // Enough steps that one pause of a busy machine is little for each
+    // (v0.84: a step takes about 15 ns).
+    let flat = ns_per_step(&program(0), &RunOptions::default(), 200_000, 8_200_000);
+    let nested = ns_per_step(&program(400), &RunOptions::default(), 200_000, 8_200_000);
     same_cost("400 blocks", flat, nested, 8.0);
 }
 

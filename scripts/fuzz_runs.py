@@ -10,7 +10,8 @@ compare_runs.py compares the programs of the repository; this script makes
 its own. Each is well typed, ends (its loops and recursions are bounded), and
 is made at random from a seed: numbers, texts, amounts, arrays, tuples,
 structs, enums, maps, and sets; every form of loop, with `break`, `continue`,
-`return`, and `?` out of nested blocks; names that shadow others; patterns
+`return`, and `?` out of nested blocks, and loops over a copy of what their
+body changes; names that shadow others; patterns
 with guards, alternatives that bind in another order, ranges, and `@`;
 closures that copy, take, and change what is outside; loans of variables and
 of parts of them, lent on through calls; methods, `dyn` calls, constants,
@@ -22,8 +23,9 @@ A program runs on both binaries as in compare_runs.py, whose normalisation
 and comparison this script uses: plain, in JSON, with an audit log, under
 --strict, with --max-steps and --max-memory at --limits limits each (default
 6) spread over the program's own steps and peak, with both, and with a
-recursion limit of 50. Every byte of what they print, their exit codes, and
-their audit logs must be equal.
+recursion limit of 50. --limits 0 compares only runs that count nothing, which
+take other paths than the rest (v0.84), and so many more programs. Every byte
+of what they print, their exit codes, and their audit logs must be equal.
 
 The same seed makes the same programs. Program I of a seed is made again,
 alone, with --only I. --keep DIR leaves every program there. --unchecked N
@@ -384,6 +386,10 @@ class Gen:
     def build(self, ty, depth):
         """An operator, or a built-in that gives a `ty`."""
         sub = lambda part: self.expr(part, depth + 1)
+        if self.chance(0.25):
+            made = self.reader(ty, sub)
+            if made:
+                return made
         if ty == INT:
             pick = self.rng.randrange(14)
             if pick < 4:
@@ -445,6 +451,67 @@ class Gen:
             return f"({sub(FLOAT)} {self.pick(['+', '-', '*'])} {self.pick(['1.5', '0.5', sub(FLOAT)])})"
         if ty[0] in ("array", "option"):
             return self.higher(ty, depth)
+        return None
+
+    def reader(self, ty, sub):
+        """A built-in that only reads its arguments, most of them parts of a
+        variable (v0.84: they are read where they are)."""
+        text = lambda: self.read(STR) or sub(STR)
+        some = lambda: self.pick(['"a"', '"b"', '","', '"é"', '"ey"', '"w"', sub(STR)])
+        elem = self.scalar()
+        key = lambda: self.pick([INT, STR])
+
+        def method(value, make):
+            kind = key()
+            return self.over(("map", kind, value), lambda m: make(m, sub(kind)))
+
+        if ty == INT:
+            return self.pick([
+                lambda: f"parse_int({text()}).unwrap_or({sub(INT)})",
+                lambda: f"find({text()}, {some()}).unwrap_or(-1)",
+                lambda: f"len(split({text()}, {self.pick(['","', '" "', '"a"', '"ey"'])}))",
+                lambda: f"abs({sub(INT)} / 2)",
+                lambda: method(INT, lambda m, k: f"{m}.get({k}).unwrap_or({sub(INT)})"),
+                lambda: method(INT, lambda m, k: f"{m}.len()"),
+                lambda: self.over(("set", INT), lambda s: f"{s}.len()"),
+                lambda: self.over(("array", STR), lambda xs: f"len(join({xs}, {some()}))"),
+            ])()
+        if ty == BOOL:
+            return self.pick([
+                lambda: f"{self.pick(['contains', 'starts_with', 'ends_with'])}({text()}, {some()})",
+                lambda: self.over(("array", elem), lambda xs: f"contains({xs}, {sub(elem)})"),
+                lambda: method(elem, lambda m, k: f"{m}.has({k})"),
+                lambda: self.over(("set", INT), lambda s: f"{s}.has({sub(INT)})"),
+                lambda: f"({text()} {self.pick(['==', '!=', '<', '>='])} {some()})",
+            ])()
+        if ty == STR:
+            return self.pick([
+                lambda: f"{self.pick(['lower', 'upper', 'trim', 'trim_start', 'trim_end'])}({text()})",
+                lambda: f'replace({text()}, {self.pick([chr(34) + "a" + chr(34), chr(34) + "ey" + chr(34)])}, {some()})',
+                lambda: self.over(("array", STR), lambda xs: f"join({xs}, {some()})"),
+                lambda: method(STR, lambda m, k: f"{m}.get({k}).unwrap_or({sub(STR)})"),
+                lambda: f"slice({text()} + \"abc\", 0, {self.pick(['0', '1', '3'])})",
+            ])()
+        if ty == DEC:
+            return self.pick([
+                lambda: f"round_to({sub(DEC)}, {self.pick(['0', '1', '2'])})",
+                lambda: f"amount({sub(MONEY)})",
+                lambda: f"to_decimal({sub(INT)} % 1000)",
+                lambda: f"parse_decimal({text()}).unwrap_or({sub(DEC)})",
+            ])()
+        if ty == MONEY:
+            zero = f'money(0d, "{CURRENCY}")'
+            return self.pick([
+                lambda: f'money(round_to({sub(DEC)}, 2), "{CURRENCY}")',
+                lambda: f"mul({sub(MONEY)}, {self.pick(['0.5d', '1.21d', '3'])}, Rounding.{self.pick(['HalfUp', 'HalfEven', 'Down'])})",
+                lambda: self.over(("array", MONEY), lambda xs: f"sum({xs}, {zero})"),
+            ])()
+        if ty == ("array", STR) and self.chance(0.6):
+            return f"split({text()}, {self.pick([chr(34) + ',' + chr(34), chr(34) + 'ey' + chr(34)])})"
+        if ty[0] == "array" and ty[1] in (INT, STR):
+            return self.over(("map", ty[1], elem), lambda m: f"{m}.keys()")
+        if ty[0] == "array":
+            return self.over(("map", key(), ty[1]), lambda m: f"{m}.values()")
         return None
 
     def interpolated(self, depth):
@@ -762,7 +829,7 @@ class Gen:
         if size > 1:
             makers += [self.branch] * 3 + [self.for_loop] * 4 + [self.while_loop, self.repeat]
             makers += [self.nested] * 2 + [self.match] * 3 + [self.let_closure, self.borrow, self.order]
-            makers += [self.worked_out] * 2 + [self.through_json]
+            makers += [self.worked_out] * 2 + [self.through_json, self.grid]
         if self.loops or (self.ret and not self.main):
             makers += [self.jump] * 2
         for _ in range(6):
@@ -927,6 +994,10 @@ class Gen:
     def for_loop(self, size):
         if self.loops > 2:
             return None
+        if self.chance(0.2):
+            made = self.changed_loop(size)
+            if made:
+                return made
         name = self.new_name()
         roll = self.rng.random()
         if roll < 0.3:
@@ -966,6 +1037,59 @@ class Gen:
             head = head[: -len(name)] + f"({', '.join(p.name for p in parts)})"
             return [self.loop(f"{head} in {text}", size, names + parts)]
         return [self.loop(f"{head} in {text}", size, [*names, Var(name, elem)])]
+
+    def changed_loop(self, size):
+        """A loop over a copy of a place, whose body changes the place: the
+        loop must not see it (v0.84: a loop that only reads makes no copy)."""
+        elem = self.type(1)
+        key = self.pick([INT, STR])
+        kinds = [("array", elem), ("array", INT), ("map", key, elem), ("set", INT)]
+        found = [(p, kind) for kind in kinds for p in self.places(kind, True, 0, True)]
+        if self.closure:
+            found = [(p, k) for p, k in found if self.changing or p[1].level == self.level]
+        if not found:
+            return None
+        (text, var, bare), kind = self.pick(found)
+        self.touch(var, True)
+        new = lambda ty: self.literal(ty, 3)
+        name = self.new_name()
+        names = [Var(name, kind[1])]
+        head = name
+        if kind[0] == "array":
+            least = max(var.least, 1) if bare else self.rng.randint(1, 3)
+            whole = "[" + ", ".join(new(kind[1]) for _ in range(least)) + "]"
+            writes = [
+                Stmt(f"if len({text}) < 12 {{", [Stmt(f"push(&mut {text}, {new(kind[1])})")], "}"),
+                Stmt(f"reverse(&mut {text})"),
+                Stmt(f"{text} = {whole}"),
+                Stmt(f"for part in &mut {text} {{", [Stmt(f"part = {new(kind[1])}")], "}"),
+            ]
+            if bare and var.least:
+                writes.append(Stmt(f"{text}[{self.rng.randrange(var.least)}] = {new(kind[1])}"))
+            if self.chance(0.4):
+                index = self.new_name((name,))
+                names.insert(0, Var(index, INT))
+                head = f"{index}, {name}"
+        elif kind[0] == "map":
+            first = new(key)
+            writes = [
+                Stmt(f"{text}.insert({first}, {new(elem)})"),
+                Stmt(f"{text}.remove({first})"),
+                Stmt(f"{text} = {self.literal(kind, 1)}"),
+            ]
+            if self.chance(0.6):
+                value = self.new_name((name,))
+                names.append(Var(value, elem))
+                head = f"{name}, {value}"
+        else:
+            writes = [Stmt(f"{text}.insert({new(INT)})"), Stmt(f"{text} = {self.literal(kind, 1)}")]
+        writes = self.rng.sample(writes, self.rng.randint(1, 2))
+        early = self.rng.randint(0, len(writes))
+        made = self.loop(f"for {head} in clone({text})", size, names, writes[:early])
+        if not var.moved and self.chance(0.7):
+            shown_too = f"echo(clone({names[-1].name}))" if names[-1].moved is False else "echo(0)"
+            made.parts[1] += [*writes[early:], Stmt(shown_too)]
+        return [made]
 
     def held_loop(self, head, size, names, var, change):
         self.keep(var, "&mut" if change else "&")
@@ -1102,6 +1226,45 @@ class Gen:
         name = done[0][0][0]
         head = f"echo(map({text.replace('&mut ', '&')}, fn({name}: {shown(elem)}) -> int {{"
         return [Stmt(head, [*body, Stmt(tail(last))], "}))")]
+
+    def grid(self, size):
+        """A block with a list of lists of pairs, whose parts are read, lent,
+        and written by places of several indexes, some of them worked out."""
+        elem = self.pick([INT, STR, ("tuple", INT, STR)])
+        name = self.new_name()
+        self.scopes.append({})
+        self.declare(Var(name, ("fn", (), INT))).hidden = 1  # not for others
+
+        def index(room):
+            if self.chance(0.5):
+                return f"wrap({self.expr(INT, 3)}, {room})"
+            return self.pick([self.index(room), str(self.rng.randrange(room)), "0 + 1", "2 - 1"])
+
+        new = lambda: self.literal(elem, 3)
+        cell = lambda: f"({self.number()}, [{new()}, {new()}])"
+        rows = ", ".join("[" + ", ".join(cell() for _ in range(3)) + "]" for _ in range(2))
+        body = [Stmt(f"mut {name} := [{rows}]")]
+        for _ in range(self.rng.randint(2, 5)):
+            pair = f"{name}[{index(2)}][{index(3)}]"
+            part = f"{pair}.1[{index(2)}]"
+            body.append(
+                self.pick(
+                    [
+                        Stmt(f"echo(clone({part}))"),
+                        Stmt(f"echo(len({pair}.1) + {pair}.0)"),
+                        Stmt(f"echo(contains({pair}.1, clone({part})))"),
+                        Stmt(f"{part} = {new()}"),
+                        Stmt(f"{pair}.0 = {pair}.0 + 1"),
+                        Stmt(f"push(&mut {pair}.1, {new()})"),
+                        Stmt(f"for part in &{pair}.1 {{", [Stmt("echo(clone(part))")], "}"),
+                        Stmt(f"for part in &mut {pair}.1 {{", [Stmt(f"part = {new()}")], "}"),
+                        Stmt(f"for part in clone({pair}.1) {{", [Stmt(f"{part} = part")], "}"),
+                    ]
+                )
+            )
+        body.append(Stmt(f"echo({name})"))
+        self.scopes.pop()
+        return [Stmt("{", body, "}")]
 
     def borrow(self, size):
         """A block with a loan in a variable."""
@@ -1432,6 +1595,12 @@ def limits_of(rng, end, count):
 def run_modes(rng, end, count):
     """The modes a program is compared in."""
     stopped = end["diagnostic"] in ("SFR-E0064", "SFR-E0109")
+    if count == 0:
+        if stopped:
+            return []
+        # A call made without a frame counts as one: a low limit meets it.
+        env = {"SARFAR_RECURSION_LIMIT": str(rng.randint(1, 12))}
+        return [Mode("run", "run"), Mode("run, a low recursion limit, no other", "run", env=env)]
     modes = []
     if not stopped:
         modes += [
@@ -1451,7 +1620,9 @@ def run_modes(rng, end, count):
 class Fuzz:
     def __init__(self, args, old, new):
         self.args = args
-        self.runner = Runner(old, new, args.timeout)
+        self.runner = Runner(
+            old, new, args.timeout, args.peaks_may_differ, args.earlier_memory_stops
+        )
         self.runner.shown = compare_runs.MAX_SHOWN  # this script prints its own
         self.lock = threading.Lock()
         self.states = Counter()
@@ -1553,7 +1724,13 @@ class Fuzz:
                 )
                 for n in evenly(max(end["memory_peak"], 1), 25)
             ]
-            quiet = Runner(self.runner.old, self.runner.new, self.args.timeout)
+            quiet = Runner(
+                self.runner.old,
+                self.runner.new,
+                self.args.timeout,
+                self.args.peaks_may_differ,
+                self.args.earlier_memory_stops,
+            )
             quiet.shown = compare_runs.MAX_SHOWN
             for each in tries:
                 quiet.compare(program, each)
@@ -1686,15 +1863,21 @@ def main():
     size.add_argument("--time", type=float, metavar="S", help="make programs for S seconds")
     size.add_argument("--only", type=int, metavar="I", help="only program I of the seed")
     parser.add_argument("--jobs", type=int, default=3, metavar="N", help="threads; default 3")
-    parser.add_argument("--limits", type=int, default=6, metavar="N", help="limits of each kind; default 6")
+    parser.add_argument("--limits", type=int, default=6, metavar="N", help="limits of each kind; default 6; 0 for runs without any alone")
     parser.add_argument("--timeout", type=float, default=20, metavar="S", help="seconds for one run")
     parser.add_argument("--shrink", type=float, default=90, metavar="S", help="seconds to make one smaller")
     parser.add_argument("--show", type=int, default=3, metavar="N", help="differences to print; default 3")
     parser.add_argument("--unchecked", type=int, default=0, metavar="N", help="print N that do not check")
     parser.add_argument("--keep", metavar="DIR", help="leave the programs in DIR (made; must not exist)")
+    parser.add_argument(
+        "--peaks-may-differ", action="store_true", help="as for compare_runs.py"
+    )
+    parser.add_argument(
+        "--earlier-memory-stops", action="store_true", help="as for compare_runs.py"
+    )
     args = parser.parse_args()
-    if args.jobs < 1 or args.timeout <= 0 or args.limits < 1:
-        parser.error("--jobs, --timeout, and --limits must be more than 0")
+    if args.jobs < 1 or args.timeout <= 0 or args.limits < 0:
+        parser.error("--jobs, and --timeout must be more than 0, and --limits not less")
     if args.count is None and args.time is None and args.only is None:
         args.count = 500
     if compare_runs.resource:

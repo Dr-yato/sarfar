@@ -190,6 +190,9 @@ pub(super) enum Op {
         index: Option<Var>,
         after: usize,
         span: Span,
+        /// `for x in &xs` (v0.84): the checker lets nothing in the body
+        /// change `xs`. After `for x in clone(xs)` the body may.
+        lent: bool,
     },
     /// `a..b` or `a..=b` as a value (v0.58): pop the end, then the start,
     /// and push the range.
@@ -419,6 +422,9 @@ pub(super) enum Loop {
         /// when the loop starts, since the map cannot change while it runs.
         /// Each value is lent by its key, and the first name gets the key.
         keys: Option<Vec<std::rc::Rc<MapKey>>>,
+        /// The loop only reads what it walks (v0.84): `for v in &xs` in a
+        /// run that counts no copies (`super::reads`).
+        reads: bool,
     },
     For {
         items: Vec<Value>,
