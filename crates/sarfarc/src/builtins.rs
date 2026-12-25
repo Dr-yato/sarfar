@@ -280,6 +280,23 @@ pub enum Builtin {
     /// a secret from the start. Needs `--allow-env` and `@allow(env...)`
     /// exactly as `env` does.
     EnvSecret,
+    /// Databases (v0.86, `docs/databases.md`). The first argument names a
+    /// database and the second is the SQL, both literals; a value follows for
+    /// each `$1`, `$2`. `db_query(database, sql, ...) -> Result[[T],
+    /// string]`: every row, as a `T`, which the place the result goes names,
+    /// as for `from_json`.
+    DbQuery,
+    /// `db_query_one(...) -> Result[T, string]`: the one row there is.
+    DbQueryOne,
+    /// `db_query_optional(...) -> Result[Option[T], string]`: one row or none.
+    DbQueryOptional,
+    /// `db_execute(...) -> Result[int, string]`: the rows changed.
+    DbExecute,
+    /// The ends of a transaction, for the prelude's `db_transaction` alone:
+    /// their names are no SARFAR names.
+    DbBegin,
+    DbCommit,
+    DbRollback,
     /// Map methods (v0.19), named `Map.name`, which no program can write, so
     /// they are only reached through `m.name(...)`.
     MapInsert,
@@ -415,6 +432,13 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::Mask, "mask", 2, true),
     (Builtin::Redact, "redact", 1, true),
     (Builtin::EnvSecret, "env_secret", 1, true),
+    (Builtin::DbQuery, "db_query", 2, true),
+    (Builtin::DbQueryOne, "db_query_one", 2, true),
+    (Builtin::DbQueryOptional, "db_query_optional", 2, true),
+    (Builtin::DbExecute, "db_execute", 2, true),
+    (Builtin::DbBegin, "<db_begin>", 1, true),
+    (Builtin::DbCommit, "<db_commit>", 1, true),
+    (Builtin::DbRollback, "<db_rollback>", 1, true),
     (Builtin::MapInsert, "Map.insert", 3, false),
     (Builtin::MapRemove, "Map.remove", 2, false),
     (Builtin::MapGet, "Map.get", 2, true),
@@ -458,9 +482,17 @@ impl Builtin {
         TABLE.iter().map(|row| row.0).filter(|b| !b.is_hidden())
     }
 
-    /// The built-ins only the compiler's code names (v0.78).
+    /// The built-ins only the compiler's code (v0.78) and the prelude
+    /// (v0.86) name.
     pub fn is_hidden(self) -> bool {
-        matches!(self, Builtin::EntryInput | Builtin::EntryOutput)
+        matches!(
+            self,
+            Builtin::EntryInput
+                | Builtin::EntryOutput
+                | Builtin::DbBegin
+                | Builtin::DbCommit
+                | Builtin::DbRollback
+        )
     }
 
     pub fn from_name(name: &str) -> Option<Builtin> {
@@ -486,7 +518,19 @@ impl Builtin {
     /// The most arguments a call takes: one more than [`Builtin::arity`]
     /// for a built-in with a second form (v0.70).
     pub fn max_arity(self) -> usize {
+        if self.is_sql() {
+            // A value for each parameter of the SQL.
+            return self.arity() + crate::db::sql::MAX_PARAMETERS;
+        }
         self.arity() + usize::from(EXTRA.contains(&self))
+    }
+
+    /// The built-ins that send a statement to a database (v0.86).
+    pub fn is_sql(self) -> bool {
+        matches!(
+            self,
+            Builtin::DbQuery | Builtin::DbQueryOne | Builtin::DbQueryOptional | Builtin::DbExecute
+        )
     }
 
     /// The built-ins of v0.70 whose last argument names a rounding or a

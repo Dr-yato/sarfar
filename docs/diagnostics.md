@@ -65,7 +65,7 @@ error[SFR-E0006]: undefined name `nope`
 | `stdout` | Program output. Empty for `check`, and empty for `run` when the program never started. On a runtime error, bytes already written by `echo` are kept. |
 | `id` | Stable code from the registry below. |
 | `severity` | `error` or `warning`. v0.1 emits `error` only. |
-| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, (v0.52) `capability`, (v0.59) `package`, (v0.74) `contract`, (v0.76) `secret`, (v0.78) `call`: a call of an entry refused for what the caller passed, (v0.79) `limit` and `audit`, or (v0.80) `internal` (`SFR-E0113` only: the worker process ended abnormally). |
+| `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, (v0.52) `capability`, (v0.59) `package`, (v0.74) `contract`, (v0.76) `secret`, (v0.78) `call`: a call of an entry refused for what the caller passed, (v0.79) `limit` and `audit`, (v0.80) `internal` (`SFR-E0113` only: the worker process ended abnormally), or (v0.86) `database`. |
 | `message` | One sentence a person or an agent can show. |
 | `file` | Path as passed to the CLI, or the `path` argument of a `sarfar mcp` tool (`<source>` without one). An imported file's resolved path. |
 | `span` | 1-based line and column. `end` is exclusive. Columns count Unicode scalar values; a tab is one column. Lines end at `\n`, `\r\n`, or a lone `\r`, as the lexer reads them (v0.47 fixed snippets, the formatter, and the language server for lone `\r`). |
@@ -539,6 +539,7 @@ Category `capability`. Reported by `check`, and so before `run` or `test` starts
 - **A redundant declaration.** Two declarations of one kind in one file where one already allows everything the other does: the same directory twice (`"data"` and `"./data/"`), a directory inside another (`"data/cache"` beside `"data"`), or anything beside a bare `@allow(read)`; the same variable twice, or a name beside `@allow(env)`. Variable names are compared as written here, on every platform. The diagnostic points at the one that adds nothing.
 - **A directory that leaves the program.** The directory is relative to the program's directory and may not leave it: an absolute path (`"/etc"`), a `..` (`"../"`, `"a/../b"`), or an empty string is this error, pointing at the string. Write `"."` for the program's directory itself.
 - **Under `--strict`** (v0.79), every call of `read_file`, `write_file`, `env`, `args`, and `read_line` needs a declaration in its own file, whether or not the program declares anything else: `args()` needs `@allow(args)` and `read_line()` `@allow(stdin)`, which take no directory or name (`@allow(args: "x")` is this error; write `@allow(args)`). The fix names the declaration and says it is `--strict` that asks for it. Without `--strict` neither needs a declaration, and one that no call needs is unused, as any.
+- **A database** (v0.86). `db_query`, `db_query_one`, `db_query_optional`, `db_execute`, and `db_transaction` need `@allow(db_read: "NAME")` or `@allow(db_write: "NAME")` with the name they use, in the same file, whatever else the program declares and with or without `--strict`. `db_execute`, and a query whose SQL begins with `insert`, `update`, `delete`, or `merge`, need `db_write`, which includes reading. `@allow(db_read)` without a name, or with one that is not a letter followed by letters, digits, and `_`, is this error, and so are both declarations for one name. An imported file's `db_read` is covered by either, its `db_write` by `db_write` only.
 - **A name no platform allows** (v0.67). The name in `@allow(env: "...")` may not be empty, or hold `=` or a NUL character. It is a name, not a path: `/` and `..` mean nothing in it.
 
 A malformed declaration, such as `@allow(net)`, `@allow(read, write)`, or `@allow(read: data)`, is a syntax error (`SFR-E0005`), and so is an `@allow` inside a block.
@@ -551,6 +552,7 @@ Category `capability`. Reported by `run`, `test`, and the `sarfar_run` and `sarf
 - `@allow(read: "data/")` needs a grant that covers the directory: `--allow-read` without a directory, or `--allow-read=DIR` for `DIR` the directory itself or one that contains it (for `sarfar mcp`, `allow_read: true` or a list with such a directory). The fix names the grant, such as `--allow-read=examples/data`, or `"allow_read": ["examples/data"]` under `sarfar mcp`. The directory is the file's as you typed it, joined with the platform's separator, so on Windows it is `--allow-read=examples\data`, and under `sarfar mcp` a JSON string, `"allow_read": ["C:\\work\\data"]` (v0.55). A grant of only a part of the directory is not enough.
 - `@allow(read)` needs some `--allow-read` grant; any will do.
 - `@allow(env: "HOME")` (v0.67) needs `--allow-env`, or `--allow-env=...` with `HOME` in its list (for `sarfar mcp`, `allow_env: true` or a list with `HOME`); on Windows the name matches without regard to case, as Windows looks variables up. `@allow(env)` needs some `--allow-env` grant. When several names are missing, the fix lists them in one flag, `--allow-env=HOME,LANG`.
+- `@allow(db_read: "shop")` (v0.86) needs `--allow-db-read shop=postgres://USER@HOST/DATABASE` or `--allow-db-write` with the same, and `@allow(db_write: "shop")` needs `--allow-db-write`. The fix writes the flag with the name and leaves the user and the database to fill in. No tool of `sarfar mcp` grants one: the fix there names the `sarfar run` flag. Under `sarfar test` a database that is not granted does not keep the file from starting: only the tests that reach it fail (`SFR-E0126`).
 - The directory must exist, be a directory, and stay inside the program's directory after symbolic links are resolved; otherwise the message says which.
 - A program given to `sarfar mcp` as text has a directory only through `root`, so a declared directory without `root` is this error. A bare declaration does not need one.
 - Under `sarfar mcp` (v0.54), directories in the message and the fix are written relative to `root`, `"allow_read": ["data"]`, never as the path `root` resolves to on the server's disk, and a relative directory in `allow_read` or `allow_write` is relative to `root`, as are the program's own relative paths in `read_file` and `write_file`, so the fix works when it is pasted. A declared directory that leads out of `root` through a link is refused without saying where it leads. The CLI keeps the paths it shows, relative to where the command runs.
@@ -889,6 +891,39 @@ Category `package`, v0.82. With `--strict` (`"strict": true` under `sarfar mcp`)
 - the program imports a file of a dependency that the lock does not cover: one in a hidden directory, one that is not `.sfr`, or one of a package inside the dependency.
 
 It points at the package's `sarfar.toml`. The fix is a person's to make: review the dependencies as they are now, then run `sarfar lock` in the package's directory, which records them; or restore the dependency as it was. An agent that only runs `sarfar lock` accepts a change nobody has read. Exit code 1. Without `--strict` the first two are a note, and the program runs.
+
+<a id="sfr-e0124"></a>
+### SFR-E0124 — the call of a database is not written out
+
+Category `database`, v0.86, before the program runs. The name of the database and the SQL of `db_query`, `db_query_one`, `db_query_optional`, and `db_execute`, and the name in `db_transaction`, are part of the program's text, where the checker and a reader see them (`databases.md`). The cases:
+
+- the name is not a string literal, or no name (a letter, then letters, digits, and `_`): `` `db_execute` takes the name of a database as a text written out ``;
+- the SQL is not a string literal: a variable, `+`, or an interpolation. Nothing a program computes gets into the text of a statement, so nothing a caller sends does. The fix puts a value behind the statement, `db_execute("shop", "delete from orders where id = $1", id)`, and a choice between two statements is an `if` with both written out;
+- the SQL holds nothing, or more than one statement;
+- the statement begins with a word a program does not send. The words are `select`, `values`, `table`, `insert`, `update`, `delete`, `merge`, and `with`. Transactions are `db_transaction`; tables are made by the people who run the database, not by the program;
+- `db_execute` is given a `select`, `values`, or `table`, which changes nothing: the fix names `db_query`;
+- the parameters do not match the values: `$1` to `$n` stand in the SQL without a gap, and `n` values follow it. A `$1` inside a quoted text, a quoted name, or a comment is text and no parameter.
+
+<a id="sfr-e0125"></a>
+### SFR-E0125 — a type no database value has
+
+Category `database`, v0.86, before the program runs. Either a value that goes to the database, or the type its rows are read into, has no counterpart there (`databases.md`, "Types"):
+
+- a value after the SQL is an `int`, `decimal`, `string`, `date`, `bool`, `float`, or an `Option` of one. A `money` is two values: the fix writes `amount(m), currency(m)` and two parameters. An array, a map, or a struct has no form of its own: send its parts;
+- a row is read into a struct whose fields are such types, `money`, or `money[EUR]`, plain, in an `Option`, or in a `secret`; or into one such value, which cannot be `money`, since an amount and its currency are two columns;
+- two fields would read one column: a field `price: money` reads `price_amount` and `price_currency`, so no other field has these names.
+
+A `secret` after the SQL is `SFR-E0117`. A result whose type nothing names is `SFR-E0048`. That the columns of the query match the fields is known only by the database: a mismatch is an `Err` when the program runs, and names the column, its type, and the type wanted.
+
+<a id="sfr-e0126"></a>
+### SFR-E0126 — a test reached a database that is not granted
+
+Category `capability`, v0.86. `sarfar test` (and `sarfar_test`) runs the tests of a file that declares a database also without a grant of it, so the rules that take their data as arguments are tested anywhere. The test that reaches a call of the database stops at it with this error, and the others run. Grant a database that is there for tests, `sarfar test shop.sfr --allow-db-write shop=postgres://USER@localhost/shop_test`: each test has a session of its own, and what it commits stays. `run`, `call`, and `serve` do not start without the grant (`SFR-E0076`).
+
+<a id="sfr-e0127"></a>
+### SFR-E0127 — a transaction inside a transaction
+
+Category `database`, v0.86, while the program runs. `db_transaction` was called while the function of another one was running, also when the two name different databases. The message gives the line of the open one. The program stops, and the open transaction is rolled back. PostgreSQL has no transaction inside another, and one that seemed to be would be kept or taken back with the outer one whatever its own function returned. Move the statements into a function that both callers use, and begin the transaction in the outermost.
 
 ## `sarfar test` report
 

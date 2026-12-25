@@ -46,7 +46,26 @@ pub struct Review {
     /// Every place a value leaves exact money or decimal arithmetic, or
     /// money or a decimal is made from what is not a literal (v0.79).
     pub doorways: Vec<Doorway>,
+    /// Every statement the program can send to a database (v0.86), its SQL
+    /// whole: a text of the source, so there is no other. Absent when there
+    /// is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statements: Vec<ReviewStatement>,
     pub limits: ReviewLimits,
+}
+
+/// A call that sends a statement to a database (v0.86).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewStatement {
+    /// The name the program calls the database.
+    pub database: String,
+    pub builtin: String,
+    pub sql: String,
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+    /// The declaration it is written in (see [`Unwrap::function`]).
+    pub function: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,6 +324,7 @@ pub(crate) fn review(
     let mut choices = Vec::new();
     let mut unwraps = Vec::new();
     let mut doorways = Vec::new();
+    let mut statements = Vec::new();
     for f in found {
         let (file, line) = place(f.span);
         let column = f.span.start.column;
@@ -322,6 +342,15 @@ pub(crate) fn review(
                 direction: direction.to_string(),
                 builtin: builtin.to_string(),
                 value: value.to_string(),
+                file,
+                line,
+                column,
+                function: f.within,
+            }),
+            Found::Statement(database, builtin, sql) => statements.push(ReviewStatement {
+                database,
+                builtin: builtin.to_string(),
+                sql,
                 file,
                 line,
                 column,
@@ -345,6 +374,7 @@ pub(crate) fn review(
         choices,
         unwraps,
         doorways,
+        statements,
         limits: ReviewLimits {
             max_steps: limits.max_steps.unwrap_or_default(),
             max_memory: limits.max_memory.unwrap_or_default(),
@@ -381,6 +411,8 @@ enum Found {
     Unwrap,
     /// `leaves`, `enters`, or `drops`, the built-in, and what passes.
     Door(&'static str, &'static str, &'static str),
+    /// A statement for a database: its name, the built-in, and the SQL.
+    Statement(String, &'static str, String),
 }
 
 /// What a value of a type may carry through a doorway (v0.79, second
@@ -613,6 +645,37 @@ impl Walker<'_> {
                 self.hit(span, Found::Door("leaves", builtin.name(), "json, exact"))
             }
             _ => {}
+        }
+        // Rows and values go between the program and a database, exactly
+        // both ways (`databases.md`). Listed for the same reason, and the
+        // SQL whole: what the database does with a value is written there.
+        if builtin.is_sql() {
+            let literal = |arg: &Expr| match arg {
+                Expr::Str { parts, .. } => literal_text(parts),
+                _ => None,
+            };
+            if let [database, sql, ..] = args {
+                self.hit(
+                    span,
+                    Found::Statement(
+                        literal(database).unwrap_or_default(),
+                        builtin.name(),
+                        literal(sql).unwrap_or_default(),
+                    ),
+                );
+            }
+            if args.len() > 2 {
+                self.hit(
+                    span,
+                    Found::Door("leaves", builtin.name(), "database, exact"),
+                );
+            }
+            if builtin != Builtin::DbExecute {
+                self.hit(
+                    span,
+                    Found::Door("enters", builtin.name(), "database, exact"),
+                );
+            }
         }
         let unnamed = match builtin {
             Builtin::RoundTo if args.len() == 2 => Some("HalfUp"),
@@ -1028,10 +1091,30 @@ impl Review {
                 u.file, u.line, u.column, u.builtin, u.function
             ));
         }
+        for s in &self.statements {
+            // One line, whatever white space the literal has.
+            let sql: Vec<&str> = s.sql.split_whitespace().collect();
+            out.push_str(&format!(
+                "{}:{}:{}: sends to the database `{}` with `{}` in {}: {}\n",
+                s.file,
+                s.line,
+                s.column,
+                s.database,
+                s.builtin,
+                s.function,
+                crate::db::shown(&sql.join(" "), usize::MAX - 1)
+            ));
+        }
         for d in &self.doorways {
             let what = match (d.direction.as_str(), d.value.as_str()) {
                 (_, "json, exact") => {
                     "data is converted between JSON text and typed values, exactly".to_string()
+                }
+                ("leaves", "database, exact") => {
+                    "values of the program go to a database".to_string()
+                }
+                (_, "database, exact") => {
+                    "rows of a database are read into typed values, exactly".to_string()
                 }
                 ("leaves", "float") => {
                     "a float becomes a text the program goes on with".to_string()

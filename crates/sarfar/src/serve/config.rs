@@ -6,6 +6,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use sarfarc::db::Databases;
 use sarfarc::paths::{withhold, withhold_bytes, Withheld};
 use sarfarc::{Access, EnvAccess, RunOptions};
 
@@ -52,6 +53,7 @@ pub struct Config {
     pub read: Access,
     pub write: Access,
     pub env: EnvAccess,
+    pub databases: Databases,
     pub limits: Limits,
 }
 
@@ -70,6 +72,7 @@ impl Config {
         let mut read = Access::Denied;
         let mut write = Access::Denied;
         let mut env = EnvAccess::Denied;
+        let mut databases = Databases::default();
         let mut limits = Limits::default();
         // The flags that take a number above 0, but for the last, which
         // may be 0.
@@ -139,7 +142,9 @@ impl Config {
                 crate::grant(&mut write, rest, "--allow-write")?;
             } else if let Some(rest) = arg.strip_prefix("--allow-env") {
                 crate::grant_env(&mut env, rest)?;
-            } else if limits.flag(arg, args, &mut index, LimitFlags::Run)? {
+            } else if crate::database_flag(&mut databases, arg, args, &mut index)?
+                || limits.flag(arg, args, &mut index, LimitFlags::Run)?
+            {
             } else if arg.starts_with('-') {
                 return Err(format!("unknown option `{arg}`"));
             } else if file.is_some() {
@@ -211,6 +216,7 @@ impl Config {
             read,
             write,
             env,
+            databases,
             limits,
         })
     }

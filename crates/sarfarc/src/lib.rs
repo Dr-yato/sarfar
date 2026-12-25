@@ -22,6 +22,7 @@ pub mod check;
 pub mod contracts;
 pub mod currency;
 pub mod date;
+pub mod db;
 pub mod decimal;
 mod declared;
 pub mod diagnostics;
@@ -286,7 +287,7 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
-    let options = match capabilities::grant(path, source, &compiled.declared, options) {
+    let options = match capabilities::grant(path, source, &compiled.declared, options, false) {
         Ok(narrowed) => narrowed,
         Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
@@ -549,7 +550,7 @@ fn prepare_call(
         ));
         return Err(report(CallStatus::DoesNotCheck, vec![diag]));
     };
-    let granted = match capabilities::grant(path, source, &compiled.declared, options) {
+    let granted = match capabilities::grant(path, source, &compiled.declared, options, false) {
         Ok(narrowed) => narrowed,
         Err(diagnostics) => {
             let mut out = report(CallStatus::DoesNotStart, diagnostics);
@@ -784,7 +785,7 @@ pub fn load_service(
                 Some("Write `@entry` on the line before each top-level function that a client may call (docs/calling.md).".to_string()),
             )]);
         }
-        capabilities::grant(path, source, &compiled.declared, options)?;
+        capabilities::grant(path, source, &compiled.declared, options, false)?;
         Ok(Service {
             entries,
             snapshot: compiled.map.snapshot(),
@@ -911,7 +912,7 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
     };
     // The declarations of the file are compared with the grant before any
     // test runs (v0.52), as for `run`.
-    let granted = match capabilities::grant(path, source, &compiled.declared, run_options) {
+    let granted = match capabilities::grant(path, source, &compiled.declared, run_options, true) {
         Ok(narrowed) => narrowed,
         // It checked, and did not start (v0.54).
         Err(diagnostics) => return TestReport::not_started(diagnostics),

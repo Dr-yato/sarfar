@@ -353,3 +353,22 @@ oct(n: int) -> string {
 bin(n: int) -> string {
     return to_base(n, 2)
 }
+
+// Databases (v0.86). Runs `body` in one transaction of the database: every
+// statement it sends there is one change with the others, kept when `body`
+// returns `Ok` and taken back when it returns `Err` or the program stops.
+// `db_begin`, `db_commit`, and `db_rollback` are built-ins only the prelude
+// can name, so no program can leave a transaction open.
+db_transaction[T](database: string, body: fn() -> Result[T, string]) -> Result[T, string] {
+    db_begin(database)?
+    match body() {
+        Ok(value) {
+            db_commit(database)?
+            return Result.Ok(value: value)
+        }
+        Err(error) {
+            db_rollback(database)
+            return Result.Err(error: error)
+        }
+    }
+}

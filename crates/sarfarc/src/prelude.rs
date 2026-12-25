@@ -2,8 +2,9 @@
 //! v0.25 `map`, `filter`, `fold`, `any`, and `all`, since v0.33 `count`,
 //! `position`, and `sort_by`, since v0.35 combinator methods on
 //! `Option` and `Result`, since v0.61 `hex`, `oct`, and `bin`, since
-//! v0.70 the `Rounding` and `Leftover` enums of money arithmetic, and since
-//! v0.73 the `MonthEnd` and `DayCount` enums of date arithmetic, written
+//! v0.70 the `Rounding` and `Leftover` enums of money arithmetic, since
+//! v0.73 the `MonthEnd` and `DayCount` enums of date arithmetic, and since
+//! v0.86 `db_transaction`, written
 //! in SARFAR (`prelude.sfr`) and declared before every program.
 //!
 //! The prelude is lexed starting at [`PRELUDE_FIRST_LINE`], so none of its
@@ -13,7 +14,7 @@
 use std::collections::HashSet;
 
 use crate::ast::{Item, Program};
-use crate::lexer::lex_at;
+use crate::lexer::{lex_at, TokenKind};
 use crate::parser::parse;
 
 /// First line number of prelude spans: far beyond any real source file.
@@ -31,7 +32,7 @@ const SOURCE: &str = include_str!("prelude.sfr");
 /// since v0.74 so are its methods: a program's method of the same name is
 /// `SFR-E0007`, not a replacement.
 pub fn with_prelude(program: Program) -> Program {
-    let lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
+    let lexed = lexed();
     let parsed = parse("<prelude>", SOURCE, lexed.tokens);
     debug_assert!(
         lexed.diagnostics.is_empty() && parsed.diagnostics.is_empty(),
@@ -72,8 +73,23 @@ pub fn with_prelude(program: Program) -> Program {
 
 /// The prelude's items, as they are before any program is added.
 pub(crate) fn items() -> Vec<Item> {
-    let lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
-    parse("<prelude>", SOURCE, lexed.tokens).program.items
+    parse("<prelude>", SOURCE, lexed().tokens).program.items
+}
+
+/// The prelude's tokens. The built-ins that begin and end a transaction
+/// (v0.86) get the names they have, which no source can spell: in the
+/// prelude's text they are written without the `<` and `>`.
+fn lexed() -> crate::lexer::LexOutput {
+    let mut lexed = lex_at("<prelude>", SOURCE, PRELUDE_FIRST_LINE);
+    for token in &mut lexed.tokens {
+        if let TokenKind::Ident(name) = &mut token.kind {
+            let hidden = format!("<{name}>");
+            if crate::builtins::Builtin::from_name(&hidden).is_some_and(|b| b.is_hidden()) {
+                *name = hidden;
+            }
+        }
+    }
+    lexed
 }
 
 /// True for a line that belongs to the prelude.

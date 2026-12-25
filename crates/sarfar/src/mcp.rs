@@ -1794,6 +1794,9 @@ impl Args {
             filter: string(arguments, "filter")?,
             audit: shape,
             options: RunOptions {
+                // Which server a name stands for is for a person to say, not
+                // for the caller of a tool (docs/databases.md).
+                databases: Default::default(),
                 args: Vec::new(),
                 stdin: Input::Text(String::new()),
                 stream: false,

@@ -26,6 +26,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use sarfarc::db::Databases;
 use sarfarc::package::{self, Graph, LockCheck, LockNote};
 use sarfarc::sources::resolve;
 use sarfarc::{
@@ -255,6 +256,15 @@ COMMANDS:
         --allow-write[=DIR]              Let write_file create files (anywhere, or under DIR; repeatable)
         --allow-env[=NAME,...]           Let env read environment variables (all, or the NAMEs;
                                          repeatable)
+        --allow-db-read NAME=URL         Let the program read the PostgreSQL database it calls NAME,
+                                         at postgres://USER@HOST:PORT/DATABASE, in READ ONLY
+                                         transactions (repeatable; docs/databases.md). A password is
+                                         never in the URL: ?password_file=FILE or ?password_env=NAME
+        --allow-db-write NAME=URL        The same, and let it change the database
+        --db-seconds N                   How long connecting, and each statement, may take
+                                         (default 30)
+        --db-plain-host HOST             There is no TLS: let a database's server be on HOST, another
+                                         machine, in plain text (repeatable; none by default)
                                          A program's @allow(...) declarations narrow these grants
         --max-steps N                    Stop after N interpreter steps (SFR-E0064; no limit by
                                          default)
@@ -311,6 +321,9 @@ COMMANDS:
         --allow-read[=DIR]               As for run
         --allow-write[=DIR]              As for run
         --allow-env[=NAME,...]           As for run
+        --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host
+                                         As for run; without a grant, only the tests that reach the
+                                         database fail
         --output human|json              Report format
     call <file> <function> [options]     Call an @entry function with its arguments as one JSON
                                          object, and print its result as JSON (docs/calling.md)
@@ -319,7 +332,8 @@ COMMANDS:
         --args-stdin                     Read the arguments from standard input
         --numbers                        Write decimals and amounts as JSON numbers (to_json_numbers)
         --list                           List the file's entries, their types and contracts
-        --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...]
+        --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...],
+        --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host
                                          As for run
         --max-steps, --max-memory, --max-output, --max-source, --strict,
         --audit FILE, --audit-max-records, --audit-max-bytes, --audit-key-file
@@ -355,7 +369,8 @@ COMMANDS:
         --private-errors                 Say why a call failed in the server's log only, and put what
                                          the program prints there too
         --audit DIR                      One audit log for each call, in DIR
-        --numbers, --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...], --strict,
+        --numbers, --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...],
+        --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host, --strict,
         --max-steps, --max-memory, --max-output, --max-source, --audit-max-records,
         --audit-max-bytes, --audit-key-file, --hard-memory, --hard-seconds, --hard-wall-seconds
                                          As for call, for every call
@@ -433,6 +448,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     let mut read = Access::Denied;
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
+    let mut databases = Databases::default();
     let mut limits = Limits::default();
     let mine = &args[..split];
     let mut index = 0;
@@ -444,6 +460,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
             grant(&mut write, rest, "--allow-write")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-env") {
             grant_env(&mut env, rest)?;
+        } else if database_flag(&mut databases, arg, mine, &mut index)? {
         } else if !limits.flag(arg, mine, &mut index, LimitFlags::Run)? {
             own.push(arg.clone());
         }
@@ -455,6 +472,9 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         Ok(key) => key,
         Err(diagnostic) => return Ok(emit(&Report::failure("", vec![*diagnostic]), output)),
     };
+    if let Err(diagnostic) = ready_databases(&mut databases)? {
+        return Ok(emit(&Report::failure("", vec![diagnostic]), output));
+    }
     // With hard limits the work is a worker's, and this process only
     // watches it: nothing of the program is read here.
     if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
@@ -525,6 +545,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         read,
         write,
         env,
+        databases,
         // `sarfar run` has no limit but those asked for (v0.79), or under
         // `--strict` its defaults.
         max_steps: limits.max_steps,
@@ -574,6 +595,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     let mut read = Access::Denied;
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
+    let mut databases = Databases::default();
     // The limits, strict mode, and audit log of `sarfar run` (limits).
     let mut limits = Limits::default();
     let mut index = 0;
@@ -623,7 +645,9 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
             grant(&mut write, rest, "--allow-write")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-env") {
             grant_env(&mut env, rest)?;
-        } else if limits.flag(arg, args, &mut index, LimitFlags::Run)? {
+        } else if database_flag(&mut databases, arg, args, &mut index)?
+            || limits.flag(arg, args, &mut index, LimitFlags::Run)?
+        {
         } else if arg.starts_with('-') {
             // Its name only: `--arg={"account": ...}` is a slip that must
             // not show the arguments.
@@ -686,6 +710,15 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
             ))
         }
     };
+    if let Err(diagnostic) = ready_databases(&mut databases)? {
+        return Ok(emit_call(
+            &sarfarc::entry::CallReport::cannot_be_read(
+                function.as_deref().unwrap_or_default(),
+                vec![diagnostic],
+            ),
+            output,
+        ));
+    }
     // With hard limits the call is a worker's. The arguments given with
     // `--args` do not go on its command line, where every process of the
     // machine could read them and where their length is limited: the
@@ -738,6 +771,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         read,
         write,
         env,
+        databases,
         // The program has no standard input of its own: `--args-stdin`
         // may read it.
         stdin: Input::Text(String::new()),
@@ -955,6 +989,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
     let mut read = Access::Denied;
     let mut write = Access::Denied;
     let mut env = EnvAccess::Denied;
+    let mut databases = Databases::default();
     let mut list = false;
     let mut limits = Limits::default();
     let mut index = 0;
@@ -966,6 +1001,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
             grant(&mut write, rest, "--allow-write")?;
         } else if let Some(rest) = arg.strip_prefix("--allow-env") {
             grant_env(&mut env, rest)?;
+        } else if database_flag(&mut databases, &arg, args, &mut index)? {
         } else if arg == "--list" {
             list = true;
         } else if let Some(value) = flag_value("--filter", &arg, args, &mut index)? {
@@ -989,6 +1025,9 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         index += 1;
     }
     let (path, output) = parse_file_output(&own)?;
+    if let Err(diagnostic) = ready_databases(&mut databases)? {
+        return Ok(emit(&Report::failure("", vec![diagnostic]), output));
+    }
     if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Test, options.max_steps))? {
         return Ok(supervise(Supervised {
             command: "test",
@@ -1006,6 +1045,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         read,
         write,
         env,
+        databases,
         max_memory: limits.max_memory,
         max_output: limits.max_output,
         strict: limits.strict,
@@ -1402,6 +1442,54 @@ fn grant_env(env: &mut EnvAccess, rest: &str) -> Result<(), String> {
         EnvAccess::Denied => *env = EnvAccess::Names(names),
     }
     Ok(())
+}
+
+/// Read `arg` (at `index` of `args`) if it is one of the flags of databases
+/// (v0.86): `--allow-db-read NAME=URL`, `--allow-db-write NAME=URL`,
+/// `--db-seconds N`, `--db-plain-host HOST`.
+fn database_flag(
+    databases: &mut Databases,
+    arg: &str,
+    args: &[String],
+    index: &mut usize,
+) -> Result<bool, String> {
+    for (flag, writes) in [("--allow-db-read", false), ("--allow-db-write", true)] {
+        if let Some(value) = flag_value(flag, arg, args, index)? {
+            databases.grant(flag, &value, writes)?;
+            return Ok(true);
+        }
+    }
+    if let Some(value) = flag_value("--db-seconds", arg, args, index)? {
+        once("--db-seconds", databases.seconds.is_some())?;
+        let seconds = positive("--db-seconds", &value, "seconds")?;
+        if seconds > sarfarc::db::MAX_SECONDS {
+            return Err(format!(
+                "`--db-seconds` is at most {}, a day, found `{value}`",
+                sarfarc::db::MAX_SECONDS
+            ));
+        }
+        databases.seconds = Some(seconds);
+        return Ok(true);
+    }
+    if let Some(value) = flag_value("--db-plain-host", arg, args, index)? {
+        databases.plain_hosts.push(value);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Check where the granted databases are, and read their passwords, before
+/// anything of the program is read: from here on no program this process
+/// runs can read one. The first error is of the command line, the second,
+/// in the inner `Result`, of a file or the environment.
+fn ready_databases(databases: &mut Databases) -> Result<Result<(), Diagnostic>, String> {
+    databases.check_hosts()?;
+    Ok(databases.prepare().map_err(|why| {
+        let mut diagnostic = io_diagnostic("<command line>", &format!("{why}, so nothing ran"));
+        diagnostic.message = format!("{why}, so nothing ran");
+        diagnostic.suggested_fix = Some("Name a file that holds the password alone, on one line, and that only you can read, with `?password_file=FILE` at the end of the address, or a variable that is set, with `?password_env=NAME`.".to_string());
+        diagnostic
+    }))
 }
 
 fn cmd_check(args: &[String]) -> Result<i32, String> {
@@ -2082,6 +2170,14 @@ fn print_capabilities(capabilities: &[Capability]) {
             continue;
         }
         let (declared, needs) = match (&cap.dir, &cap.path) {
+            // A database (v0.86): the flag's address is the person's to say.
+            _ if cap.kind.starts_with("db_") => {
+                let name = cap.name.as_deref().unwrap_or_default();
+                (
+                    format!("@allow({}: {name:?})", cap.kind),
+                    format!("{} {name}=URL", flag.replace('_', "-")),
+                )
+            }
             // `@allow(env: "NAME")` (v0.67): the name is the grant.
             _ if cap.kind == "env" => match &cap.name {
                 Some(name) => (format!("@allow(env: {name:?})"), format!("{flag}={name}")),

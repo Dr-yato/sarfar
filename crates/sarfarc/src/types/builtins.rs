@@ -118,6 +118,10 @@ impl Checker {
         if which.is_map() {
             return self.synth_map_builtin(which, args);
         }
+        // Databases (v0.86): which arguments may be borrowed is theirs too.
+        if which.is_sql() {
+            return self.synth_sql(which, args, span, expected);
+        }
         if which.is_set() {
             return self.synth_set_builtin(which, args);
         }
@@ -1470,6 +1474,10 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         // reads the environment, so it is not about a first argument.
         Mask => matches!(ty, Type::Secret(_)),
         Reveal | Secret | Redact | EnvSecret => false,
+        // v0.86: calls that `@allow(db_read: ...)` is found by.
+        DbQuery | DbQueryOne | DbQueryOptional | DbExecute | DbBegin | DbCommit | DbRollback => {
+            false
+        }
         MapInsert | MapRemove | MapGet | MapHas | MapLen | MapKeys | MapValues | SetInsert
         | SetRemove | SetHas | SetLen | SetValues | SetUnion | SetIntersection | SetDifference => {
             false
@@ -1629,6 +1637,38 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
         Builtin::EnvSecret => (
             vec![string()],
             Type::Enum("Option".into(), vec![Type::Secret(Box::new(string()))]),
+        ),
+        // Databases (v0.86), typed apart; these are their signatures, with
+        // the first row's type as `T` and the values after the SQL left out.
+        Builtin::DbQuery => (
+            vec![string(), string()],
+            Type::Enum(
+                "Result".into(),
+                vec![Type::Array(Box::new(Type::Param("T".into()))), string()],
+            ),
+        ),
+        Builtin::DbQueryOne => (
+            vec![string(), string()],
+            Type::Enum("Result".into(), vec![Type::Param("T".into()), string()]),
+        ),
+        Builtin::DbQueryOptional => (
+            vec![string(), string()],
+            Type::Enum(
+                "Result".into(),
+                vec![
+                    Type::Enum("Option".into(), vec![Type::Param("T".into())]),
+                    string(),
+                ],
+            ),
+        ),
+        Builtin::DbExecute => (
+            vec![string(), string()],
+            Type::Enum("Result".into(), vec![Type::Int, string()]),
+        ),
+        // The prelude's own.
+        Builtin::DbBegin | Builtin::DbCommit | Builtin::DbRollback => (
+            vec![string()],
+            Type::Enum("Result".into(), vec![Type::Int, string()]),
         ),
         // Dates (v0.73), typed apart; these are their signatures.
         Builtin::Date => (vec![Type::Int, Type::Int, Type::Int], Type::Date),
@@ -2193,6 +2233,7 @@ fn value_signature(
                 Builtin::ReadFile => &["path"],
                 Builtin::WriteFile => &["path", "text"],
                 Builtin::Env | Builtin::EnvSecret => &["name"],
+                which if which.is_sql() => &["database", "sql"],
                 Builtin::Date => &["year", "month", "day"],
                 Builtin::ParseDate => &["s"],
                 Builtin::IsLeapYear => &["year"],

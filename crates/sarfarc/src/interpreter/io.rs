@@ -46,6 +46,10 @@ impl<'a> Io<'a> {
         }
     }
 
+    pub(super) fn options(&self) -> &'a RunOptions {
+        self.options
+    }
+
     /// Who runs the program: the CLI or `sarfar mcp`.
     pub(super) fn interface(&self) -> Interface {
         self.options.interface
@@ -414,6 +418,18 @@ impl Vm<'_> {
                         span,
                         format!("`{}` cannot read `{}`: {problem}", which.name(), name.escape_debug()),
                         Some(format!("Pass the variable's name alone, such as `{}(\"HOME\")`: no platform allows an empty name, or `=` or a NUL character in one.", which.name())),
+                    ));
+                }
+                // The variable a database's password is in (v0.86) is no
+                // program's, whatever was granted.
+                if let Some(database) = self.io.options.databases.password_variable(&name) {
+                    let message = format!("permission denied: the environment variable `{name}` holds the password of the database `{}`, which no program can read", database.name);
+                    self.record_capability(span, "env", Some(name), false)?;
+                    return Err(self.diag(
+                        ErrorId::EnvNotGranted,
+                        span,
+                        message,
+                        Some("Leave the password to the grant: `db_query` and the other built-ins of databases need nothing but the database's name.".into()),
                     ));
                 }
                 let allowed = self.io.options.env.allows(&name);

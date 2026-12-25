@@ -265,6 +265,11 @@ pub(super) enum Op {
         codec: Rc<crate::json::Codec>,
         span: Span,
     },
+    /// A statement for a database (v0.86), whose values are on the stack.
+    Database {
+        call: Rc<super::db::Call>,
+        span: Span,
+    },
     /// `from_json`, first part: read the text on top of the stack as a
     /// document of the codec's type and keep it, with which default
     /// values of struct fields it needs.
@@ -330,6 +335,7 @@ impl Op {
             Op::Load { span, .. }
             | Op::Builtin { span, .. }
             | Op::Json { span, .. }
+            | Op::Database { span, .. }
             | Op::JsonParse { span, .. }
             | Op::Deref { span }
             | Op::Borrow { span, .. }

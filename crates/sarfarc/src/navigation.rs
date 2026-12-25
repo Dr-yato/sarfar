@@ -1869,7 +1869,15 @@ fn allow_completions(before: &str) -> Option<Vec<Completion>> {
                 completion(
                     kind.name(),
                     CompletionKind::Keyword,
-                    format!("lets this file call `{}`", kind.function()),
+                    match kind {
+                        AllowKind::DbRead => {
+                            "`: \"shop\"`: this file reads the database `shop`".into()
+                        }
+                        AllowKind::DbWrite => {
+                            "`: \"shop\"`: this file reads and changes the database `shop`".into()
+                        }
+                        kind => format!("lets this file call `{}`", kind.function()),
+                    },
                 )
             })
             .collect(),

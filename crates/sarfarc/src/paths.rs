@@ -62,6 +62,8 @@ pub enum Withheld {
     Token,
     /// Anything in the directory `sarfar serve` keeps its audit logs in.
     Logs,
+    /// The password of a granted database ([`crate::db::Databases`]).
+    Password,
 }
 
 impl Withheld {
@@ -71,6 +73,7 @@ impl Withheld {
             Withheld::Key => "holds the host's key for its audit logs",
             Withheld::Token => "holds the token of the server's clients",
             Withheld::Logs => "is in the directory of the server's audit logs",
+            Withheld::Password => "holds the password of a database",
         }
     }
 }
@@ -152,7 +155,7 @@ pub fn withheld(file: &Path) -> Option<Withheld> {
     all.iter()
         .find(|(kept, what)| match what {
             Withheld::Logs => inside(&real, kept),
-            Withheld::Key | Withheld::Token => same_file(&real, kept),
+            Withheld::Key | Withheld::Token | Withheld::Password => same_file(&real, kept),
         })
         .map(|(_, what)| *what)
 }

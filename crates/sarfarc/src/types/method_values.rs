@@ -102,6 +102,10 @@ impl Checker {
             return Type::Error;
         };
         let noun = self.fn_noun(key);
+        if key == crate::capabilities::DB_TRANSACTION && self.prelude_fns.contains(key) {
+            self.database_as_value(key, span);
+            return Type::Error;
+        }
         // Every function value has a result (v0.72: `SFR-E0101`).
         if sig.ret.is_nothing() {
             let fix = self.returns_nothing_fix(Some(key));
