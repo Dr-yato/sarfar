@@ -149,11 +149,14 @@ fn a_password_is_read_from_where_the_grant_says_and_never_printed() {
     for bad in [&b""[..], b"\n", "grün".as_bytes(), b"a\tb", b"\xff\xfe"] {
         assert!(with(bad).is_err(), "{bad:?}");
     }
-    // The file, and any other that holds the password, is given to nobody.
+    // The file is given to nobody, and neither is any other that holds the
+    // password, unless that is as short as a word.
+    let copy = dir.join("copy.txt");
+    std::fs::write(&copy, "say: correct horse battery!").unwrap();
     with(b"correct horse\n").unwrap();
     assert_eq!(crate::paths::withheld(&file), Some(Withheld::Password));
-    let copy = dir.join("copy.txt");
-    std::fs::write(&copy, "say: correct horse!").unwrap();
+    assert!(crate::paths::read_text(&copy).is_ok());
+    with(b"correct horse battery\n").unwrap();
     assert!(crate::paths::read_text(&copy).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -23,6 +23,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// `path` resolved as `std::fs::canonicalize` resolves it (absolute, with
@@ -100,6 +101,16 @@ pub fn withhold(file: &Path, what: Withheld) {
     }
 }
 
+/// Whether [`withhold_environments`] was called.
+static NO_ENVIRONMENTS: AtomicBool = AtomicBool::new(false);
+
+/// Withhold the files in which Linux shows the environment of a process,
+/// `/proc/PID/environ`: a password is in this one's, and in that of the
+/// process that started it.
+pub fn withhold_environments() {
+    NO_ENVIRONMENTS.store(true, Ordering::Relaxed);
+}
+
 /// Texts no file is read for that holds one: the keys themselves. A key's
 /// file that was renamed while the process runs (how a key is rotated),
 /// or a copy of it, is another path and may be another file.
@@ -148,10 +159,14 @@ fn inside(real: &Path, dir: &Path) -> bool {
 /// name of it. `None` for a file that is not.
 pub fn withheld(file: &Path) -> Option<Withheld> {
     let all = WITHHELD.lock().unwrap_or_else(|broken| broken.into_inner());
-    if all.is_empty() {
+    let no_environments = NO_ENVIRONMENTS.load(Ordering::Relaxed);
+    if all.is_empty() && !no_environments {
         return None;
     }
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    if no_environments && real.starts_with("/proc") && real.ends_with("environ") {
+        return Some(Withheld::Password);
+    }
     all.iter()
         .find(|(kept, what)| match what {
             Withheld::Logs => inside(&real, kept),

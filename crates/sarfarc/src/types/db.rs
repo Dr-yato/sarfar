@@ -144,7 +144,7 @@ impl Checker {
             return refuse(
                 self,
                 args[1].span(),
-                format!("the SQL of `{name}` is a text written out in the call: no name, no `+`, and no `{{...}}`"),
+                format!("the SQL of `{name}` must be one text written out in the call, with no name, no `+`, and no `{{...}}`"),
                 format!("Write the statement as one literal with `$1`, `$2` where a value goes, and pass the values after it: `{name}(\"shop\", \"select ... where id = $1\", id)`. A value is then sent beside the statement and never becomes a part of it. For another statement, write another call."),
             );
         };

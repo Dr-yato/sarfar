@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths::{withhold, withhold_bytes, Withheld};
+use crate::paths::{withhold, withhold_bytes, withhold_environments, Withheld};
 
 pub mod rows;
 pub mod scram;
@@ -35,8 +35,10 @@ const DEFAULT_PORT: u16 = 5432;
 /// The most characters of a password.
 const MAX_PASSWORD: usize = 1024;
 /// The fewest characters of a password that is withheld wherever it stands
-/// in a file: a shorter one would withhold files by chance.
-const SOUGHT_PASSWORD: usize = 8;
+/// in a file. A shorter one is likelier to be a word, which would withhold
+/// files by chance (`postgres`), and could be found out by a program that
+/// writes files of guesses and sees which of them it cannot read.
+const SOUGHT_PASSWORD: usize = 16;
 
 /// The databases a run may use. The default grants none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,8 +195,7 @@ impl Databases {
                     let value = std::env::var(name).map_err(|_| {
                         format!("cannot read {of}: the environment variable `{name}` is not set, or is not text")
                     })?;
-                    // `/proc/self/environ` holds `NAME=value`.
-                    seek(&format!("{name}={value}"));
+                    withhold_environments();
                     value
                 }
             };
@@ -212,7 +213,7 @@ impl Databases {
                 return Err(format!("{of} has a character that is not printable ASCII, which SARFAR does not support in a password"));
             }
             if text.len() >= SOUGHT_PASSWORD {
-                seek(text);
+                withhold_bytes(&Arc::from(text.as_bytes()), Withheld::Password);
             }
             database.secret = Some(Password(text.to_string()));
         }
@@ -227,11 +228,6 @@ impl Databases {
                 if crate::run_options::same_env_name(env, name, cfg!(windows)))
         })
     }
-}
-
-/// Withhold every file that holds `text`.
-fn seek(text: &str) {
-    withhold_bytes(&Arc::from(text.as_bytes()), Withheld::Password);
 }
 
 fn read_password_file(file: &std::path::Path) -> Result<Vec<u8>, String> {

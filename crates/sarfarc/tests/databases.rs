@@ -872,9 +872,9 @@ fn a_program_cannot_read_the_password_of_a_database() {
     let dir = std::env::temp_dir().join(format!("sarfar-db-secret-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("pw");
-    std::fs::write(&file, "0f3c9e55-pass\n").unwrap();
-    std::fs::write(dir.join("copy"), "x 0f3c9e55-pass y").unwrap();
-    std::env::set_var("SARFAR_DB_TEST_PW", "77aa10ce-pass");
+    std::fs::write(&file, "0f3c9e55-password\n").unwrap();
+    std::fs::write(dir.join("copy"), "x 0f3c9e55-password y").unwrap();
+    std::env::set_var("SARFAR_DB_TEST_PW", "77aa10ce");
     let mut options = RunOptions {
         read: sarfarc::Access::Everywhere,
         env: sarfarc::EnvAccess::All,
@@ -918,9 +918,10 @@ fn a_program_cannot_read_the_password_of_a_database() {
         "{shown}"
     );
     if cfg!(target_os = "linux") {
-        let source = "@allow(read)\n\nmain {\n    match read_file(\"/proc/self/environ\") {\n        Ok(text) {\n            echo(contains(text, \"77aa10ce\"))\n        }\n        Err(error) {\n            echo(error)\n        }\n    }\n}\n";
+        let source = "@allow(read)\n\nmain {\n    echo(read_file(\"/proc/thread-self/environ\").is_ok())\n    match read_file(\"/proc/self/environ\") {\n        Ok(text) {\n            echo(contains(text, \"77aa10ce\"))\n        }\n        Err(error) {\n            echo(error)\n        }\n    }\n}\n";
         let out = run_source_with("t.sfr", source, &options).stdout;
-        assert!(!out.contains("true"), "{out}");
+        assert!(out.starts_with("false\n") && !out.contains("true"), "{out}");
+        assert!(out.contains("password of a database"), "{out}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
