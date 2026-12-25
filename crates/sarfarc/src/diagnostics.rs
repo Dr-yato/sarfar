@@ -1130,7 +1130,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 114);
+        assert_eq!(seen.len(), 115);
     }
 
     #[test]

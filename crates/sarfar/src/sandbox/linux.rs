@@ -174,6 +174,7 @@ const X86_64: Calls = Calls {
         89,  // readlink
         21,  // access
         269, // faccessat
+        77,  // ftruncate, of an audit log on a full disk
         439, // faccessat2, which glibc's realpath asks of `a/..`
         267, // readlinkat
         79,  // getcwd
@@ -240,6 +241,7 @@ const AARCH64: Calls = Calls {
         66,  // writev
         78,  // readlinkat
         48,  // faccessat
+        46,  // ftruncate
         439, // faccessat2
         17,  // getcwd
         113, // clock_gettime

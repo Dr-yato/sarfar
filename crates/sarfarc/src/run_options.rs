@@ -238,7 +238,7 @@ pub fn sandbox_held(path: &str, missing: Vec<String>) -> Result<(), Box<Diagnost
         ErrorId::Sandbox,
         Span::point(1, 1),
         format!(
-            "`--sandbox=required` asks for a sandbox, and this system lacks {}, so the program did not start",
+            "the program did not start: `--sandbox=required` asks for all of the sandbox, and this system lacks {}",
             missing.join("; and ")
         ),
         Some("Run it on 64-bit Linux 6.7 or later (x86-64 or ARM64) with Landlock switched on, where the container, if there is one, allows Landlock and seccomp. `--sandbox=on` runs it with what this system has.".to_string()),

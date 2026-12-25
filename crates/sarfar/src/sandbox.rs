@@ -10,7 +10,7 @@
 //! - **Landlock** refuses to open a file outside the granted directories,
 //!   and a TCP connection to a port no granted database has.
 //! - **seccomp** refuses every system call the interpreter does not need
-//!   ([`filter`]): to start a process or a program, to make a socket when no
+//!   (`linux::filter`): to start a process or a program, to make a socket when no
 //!   database is granted, to rename, remove, or change the rights of a file.
 //!
 //! Elsewhere there is nothing: neither macOS nor Windows lets a process do
