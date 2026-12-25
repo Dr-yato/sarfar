@@ -20,6 +20,12 @@
 //!
 //! The ops a fast path covers all stay in the code, so a jump into the
 //! middle of them finds the rest, and a stop finds its place.
+//!
+//! A run that counts nothing, without a step limit, a memory limit, or an
+//! audit log, has a list of its own since v0.84 ([`Fast::free`]), with paths
+//! that leave out the copies the others count (`super::reads`), and a copy of
+//! [`Vm::run_hot`] made without the counting. Its step total shows nowhere
+//! and is not kept.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -606,7 +612,9 @@ impl<'a> Vm<'a> {
                             leave!()
                         };
                         let value = need!(self.compute(op, a, b));
-                        check!(self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(2, 2 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(2, 2 * VALUE_BYTES)
+                        );
                         self.replace_top(value);
                         self.spend::<COUNTS>(2, 2 * VALUE_BYTES);
                         ip += 2;
@@ -626,7 +634,9 @@ impl<'a> Vm<'a> {
                         };
                         let b = n;
                         let value = need!(self.compute(op, a, b));
-                        check!(self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(2, 2 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(2, 2 * VALUE_BYTES)
+                        );
                         self.replace_top(value);
                         self.spend::<COUNTS>(2, 2 * VALUE_BYTES);
                         ip += 2;
@@ -638,7 +648,9 @@ impl<'a> Vm<'a> {
                             continue;
                         };
                         let value = need!(self.compute(op, a, b));
-                        check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(3, 3 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(3, 3 * VALUE_BYTES)
+                        );
                         self.stack.push(value);
                         self.spend::<COUNTS>(3, 3 * VALUE_BYTES);
                         ip += 3;
@@ -656,7 +668,9 @@ impl<'a> Vm<'a> {
                             continue;
                         };
                         let value = need!(self.compute(op, a, b));
-                        check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(3, 3 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(3, 3 * VALUE_BYTES)
+                        );
                         self.stack.push(value);
                         self.spend::<COUNTS>(3, 3 * VALUE_BYTES);
                         ip += 3;
@@ -664,7 +678,9 @@ impl<'a> Vm<'a> {
                     Hot::SetVarInt(op, to, a, b) => {
                         let a = need!(self.int_at(a));
                         let value = need!(self.compute(op, a, b));
-                        check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES)
+                        );
                         check!(self.can_set(to));
                         self.set(to, value);
                         self.spend::<COUNTS>(4, 3 * VALUE_BYTES);
@@ -684,7 +700,9 @@ impl<'a> Vm<'a> {
                             continue;
                         };
                         let value = need!(self.compute(op, a, b));
-                        check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES)
+                        );
                         check!(self.can_set(to));
                         self.set(to, value);
                         self.spend::<COUNTS>(4, 3 * VALUE_BYTES);
@@ -704,7 +722,9 @@ impl<'a> Vm<'a> {
                             leave!()
                         };
                         let holds = need!(holds(op, a, b));
-                        check!(self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(3, 2 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(3, 2 * VALUE_BYTES)
+                        );
                         self.stack.pop();
                         self.spend::<COUNTS>(3, 2 * VALUE_BYTES);
                         ip = if holds { ip + 3 } else { to as usize };
@@ -716,7 +736,9 @@ impl<'a> Vm<'a> {
                             continue;
                         };
                         let holds = need!(holds(op, a, b));
-                        check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES)
+                        );
                         self.spend::<COUNTS>(4, 3 * VALUE_BYTES);
                         ip = if holds { ip + 4 } else { to as usize };
                     }
@@ -734,7 +756,9 @@ impl<'a> Vm<'a> {
                             continue;
                         };
                         let holds = need!(holds(op, a, b));
-                        check!(self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES));
+                        check!(
+                            self.has_room::<COUNTS>(2) && self.spare::<COUNTS>(4, 3 * VALUE_BYTES)
+                        );
                         self.spend::<COUNTS>(4, 3 * VALUE_BYTES);
                         ip = if holds { ip + 4 } else { to as usize };
                     }
@@ -970,7 +994,8 @@ impl<'a> Vm<'a> {
                         let is = known.as_ref().is_some_and(|known| Rc::ptr_eq(known, shape))
                             || shape.name == *key;
                         check!(self.has_room::<COUNTS>(1));
-                        let (steps, bytes) = need!(self.whole_cost::<COUNTS>(whole, u64::from(path.ops)));
+                        let (steps, bytes) =
+                            need!(self.whole_cost::<COUNTS>(whole, u64::from(path.ops)));
                         // And the `bool`.
                         let bytes = bytes + VALUE_BYTES;
                         check!(self.spare::<COUNTS>(steps, bytes));

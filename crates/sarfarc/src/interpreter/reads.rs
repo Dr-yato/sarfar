@@ -32,7 +32,9 @@ use std::rc::Rc;
 use super::hot::Program;
 use super::ops::{Loop, Op, PathOp};
 use super::slots::Var;
-use super::value::{display_value, values_equal, Fields, MapKey, Name, RefStep, Shape, Steps, Value};
+use super::value::{
+    display_value, values_equal, Fields, MapKey, Name, RefStep, Shape, Steps, Value,
+};
 use super::Vm;
 use crate::ast::{BinOp, Builtin};
 use crate::date::Date;
@@ -835,7 +837,9 @@ impl<'a> Vm<'a> {
         let next = ip + read.ops;
         let result = match &read.act {
             Act::Copy => self.argument(read, 0)?.clone(),
-            Act::Binary(op) => self.compare_or_compute(*op, self.argument(read, 0)?, self.argument(read, 1)?)?,
+            Act::Binary(op) => {
+                self.compare_or_compute(*op, self.argument(read, 0)?, self.argument(read, 1)?)?
+            }
             Act::Decimal(op) => {
                 let (Value::Decimal(a), Value::Decimal(b)) =
                     (self.argument(read, 0)?, self.argument(read, 1)?)
@@ -933,7 +937,9 @@ impl<'a> Vm<'a> {
                 a.checked_sub(*b).ok().map(Value::Money)
             }
             (BinOp::Mul, Value::Money(m), Value::Int(n))
-            | (BinOp::Mul, Value::Int(n), Value::Money(m)) => m.times_int(*n).ok().map(Value::Money),
+            | (BinOp::Mul, Value::Int(n), Value::Money(m)) => {
+                m.times_int(*n).ok().map(Value::Money)
+            }
             (BinOp::Add, Value::Str(a), Value::Str(b)) => {
                 let mut text = String::with_capacity(a.len() + b.len());
                 text.push_str(a);
@@ -1192,7 +1198,10 @@ impl<'a> Vm<'a> {
             }
             From::Literal(_) => return None,
         };
-        if !matches!(self.argument(read, 1)?, Value::Int(_) | Value::Str(_) | Value::Date(_)) {
+        if !matches!(
+            self.argument(read, 1)?,
+            Value::Int(_) | Value::Str(_) | Value::Date(_)
+        ) {
             return None;
         }
         if read.stacked > 1 && matches!(self.stack.get(base + 1), Some(Value::Ref { .. })) {
@@ -1406,8 +1415,6 @@ impl<'a> Vm<'a> {
     /// names; the op says so when it is not.
     pub(super) fn in_currency(&self, code: &'static str, each: bool) -> bool {
         matches!(self.stack.last(), Some(Value::Money(m)) if !each && m.code() == code)
-            || self
-                .assert_currency(code, each, Span::point(1, 1))
-                .is_ok()
+            || self.assert_currency(code, each, Span::point(1, 1)).is_ok()
     }
 }

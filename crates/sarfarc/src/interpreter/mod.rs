@@ -85,7 +85,8 @@ pub struct ExecOutput {
     /// The JSON text of the result of a call of an entry (v0.78),
     /// when the call returned. `None` for every other run.
     pub result: Option<String>,
-    /// Interpreter steps taken (v0.79, for the audit log's totals).
+    /// Interpreter steps taken (v0.79, for the audit log's totals). Since
+    /// v0.84 not kept by a run without a limit or a log.
     pub steps: u64,
     /// What the operation that met the step limit would have charged past
     /// it (v0.79): `steps` never counts it, so it is never above the
