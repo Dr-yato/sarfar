@@ -231,6 +231,11 @@ fn a_grant_that_is_none_is_a_usage_error_that_repeats_no_password() {
             "86400",
         ),
         (&["--allow-db-write"], "--allow-db-write"),
+        // A slip in the name of the flag.
+        (
+            &["--allow-db=shop=postgres://tester:hunter2-x@localhost/shop"],
+            "unknown option `--allow-db`",
+        ),
     ] {
         let mut all = vec!["run", "shop.sfr"];
         all.extend(args);

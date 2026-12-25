@@ -146,7 +146,7 @@ impl Config {
                 || limits.flag(arg, args, &mut index, LimitFlags::Run)?
             {
             } else if arg.starts_with('-') {
-                return Err(format!("unknown option `{arg}`"));
+                return Err(crate::unknown_option(arg));
             } else if file.is_some() {
                 return Err(format!("unexpected argument `{arg}`"));
             } else {

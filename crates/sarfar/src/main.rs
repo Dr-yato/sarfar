@@ -649,14 +649,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
             || limits.flag(arg, args, &mut index, LimitFlags::Run)?
         {
         } else if arg.starts_with('-') {
-            // Its name only: `--arg={"account": ...}` is a slip that must
-            // not show the arguments.
-            let name: String = arg
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-                .take(40)
-                .collect();
-            return Err(format!("unknown option `{name}`"));
+            return Err(unknown_option(arg));
         } else {
             positional.push(arg.clone());
         }
@@ -1444,6 +1437,18 @@ fn grant_env(env: &mut EnvAccess, rest: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The error of a flag there is none of: its name only, since what follows
+/// may be the arguments of a call (`--arg={"account": ...}`) or the address
+/// of a database with a password in it.
+fn unknown_option(arg: &str) -> String {
+    let name: String = arg
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(40)
+        .collect();
+    format!("unknown option `{name}`")
+}
+
 /// Read `arg` (at `index` of `args`) if it is one of the flags of databases
 /// (v0.86): `--allow-db-read NAME=URL`, `--allow-db-write NAME=URL`,
 /// `--db-seconds N`, `--db-plain-host HOST`.
@@ -2220,7 +2225,7 @@ fn parse_file_output(args: &[String]) -> Result<(Option<String>, Output), String
         } else if let Some(value) = arg.strip_prefix("--output=") {
             output = parse_output(value)?;
         } else if arg.starts_with('-') {
-            return Err(format!("unknown option `{arg}`"));
+            return Err(unknown_option(arg));
         } else if file.is_some() {
             return Err(format!("unexpected argument `{arg}`"));
         } else {
@@ -2255,7 +2260,7 @@ fn cmd_fmt(args: &[String]) -> Result<i32, String> {
             check = true;
         } else if limits.flag(arg, args, &mut index, LimitFlags::Plain)? {
         } else if arg.starts_with('-') {
-            return Err(format!("unknown option `{arg}`"));
+            return Err(unknown_option(arg));
         } else if file.is_some() {
             return Err(format!("unexpected argument `{arg}`"));
         } else {
