@@ -284,3 +284,39 @@ fn the_log_ends_with_the_diagnostic_of_the_report() {
         assert_eq!(end["diagnostic"].as_str(), id, "{arguments}");
     }
 }
+
+/// A program that was made ready while a directory it was granted was
+/// missing is made ready again for its call.
+#[test]
+fn what_was_missing_before_the_call_may_be_there_for_it() {
+    let dir = temp_dir("back");
+    let data = dir.join("data");
+    fs::create_dir(&data).unwrap();
+    let main = write(
+        &dir,
+        "main.sfr",
+        "@allow(read: \"data\")\n\n@entry\none() -> Result[string, string] {\n    return read_file(\"none\")\n}\n",
+    );
+    let options = RunOptions {
+        read: Access::Everywhere,
+        ..RunOptions::default()
+    };
+    let snapshot = Arc::new(load(&main, &options));
+    let call = |back: bool| {
+        fs::remove_dir(&data).unwrap();
+        let report = call_when_asked(snapshot.clone(), Some("one"), &options, false, || {
+            if back {
+                fs::create_dir(&data).unwrap();
+            }
+            Some(Ok(Asked {
+                function: "one".to_string(),
+                arguments: "{}".to_string(),
+                audit: None,
+                name: None,
+            }))
+        });
+        report.unwrap().status
+    };
+    assert_eq!(call(true), CallStatus::ReturnedErr);
+    assert_eq!(call(false), CallStatus::DoesNotStart);
+}

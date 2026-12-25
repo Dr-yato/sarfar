@@ -836,10 +836,12 @@ pub fn call_when_asked(
         options.call_name = asked.name;
         let size = asked.arguments.len() as u64;
         let ready = match ready {
-            Some((function, ready))
+            // What did not get ready is tried again: a granted directory that
+            // was missing then may be back.
+            Some((function, Ok(ready)))
                 if function == asked.function && size <= MAX_ARGUMENT_BYTES as u64 =>
             {
-                ready
+                Ok(ready)
             }
             _ => prepare(&asked.function, size, &options),
         };
