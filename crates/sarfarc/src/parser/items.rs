@@ -537,7 +537,8 @@ impl Parser<'_> {
     }
 
     /// `@allow(read)` or `@allow(write: "dir/")` (v0.52), or `@allow(env)`
-    /// and `@allow(env: "NAME")` (v0.67). `allow`, `read`, `write`, and
+    /// and `@allow(env: "NAME")` (v0.67), or `@allow(db_read: "NAME")` and
+    /// `@allow(db_write: "NAME")` (v0.86). `allow`, `read`, `write`, and
     /// `env` are ordinary names everywhere else. One capability per
     /// declaration; the directory or name is a plain string, checked later.
     fn parse_allow(&mut self) -> Option<AllowDecl> {
@@ -564,10 +565,10 @@ impl Parser<'_> {
             self.error(
                 capability.span,
                 format!(
-                    "`@allow` takes `read`, `write`, `env`, `args`, `stdin`, or `reveal`, found {}",
+                    "`@allow` takes `read`, `write`, `env`, `db_read`, `db_write`, `args`, `stdin`, or `reveal`, found {}",
                     capability.kind.describe()
                 ),
-                Some("SARFAR programs can be allowed to read and write files and to read environment variables: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`, `@allow(env)` for `env`; `@allow(args)` for `args()` and `@allow(stdin)` for `read_line()`, which only `--strict` requires; and a file that takes a secret value out declares `@allow(reveal)` for `reveal`.".into()),
+                Some("SARFAR programs can be allowed to read and write files and to read environment variables: `@allow(read)` for `read_file`, `@allow(write)` for `write_file`, `@allow(env)` for `env`; to use a database, `@allow(db_read: \"shop\")` or `@allow(db_write: \"shop\")`; `@allow(args)` for `args()` and `@allow(stdin)` for `read_line()`, which only `--strict` requires; and a file that takes a secret value out declares `@allow(reveal)` for `reveal`.".into()),
             );
             return None;
         };
@@ -595,6 +596,15 @@ impl Parser<'_> {
                 _ => None,
             };
             let Some(text) = text else {
+                if kind.is_database() {
+                    let kind = kind.name();
+                    self.error(
+                        tok.span,
+                        format!("the database of `@allow` is a plain string, such as `@allow({kind}: \"shop\")`"),
+                        Some("Write the name in quotes, without `{...}` interpolation: the one the program calls the database by.".into()),
+                    );
+                    return None;
+                }
                 self.error(
                     tok.span,
                     "the directory of `@allow` is a plain string, such as `@allow(read: \"data/\")`",

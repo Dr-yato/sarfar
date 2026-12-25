@@ -37,6 +37,9 @@ pub(super) struct Decoding {
     /// The struct being checked.
     at: Vec<RefStep>,
     span: Span,
+    /// The value is the rows of a statement (v0.86), which is settled when
+    /// they are read: [`Vm::settle`].
+    rows: bool,
 }
 
 /// What converting a tree needs along the way.
@@ -214,6 +217,20 @@ impl Vm<'_> {
             Ok(tree) => tree,
             Err(message) => return self.decode_failed(message, span),
         };
+        self.built(tree, codec, &parsed.defaults, span, false)
+    }
+
+    /// The value `tree` stands for, once its invariants hold: `Result.Ok`
+    /// of it on the stack, else a `Result.Err`. `rows` for the rows of a
+    /// statement (v0.86).
+    pub(super) fn built(
+        &mut self,
+        tree: Tree,
+        codec: &Codec,
+        defaults: &[Option<Value>],
+        span: Span,
+        rows: bool,
+    ) -> Rt<()> {
         // The values the document will become are counted before they are
         // built (limits): a document too large for the memory limit is
         // `SFR-E0109` at the call, and no value of it is made.
@@ -222,7 +239,7 @@ impl Vm<'_> {
         }
         let mut building = Building {
             codec,
-            defaults: &parsed.defaults,
+            defaults,
             path: Vec::new(),
             checks: Vec::new(),
             span,
@@ -234,6 +251,11 @@ impl Vm<'_> {
         }
         let mut pending = building.checks;
         if pending.is_empty() {
+            if rows {
+                if let Err(message) = self.settle(None)? {
+                    return self.decode_failed(message, span);
+                }
+            }
             let ok = self.variant("Result.Ok", vec![value], span)?;
             self.stack.push(ok);
             return Ok(());
@@ -252,10 +274,11 @@ impl Vm<'_> {
             pending,
             at: Vec::new(),
             span,
+            rows,
         })
     }
 
-    fn decode_failed(&mut self, message: String, span: Span) -> Rt<()> {
+    pub(super) fn decode_failed(&mut self, message: String, span: Span) -> Rt<()> {
         let err = self.variant("Result.Err", vec![Value::Str(message)], span)?;
         self.budget.add(super::budget::extra(&err));
         self.stack.push(err);
@@ -276,6 +299,11 @@ impl Vm<'_> {
                 let Some(value) = value else {
                     return Err(self.internal(span, "a decoded value was lost"));
                 };
+                if decoding.rows {
+                    if let Err(message) = self.settle(None)? {
+                        return self.decode_failed(message, span);
+                    }
+                }
                 let ok = self.variant("Result.Ok", vec![value], span)?;
                 self.budget.add(super::record::places(1));
                 self.stack.push(ok);
@@ -314,6 +342,9 @@ impl Vm<'_> {
         );
         self.truncate_scopes(decoding.holder);
         self.stack.truncate(frame.stack_base);
+        if decoding.rows {
+            let _ = self.settle(Some("rows".to_string()))?;
+        }
         self.decode_failed(message, decoding.span)
     }
 
@@ -609,7 +640,7 @@ fn json_key(key: &MapKey) -> Key {
 
 /// What the values a decoded document becomes take in the memory model
 /// (limits, `budget.rs`), worked out from the tree before they are built.
-fn tree_bytes(tree: &Tree) -> u64 {
+pub(super) fn tree_bytes(tree: &Tree) -> u64 {
     use super::budget::{
         key_text, nodes, BLOCK_BYTES, MAP_NODE_BYTES, SET_NODE_BYTES, VALUE_BYTES,
     };

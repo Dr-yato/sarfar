@@ -101,6 +101,9 @@ fn apply_builtin_fix(src: &str, name: &str) -> String {
 #[test]
 fn the_closure_for_every_built_in_type_checks_when_pasted() {
     let names: Vec<&str> = Builtin::all()
+        // The SQL and the database of these are literals of the call, so no
+        // closure stands for all of them (databases.rs).
+        .filter(|builtin| !builtin.is_sql())
         .map(Builtin::name)
         .filter(|name| !name.contains('.'))
         .collect();

@@ -69,7 +69,9 @@ impl Alloc {
             // A loan: its path, as long as the loans it was made from.
             | Op::Borrow { .. }
             // What `from_json`, `to_json`, and `to_json_numbers` build.
-            | Op::Json { .. } => Alloc::Top,
+            | Op::Json { .. }
+            // And what the rows of a database become (v0.86).
+            | Op::Database { .. } => Alloc::Top,
             _ => Alloc::None,
         }
     }
@@ -157,6 +159,12 @@ impl<'a> Vm<'a> {
             return Ok(());
         }
         self.pre_charge(crate::audit::hashed_bytes(&event) / 16)?;
+        self.put_record(span, event)
+    }
+
+    /// [`Vm::record`] without the steps of the event, which its caller
+    /// charged, or which nobody can pay because the run has ended.
+    pub(super) fn put_record(&mut self, span: Span, event: Event) -> Rt<()> {
         let (at, function) = self.user_site(span);
         let Some(audit) = self.audit.as_mut() else {
             return Ok(());

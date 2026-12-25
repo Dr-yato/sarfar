@@ -1,0 +1,266 @@
+# Databases (v0.86)
+
+A program can read and change a PostgreSQL database. The SQL is written out in the program and checked with it, the values go beside it and never into it, the rows arrive as the types the program declares, and what belongs together is kept together or not at all. Which database that is, is said by the person who runs the program, not by the program.
+
+[`examples/warehouse.sfr`](../examples/warehouse.sfr) takes orders against a stock, over the tables of [`examples/data/warehouse.sql`](../examples/data/warehouse.sql). This is its entry:
+
+```sfr
+@allow(db_write: "shop")
+
+@entry
+place_order(product_id: int, quantity: int) -> Result[Order, string]
+    requires quantity > 0 && quantity <= 1000
+{
+    return db_transaction("shop", fn() -> Result[Order, string] {
+        found: Option[Product] := db_query_optional("shop", "select id, name, price_amount, price_currency, stock, since, note from products where id = $1", product_id)?
+        match found {
+            None {
+                return Result.Err(error: "there is no product {product_id}")
+            }
+            Some(product) {
+                if product.stock < quantity {
+                    return Result.Err(error: "only {product.stock} of `{product.name}` left")
+                }
+                total := order_total(product.price, quantity)
+                db_execute("shop", "update products set stock = stock - $2 where id = $1", product_id, quantity)?
+                return db_query_one("shop", "insert into orders (product_id, quantity, total_amount, total_currency) values ($1, $2, $3, $4) returning id, product_id, quantity, total_amount, total_currency", product_id, quantity, amount(total), currency(total))
+            }
+        }
+    })
+}
+```
+
+And this is a run of the program:
+
+```text
+$ createdb shop && psql -q shop -f examples/data/warehouse.sql
+$ sarfar run examples/warehouse.sfr --allow-db-write 'shop=postgres://clerk@localhost/shop?password_file=clerk.pw'
+Desk: EUR 249.00, 12 in stock
+Lamp: EUR 39.95, 3 in stock
+Result.Ok(value: Order(id: 1, product_id: 1, quantity: 10, total: EUR 2365.50))
+Result.Err(error: "only 3 of `Lamp` left")
+Result.Err(error: "there is no product 7")
+2 desks left
+```
+
+## The grant
+
+Without a grant a program that uses a database does not start:
+
+```console
+$ sarfar run examples/warehouse.sfr
+error[SFR-E0076]: `@allow(db_write: "shop")` is not granted, so the program did not start
+  --> examples/warehouse.sfr:10:1
+   |
+10 | @allow(db_write: "shop")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: Run it with `--allow-db-write shop=postgres://USER@localhost/DATABASE`, with the user and the database of your server; `?password_file=FILE` or `?password_env=NAME` at the end says where a password is (docs/databases.md).
+   = docs: docs/diagnostics.md#sfr-e0076
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--allow-db-read NAME=URL` | The program may read the database it calls `NAME`. The database itself refuses every change. |
+| `--allow-db-write NAME=URL` | The program may read and change it. |
+| `--db-seconds N` | How long connecting may take, and then each statement: 30 by default, at most 86400. |
+| `--db-plain-host HOST` | Let a grant name a server on `HOST`, another machine. There is no TLS: see below. |
+
+`run`, `call`, `serve`, and `test` take them, and each may be repeated, `--db-seconds` excepted, for as many databases as the program names. The address is `postgres://USER@HOST[:PORT]/DATABASE`, or, for a Unix socket in the directory `DIR`, `postgres://USER@/DATABASE?host=DIR` (`postgres://USER@:PORT/DATABASE?host=DIR` for another port than 5432). A character with a meaning of its own is written as `%` and two hexadecimal digits. What does not have this form is refused, and the message does not repeat the grant.
+
+**The password** is never in the address, because every process of a machine can read a command line. An address that holds one is refused. It is named by where it is:
+
+- `?password_file=FILE`: the file holds the password alone, on one line;
+- `?password_env=NAME`: the variable holds it.
+
+It is read once, before the program is, and from then on no program of the run can get at it: `read_file` refuses the file, any other file that holds a password of 16 characters or more, and the files in which Linux shows a process's environment, `env` refuses the variable, whatever `--allow-env` grants, and no message, log, or JSON output has a place for it. It has printable ASCII characters only.
+
+**The server proves itself too.** SARFAR speaks SCRAM-SHA-256, in which the password never crosses the connection and the server has to show that it knows it. A server that asks for the password as plain text or as MD5 gets nothing, and neither does one that asks for none though the grant names one: it may be another server. A user the server takes without a password (`trust`, `peer`) is granted without one.
+
+**There is no TLS**, because the standard library has none and SARFAR takes no dependency for it. So a server that is not on this machine is refused when the command starts:
+
+```console
+$ sarfar run examples/warehouse.sfr --allow-db-write shop=postgres://clerk@db.example/shop
+error: the server of the database `shop` is at `db.example`, which is not this machine, and SARFAR has no TLS: everything the program sends and reads would cross the network in plain text. Reach the server through a tunnel that ends on this machine (`ssh -L`, `stunnel`), or, on a network you trust, say so with `--db-plain-host db.example`
+note: run `sarfar --help` for usage.
+```
+
+The addresses `localhost` stands for are looked at again when the connection is made: one that is not a loopback address gets nothing. With `--db-plain-host` everything but the password can be read, and changed, by whoever sits on the way.
+
+## The declaration
+
+A file that calls a database says so in its first lines, whatever else it declares, with and without `--strict`:
+
+```sfr
+@allow(db_read: "shop")      // db_query and its kin, reading
+@allow(db_write: "ledger")   // the same, and changes
+```
+
+The name is always there and always written out, so the first lines of the file you run say every database the program can reach. A call without the declaration, a change under `db_read`, and a declaration nothing needs are `SFR-E0075`. An imported file declares its own, and the file you run covers it, as for files ([security.md](security.md), "Declared capabilities"). A grant to write is narrowed to reading where the program declares only `db_read`.
+
+**Reading only is enforced by the database.** Every transaction of a program that declares `db_read` begins with `READ ONLY`, and PostgreSQL refuses any change of a table or a sequence in it, also one made by a function that a `select` calls. The checker looks at the first word of the SQL for a clearer message, and nothing depends on that.
+
+## The calls
+
+| Call | Result |
+| --- | --- |
+| `db_query(name, sql, values...)` | `Result[[T], string]`: every row, in the order the database gave them |
+| `db_query_one(name, sql, values...)` | `Result[T, string]`: exactly one row; none, or more, is an `Err` |
+| `db_query_optional(name, sql, values...)` | `Result[Option[T], string]`: one row or `None`; more is an `Err` |
+| `db_execute(name, sql, values...)` | `Result[int, string]`: how many rows a statement changed that returns none |
+| `db_transaction(name, function)` | What the function returned, a `Result[T, string]`: see "Transactions" |
+
+`T` is the type of the place the result goes to, as for `from_json`:
+
+```sfr
+items: [Product] := db_query("shop", "select ...")?
+lamp: Result[Product, string] := db_query_one("shop", "select ...")
+count: int := db_query_one("shop", "select count(*) from orders")?
+return db_query("shop", "select ...")          // in a function that returns Result[[Product], string]
+```
+
+**The SQL is one literal.** Not a variable, not a sum of texts, and not a text with `{...}` in it: that is `SFR-E0124`, before the program runs. So no value a program gets from anywhere can become a part of a statement, and a reviewer reads every statement a program can send (`sarfar check --strict` lists them). A choice between two statements is an `if` with both written out. A `{` that belongs to the SQL is written `\{`, as in every text.
+
+**The values follow it**, one for each of `$1`, `$2`, and so on, and are sent beside the statement. The checker compares their number. `where id = any($1)` and other lists have no parameter of their own yet: send `to_json(ids)` and write `where id in (select value::bigint from json_array_elements_text($1::json))`.
+
+**What a statement may be**: one `select`, `values`, `table`, `insert`, `update`, `delete`, or `merge`, or a `with` that ends in one. A `select ... into`, which makes a table, is refused like `create table`. Transactions are `db_transaction`. Tables are made and changed by the people who run the database, with the tools they have for it.
+
+## Types
+
+| SARFAR | From a column of the type | As a value, sent as |
+| --- | --- | --- |
+| `int` | `smallint`, `integer`, `bigint` | `bigint` |
+| `decimal` | `numeric` | `numeric` |
+| `string` | `text`, `varchar`, `char` | `text` |
+| `date` | `date` | `date` |
+| `bool` | `boolean` | `boolean` |
+| `float` | `double precision` | `double precision` |
+| `money`, `money[EUR]` | two columns, `numeric` and text: see below | not sent whole: `amount(m)`, `currency(m)` |
+| `Option[T]` | the same, or `NULL` | the same, or `NULL` for `None` |
+| `secret[T]` | the same; a secret from then on | never (`SFR-E0117`) |
+
+A row is read into one of these, when it has one column, or into a struct, as strictly as `from_json` reads an object ([json.md](json.md)):
+
+- **Every column has its field, and every field its column**, by exactly the same name. `select price as unit_price` renames one. A field's default does not stand in for a missing column.
+- **`NULL` goes only into an `Option`.**
+- **Nothing is rounded or cut.** A `numeric` with more than 18 places or too many digits, `NaN`, and a date before year 1 or after 9999 are an `Err`. So a quotient or an average, which PostgreSQL gives up to 20 places, is rounded in the query: `round(avg(price), 2)`. `numeric` never passes through a `float`, and a `double precision` comes with every digit it has, whatever `extra_float_digits` the server, the database, or the user is set to.
+- **A field `price` of the type `money` reads two columns**, `price_amount` and `price_currency`. An amount finer than its currency, an unknown code, or, for `money[EUR]`, another currency is an `Err`.
+- **An `invariant` of the struct is checked for every row.** A row that breaks it is an `Err`, and the program never holds the value.
+- **Any other type is turned into one of these by the query**: `id::text` for a `uuid`, `made_at::date` or `made_at::text` for a `timestamp`, `lines::text` and then `from_json` for `jsonb`. The message says which cast to write.
+
+Whether the columns fit is known before the statement runs, so a query with a wrong name changes nothing. The message names the column, its type, and the type wanted, and the row of a bad value:
+
+```text
+the column `stock` is of the type numeric, and the field `stock` of `Product` is `int`, read from smallint, integer, or bigint: change the type, or write `stock::bigint` in the query where the database can convert it
+$[0].note: NULL, where only an `Option` may be missing: declare the type as an `Option`, or leave such rows out of the query
+```
+
+**What the database does with a value is the database's.** A `19.999` inserted into a `numeric(12, 2)` column is rounded by PostgreSQL, without a word. Round in the program, where the rule has a name and a record, or use a `check` of the table.
+
+## Errors
+
+A call returns an `Err` for whatever happens at the server or on the way to it; only a limit of the run, or a mistake of the program (`SFR-E0127`), stops the program. The text says what it was:
+
+- `SQLSTATE 23505: duplicate key value violates unique constraint "u" (database `shop`)`: the server refused the statement. The code comes first and has five characters, so a program can ask for one: `starts_with(error, "SQLSTATE 23505")`. The codes are in PostgreSQL's manual, appendix A.
+- `the database `shop` cannot be used: ...`: no connection, a wrong password, a server that is too slow or does not speak the protocol. So ends also a session that a statement set to another `client_encoding` than UTF8, or to `standard_conforming_strings = off`: texts would be stored and read wrong from then on.
+- anything else: the rows do not fit the type, there were none or too many, a commit that was not made.
+
+Of a server's error the program gets the code and the one-line message. The detail (`Key (email)=(ann@example.com) already exists`), the hint, and the context are left out, because they quote data. A few messages quote a value too, such as `invalid input syntax for type date: "..."`, and a message of the database's own functions says what they say. So treat an `Err` as you treat data: do not show it to strangers as it is.
+
+## Transactions
+
+`db_transaction(name, function)` runs the function in one transaction. There are three ends and no fourth:
+
+- the function returns `Ok`: `COMMIT`;
+- it returns `Err`: `ROLLBACK`, and the `Err` is the result;
+- the program stops in it, by a diagnostic, a broken contract, `panic`, a limit, or the death of its process: nothing is kept. No code of the program has to run for that. What never sends `COMMIT` is rolled back by the server when the connection closes.
+
+A transaction cannot be left open or forgotten, since only the prelude can begin one, and it ends where the function does.
+
+- **A statement alone is a transaction of its own.** It is committed when its rows were read into the program's type, invariants included. So an `update ... returning` whose rows do not fit keeps nothing.
+- **Every transaction is `SERIALIZABLE`.** Transactions that run at the same time have the result they would have had one after the other, so the check `if product.stock < quantity` holds when the update runs. The price is that the database refuses one of two that got in each other's way, with `SQLSTATE 40001`, at any statement or at the commit. This protects against other serializable transactions: a program that writes with a weaker level next to it is not held to it. On a standby, which has no serializable transactions, it is `REPEATABLE READ`; a standby older than PostgreSQL 14 does not say that it is one, and refuses every transaction.
+- **Nothing is tried again by itself**, also not after `40001`. Only the caller knows whether what the function did besides (a file, an output) may happen twice. A caller that knows it may calls the function again.
+- **After a statement failed, the transaction can only be rolled back**, as in PostgreSQL. A function that goes on and returns `Ok` gets an `Err` from `db_transaction` that says so. Pass a failure on with `?`.
+- **No transaction inside another** (`SFR-E0127`), also of another database. Functions that change something take part in the transaction of whoever calls them. A statement on another database than the open transaction's is a transaction of its own, and is not taken back with it.
+- **A rollback takes back what the database did.** It does not take back an output, a file, or a change to a variable outside of the function.
+- **A commit whose answer was lost** is an `Err` that says that nobody knows: `The commit was sent and not answered`. Look before you do it again.
+
+## Limits
+
+- **Time.** Connecting, the look-up of the host's name included, has `--db-seconds`, and so has each statement, by the server's own `statement_timeout`; the client gives up one second later. A transaction as a whole has no limit of its own but the run's (`--hard-wall-seconds`).
+- **Memory.** Rows count against `--max-memory` while they arrive, in the interpreter's model, so a query that returns too much stops at the limit and not when the memory is gone. Without that limit a result is at most 256 MiB as values. One row, and any message, is at most 16 MiB, the values of one statement 64 MiB, and they count too.
+- **Steps.** A statement costs 1,000 steps and one for each 64 bytes of its text and values; a row costs one and one for each 64 bytes, and its values what they cost elsewhere.
+- **The server is not trusted.** Every length it sends is checked before anything is taken by it, and room is taken as bytes arrive, not as they are announced. What does not fit the protocol ends the connection and is an `Err`.
+
+One connection for each database is opened at the first call and kept until the run ends. Under `sarfar serve` every call is a run in a process of its own, so every call opens its own: where that matters, put a pooler that keeps transactions whole on the same machine, such as PgBouncer in transaction mode (which this project has not tested).
+
+## The audit log and the review
+
+With `--audit` every statement has a record, and so has every begin, also one that failed, commit, and rollback ([audit.md](audit.md)): the database's name, the SQL as the program has it, how many values went with it and how many rows came back or were changed, and the SQLSTATE of a refusal. No value, no address, and no user is in it. A commit is in the log before it is sent, so under `--strict`, where a full log stops the program, nothing is committed that the log does not have.
+
+`sarfar check --strict` lists every statement with its place, and each query as a doorway where values enter from outside ([audit.md](audit.md), "The review").
+
+## Tests, calls, servers, and agents
+
+- **`sarfar test`** runs a file that declares a database also without a grant. The tests of rules that take their data as arguments run, and one that reaches the database fails with `SFR-E0126`. So write the rule as a function of its own, `order_total` in the example, and test that. With a grant, of a database made for tests, each test has a session of its own, and what it commits stays. There is no fake database.
+
+```console
+$ sarfar test examples/warehouse.sfr
+running 1 test
+test ten of a product cost five percent less ... ok
+
+test result: ok. 1 passed; 0 failed; 0 filtered out
+```
+
+- **`sarfar call` and `sarfar serve`** take the grants as `run` does. A client of a server can call its entries, and grants nothing.
+- **`sarfar mcp`** grants no database: `sarfar_run` and `sarfar_call` refuse a program that declares one, `SFR-E0076`, and the fix names the command for a person to run. An address in a tool call would let an agent choose what this machine connects to. `sarfar_check` checks such a program, and `sarfar_test` tests it as above.
+
+## What it does not protect against
+
+- **The rights of the user in the grant are the outer wall.** `READ ONLY` stops changes; it does not stop a query from reading every table the user may read, and a superuser's `select` reads files of the server. Make a role for the program with the rights it needs.
+- **A `select` can call functions**, and a function can do what its owner lets it, such as `pg_notify` or a call to another server through an extension. `READ ONLY` stops what PostgreSQL counts as a change of the database, which those two are not; before PostgreSQL 16, neither is a change of a large object (`lo_create`, `lo_put`).
+- **A program can write what it reads** into its output or a file it was granted. Name a column `secret[T]` in the struct where that must not happen ([secrets.md](secrets.md)).
+- **SQL is not checked against the database.** A table that does not exist is an `Err` when the statement runs. The checker has no connection, and the same program checks the same everywhere.
+
+## For an AI model: the database card
+
+This is the text a model writing SARFAR is given, in the style of the language card.
+
+```text
+## PostgreSQL: typed rows, literal SQL, transactions
+
+    @allow(db_write: "shop")          // or @allow(db_read: "shop"), which only reads
+
+    struct Item {
+        id: int,
+        name: string,
+        price: money[EUR],            // from the columns price_amount and price_currency
+        due: Option[date]             // NULL only into an Option
+    }
+
+    cheap(most: decimal) -> Result[[Item], string] {
+        return db_query("shop", "select id, name, price_amount, price_currency, due from items where price_amount <= $1", most)
+    }
+
+    rename(id: int, name: string) -> Result[int, string] {
+        return db_transaction("shop", fn() -> Result[int, string] {
+            n := db_execute("shop", "update items set name = $2 where id = $1", id, name)?
+            if n != 1 {
+                return Result.Err(error: "no item {id}")      // rolls back
+            }
+            left: int := db_query_one("shop", "select count(*) from items where name = $1", name)?
+            return Result.Ok(value: left)                      // commits
+        })
+    }
+
+- `db_query` gives `Result[[T], string]`, `db_query_one` `Result[T, string]`, `db_query_optional` `Result[Option[T], string]`, `db_execute` the number of rows changed, `Result[int, string]`. `T` comes from the place: write the type on the binding, or return the call from a function that names it.
+- The database's name and the SQL are string literals. No variable, no `+`, no `{...}` in them. Values are `$1`, `$2`, ... in the SQL and follow it as arguments, in order. To choose between two statements write both, in an `if`.
+- Fields and columns match one to one by name; use `as` to rename. Cast what is no int, decimal, string, date, bool, or float: `id::text`, `made_at::date`. A `money` field `p` reads `p_amount` and `p_currency`; send one as `amount(m), currency(m)`.
+- An error of the server begins with its code: `starts_with(error, "SQLSTATE 23505")` is a duplicate key, `40001` a conflict with another transaction, where the caller may call again. Pass errors on with `?`; after one, the transaction only rolls back.
+- No transaction inside another. Only select, insert, update, delete, merge, values, table, and with: no `begin`, no `create table`.
+- Keep rules in functions that take their data as arguments, and test those: `sarfar test` needs no database for them.
+```
+
+## What v0.86 leaves out
+
+TLS, and MD5 or plain-text passwords. Every database but PostgreSQL. Migrations and any other change of tables. Arrays as parameters and as columns, and `timestamp`, `uuid`, and `json` as types of their own. Savepoints. Reading a result row by row instead of whole. A pool of connections. A cancel request to a server that does not keep its own timeout. SQL checked against the tables it names. A fake database for tests, and a test that is rolled back at its end. A grant for `sarfar mcp`. A SQL text over several lines, since no text of the language has several.

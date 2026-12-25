@@ -377,6 +377,13 @@ fn does_io(which: Builtin) -> bool {
             | Builtin::ReadInput
             | Builtin::EntryInput
             | Builtin::EntryOutput
+            | Builtin::DbQuery
+            | Builtin::DbQueryOne
+            | Builtin::DbQueryOptional
+            | Builtin::DbExecute
+            | Builtin::DbBegin
+            | Builtin::DbCommit
+            | Builtin::DbRollback
     )
 }
 

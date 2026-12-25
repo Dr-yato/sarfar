@@ -1405,6 +1405,26 @@ impl<'a> Compiler<'a> {
                     });
                     return;
                 }
+                // A statement for a database (v0.86). Its name and its SQL
+                // are literals and part of the op; only the values are read.
+                if which.is_sql() {
+                    let call = self.statement(which, args, span);
+                    let Some(call) = call else {
+                        self.code.push(Op::Fail {
+                            span: *span,
+                            message: "a statement for a database was not checked",
+                        });
+                        return;
+                    };
+                    for arg in &args[2..] {
+                        self.operand(arg, Use::Read, true);
+                    }
+                    self.code.push(Op::Database {
+                        call: Rc::new(call),
+                        span: *span,
+                    });
+                    return;
+                }
                 // `push` moves its value in; `pop` and `push` get a `&mut` loan.
                 let mode = if which.reads_only() {
                     Use::Read
@@ -1618,6 +1638,43 @@ impl<'a> Compiler<'a> {
         let mut lambdas = self.lambdas.borrow_mut();
         lambdas.push(compiled);
         lambdas.len() - 1
+    }
+
+    /// The statement of a call of a database (v0.86): `None` for one the type
+    /// checker did not let through.
+    fn statement(&self, which: Builtin, args: &[Expr], span: &Span) -> Option<super::db::Call> {
+        use crate::db::rows::Kind;
+        let literal = |arg: &Expr| match arg {
+            Expr::Str { parts, .. } => literal_text(parts),
+            _ => None,
+        };
+        let kinds = args.get(2..)?.iter().map(|arg| {
+            let ty = self.types.get(&arg.span())?.referent();
+            let ty = match ty {
+                Type::Enum(name, args) if name == "Option" => args.first()?,
+                other => other,
+            };
+            Some(match ty {
+                Type::Int => Kind::Int,
+                Type::Float => Kind::Float,
+                Type::Decimal => Kind::Decimal,
+                Type::Date => Kind::Date,
+                Type::String => Kind::Str,
+                Type::Bool => Kind::Bool,
+                _ => return None,
+            })
+        });
+        let codec = self.checks.json.get(span).cloned().map(Rc::new);
+        if codec.is_none() != (which == Builtin::DbExecute) {
+            return None;
+        }
+        Some(super::db::Call {
+            which,
+            database: literal(&args[0])?,
+            sql: literal(&args[1])?,
+            kinds: kinds.collect::<Option<_>>()?,
+            codec,
+        })
     }
 
     /// `assert` / `assert_eq` (v0.24). The arguments are read, never moved,
