@@ -110,6 +110,17 @@ With either, everything is checked first as before, and then for each program SA
 - Published numbers come only from a results file committed under `bench/results/`, and each says which version and commit it measured. `docs/benchmarks.md`, the README, and any other document quote only those, with the file they come from; the tables come from `sarfar-bench --render`. Never a number from an uncommitted run or from memory.
 - A program, its size, or its checksum is part of the suite: change the SARFAR, Rust, and Python versions and `bench/suite.json` together, then rerun the suite and commit the new results, or say plainly that the published ones are from the earlier suite.
 
+## Changing the interpreter
+
+A program's output, diagnostics, step count, counted memory, and audit log are promises: tests, limits, and logs of earlier runs rest on them. A change that means to keep them, such as one for speed (v0.83), is checked against a release build of the version before it:
+
+```sh
+python3 scripts/compare_runs.py OLD NEW    # every program in the repository, those inside tests too, under many limits: about 3 minutes
+python3 scripts/fuzz_runs.py OLD NEW       # random programs, for as long as `--time` says
+```
+
+Both print each difference and exit with 1 when there is one. A change that means to move a number says so in the pull request and in `docs/roadmap.md`.
+
 ## Rules that keep the tree honest
 
 - A behavior described as implemented needs a test.
