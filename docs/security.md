@@ -306,7 +306,7 @@ Every figure here was measured on 2026-12-20 on Linux x86-64 (12 cores, shared w
 | loans lent deeper at each level of a recursion, under the default 256 MiB | no bound: 3.6 GB, then abort | `SFR-E0109` at 233 MB |
 | loans through 200 maps with keys of 100,000 bytes, under `--strict` | abort at 3.6 GB | finishes at 68 MB |
 
-So the worst kind measured takes 1.56 times its limit, and `crates/sarfarc/tests/host_memory.rs` holds 19 kinds, the worst of each family among them, to at most 2 times, in a child process each. The documented factor stays 2: a run under `--max-memory M` takes at most about 2·M for its values, plus about 7 MB for the interpreter, its compiled program, and what the checker took for the source (below). Other platforms and allocators are not measured.
+So the worst kind measured takes 1.56 times its limit, and `crates/sarfarc/tests/host_memory.rs` holds 22 kinds, the worst of each family among them, to at most 2 times, in a child process each. The documented factor stays 2: a run under `--max-memory M` takes at most about 2·M for its values, plus about 7 MB for the interpreter, its compiled program, and what the checker took for the source (below). Other platforms and allocators are not measured.
 
 **Time per charged step.** Method: each of 157 programs repeats one operation, with its arguments chosen to make it as slow per charged step as a program can; it is run to two step limits 3,000,000 apart under `--max-memory 1G`, and the figure is the difference in CPU time divided by the difference in steps, so building the data does not count. A normal step (`n = n + 1` in a loop) took 25 to 42 ns in the same batches; the ratios are against 33 ns.
 
