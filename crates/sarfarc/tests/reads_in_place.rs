@@ -380,3 +380,57 @@ main {
         "2\n",
     );
 }
+
+/// The body of a loop over `clone(xs)` may change `xs`, which is what the
+/// clone is for (the fix of `SFR-E0035` writes one): the loop walks what the
+/// array held when it began, whichever way the body changes it.
+#[test]
+fn a_loop_over_a_clone_does_not_see_what_its_body_changes() {
+    prints(
+        r#"struct Bag { items: [[int]], n: int }
+impl Bag {
+    grow(self: &mut Bag) -> int {
+        self.items[0] = []
+        return push(&mut self.items, [self.n])
+    }
+}
+add(xs: &mut [int]) -> int {
+    mut turns := 0
+    for x in clone(xs) {
+        push(&mut xs, x)
+        turns = turns + 1
+    }
+    return turns
+}
+main {
+    mut xs := [1, 2, 3]
+    for x in clone(xs) { push(&mut xs, x * 10) }
+    echo(xs)
+    for i, x in clone(xs) {
+        if len(xs) > 2 { pop(&mut xs) }
+        echo("{i} {x}")
+    }
+    echo("{add(&mut xs)} {xs}")
+    mut bag := Bag(items: [[1, 2], [3]], n: 4)
+    for item in clone(bag.items) { echo("{bag.grow()} {item}") }
+    for i, item in clone(bag.items) {
+        for n in &mut bag.items[i] { n = n + 1 }
+        reverse(&mut bag.items)
+        echo(item)
+    }
+    echo(bag)
+    mut rows := [[1, 2], [3, 4]]
+    for row in &mut rows {
+        for x in clone(row) { push(&mut row, x) }
+    }
+    echo(rows)
+}"#,
+        "[1, 2, 3, 10, 20, 30]\n\
+         0 1\n1 2\n2 3\n3 10\n4 20\n5 30\n\
+         2 [1, 2, 1, 2]\n\
+         3 [1, 2]\n4 [3]\n\
+         []\n[3]\n[4]\n[4]\n\
+         Bag(items: [[], [3], [6], [4]], n: 4)\n\
+         [[1, 2, 1, 2], [3, 4, 3, 4]]\n",
+    );
+}

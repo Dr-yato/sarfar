@@ -731,6 +731,10 @@ impl<'a> Compiler<'a> {
                     index,
                     after,
                     span: *span,
+                    lent: matches!(
+                        iter,
+                        Expr::Borrow { mutable: false, expr, .. } if place_parts(expr).is_some()
+                    ),
                 };
             }
             Stmt::Expr { expr, .. } => {
