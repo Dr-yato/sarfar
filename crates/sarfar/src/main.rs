@@ -14,6 +14,7 @@ mod http;
 mod lsp;
 mod mcp;
 mod os;
+mod sandbox;
 mod scan;
 mod serve;
 mod strict;
@@ -318,6 +319,12 @@ COMMANDS:
                                          check, test, fmt, and audit summarize take the four
                                          --hard-* flags too (docs/security.md, "Two layers of
                                          limits")
+        --sandbox=required|on|off        Have the kernel refuse the program what the grants do not
+                                         need, in a worker process: files outside the granted
+                                         directories, sockets, other processes (64-bit Linux only;
+                                         docs/security.md, "The sandbox"). `on`, what this system
+                                         has, with --strict; `off` without. `required`: all of it, or
+                                         nothing runs (SFR-E0132)
         --output human|json              Diagnostics format (human output streams as it runs)
     check [<file>] [--output human|json] Parse, typecheck, and check moves and @allow declarations;
                                          do not run. Lists what the program declares. Without
@@ -337,6 +344,7 @@ COMMANDS:
         --max-output BYTES               As for run, for each test on its own
         --strict                         As for run (the step default stays 50000000)
         --max-source BYTES               As for run
+        --sandbox=required|on|off        As for run; of a directory, around each file's tests
         --allow-read[=DIR]               As for run
         --allow-write[=DIR]              As for run
         --allow-env[=NAME,...]           As for run
@@ -356,7 +364,7 @@ COMMANDS:
                                          As for run
         --approvals DIR, --approval-key-file FILE
                                          As for run
-        --max-steps, --max-memory, --max-output, --max-source, --strict,
+        --max-steps, --max-memory, --max-output, --max-source, --strict, --sandbox,
         --audit FILE, --audit-max-records, --audit-max-bytes, --audit-key-file
                                          As for run; the arguments' decode and
                                          the result's encode count (a limit hit
@@ -396,6 +404,7 @@ COMMANDS:
         --max-steps, --max-memory, --max-output, --max-source, --audit-max-records,
         --audit-max-bytes, --audit-key-file, --hard-memory, --hard-seconds, --hard-wall-seconds
                                          As for call, for every call
+        --sandbox=required|on|off        As for run, for every call; `on` by default
         --hard-output BYTES              The largest answer (default 4M)
     fmt <file> [--write | --check]       Canonical format (parse, then pretty-print)
         --strict                         Format in a worker process under the default hard limits
@@ -437,7 +446,9 @@ COMMANDS:
         --approvals DIR, --approval-key-file FILE
                                          As for run, for the runs and calls of every client: no tool
                                          call can give, name, or make an approval
-    build                                Not implemented in v0.87
+        --sandbox=required|on|off        As for run, for every call that runs a program; `on` by
+                                         default
+    build                                Not implemented in v0.88
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -446,7 +457,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.87
+    2    usage error, or a command that is not implemented in v0.88
     3    input/output error (missing file, unreadable path, scaffold conflict, an address `serve`
          cannot listen on)
     4    call: the function returned the Err of its Result; audit verify: the log is incomplete
@@ -462,9 +473,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.87");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.88");
     eprintln!(
-        "note: v0.87 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.88 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -519,7 +530,9 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     };
     // With hard limits the work is a worker's, and this process only
     // watches it: nothing of the program is read here.
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
+    if let Role::Supervise(hard) =
+        hard::role(&limits.hard(LimitFlags::Run, None), limits.sandboxed())?
+    {
         return Ok(supervise(Supervised {
             command: "run",
             args: args.to_vec(),
@@ -561,10 +574,15 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         }
     };
     // After the run (v0.63): the lock is written only when it succeeded.
+    let when = if limits.sandboxed() {
+        "the program runs without an error and without a sandbox"
+    } else {
+        RUN_PASSES
+    };
     let lock = |ok: bool| {
         let lock = package
             .as_ref()
-            .and_then(|(here, graph)| here.lock(graph, ok, RUN_PASSES, limits.strict));
+            .and_then(|(here, graph)| here.lock(graph, ok, when, limits.strict));
         // Under `--strict` a lock that is not current is the error itself.
         if output == Output::Human && !limits.strict {
             print_lock_note(lock.as_ref());
@@ -606,9 +624,13 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         files_dir: None,
         entry_arguments: None,
         call_name: None,
+        sandbox: limits.sandbox().sandbox(true),
     };
+    // From inside the sandbox no lock is read or written: it is compared
+    // before, and a missing one stays missing.
+    let before = limits.sandboxed().then(|| lock(false));
     let report = run_source_with(&file, &source, &options);
-    let lock = lock(report.ok);
+    let lock = before.unwrap_or_else(|| lock(report.ok));
     let seal = report.audit_seal.clone();
     let mut code = emit(&with_lock(report, lock), output);
     if sarfarc::interpreter::output_lost() {
@@ -775,7 +797,9 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     // worker is told `--args-stdin` and gets them through a pipe. A file
     // of arguments the worker reads itself, and standard input it
     // inherits; either way at most the 64 MiB a call reads.
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
+    if let Role::Supervise(hard) =
+        hard::role(&limits.hard(LimitFlags::Run, None), limits.sandboxed())?
+    {
         let (worker_args, input) = match &arguments {
             Some((flag, value)) if flag == "--args" => (
                 args_through_stdin(args, args_at),
@@ -834,6 +858,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         audit,
         audit_key,
         audit_hard: limits.hard(LimitFlags::Run, None).audit(),
+        sandbox: limits.sandbox().sandbox(true),
         ..RunOptions::default()
     };
     let Some(function) = function.clone() else {
@@ -1082,7 +1107,10 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
     if let Err(diagnostic) = ready_databases(&mut databases)? {
         return Ok(emit(&Report::failure("", vec![diagnostic]), output));
     }
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Test, options.max_steps))? {
+    if let Role::Supervise(hard) = hard::role(
+        &limits.hard(LimitFlags::Test, options.max_steps),
+        limits.sandboxed(),
+    )? {
         return Ok(supervise(Supervised {
             command: "test",
             args: args.to_vec(),
@@ -1104,6 +1132,12 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         max_output: limits.max_output,
         strict: limits.strict,
         max_source: limits.max_source,
+        // Only around the thread of each file's tests when there are more
+        // files: those that follow have still to be read.
+        sandbox: limits.sandbox().sandbox(
+            path.as_deref()
+                .is_some_and(|path| !Path::new(path).is_dir()),
+        ),
         ..RunOptions::default()
     };
     // Without a file or directory, inside a package: all of it (v0.59).
@@ -1577,7 +1611,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
     if limits.strict && file.is_none() {
         return Err("`sarfar check --strict` checks one file: name it".to_string());
     }
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Check, None))? {
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Check, None), false)? {
         return Ok(supervise(Supervised {
             command: "check",
             args: args.to_vec(),
@@ -1662,6 +1696,8 @@ struct Limits {
     audit_key_file: Option<PathBuf>,
     /// The `--hard-*` flags as given.
     hard: Hard,
+    /// `--sandbox` as given.
+    sandbox: Option<sandbox::Mode>,
 }
 
 impl Limits {
@@ -1681,6 +1717,21 @@ impl Limits {
             source: self.max_source.unwrap_or(sarfarc::DEFAULT_STRICT_SOURCE),
         });
         Hard::resolve(self.hard, counted)
+    }
+
+    /// The sandbox of the run (v0.88): what `--sandbox` says, and under
+    /// `--strict` what this system has.
+    fn sandbox(&self) -> sandbox::Mode {
+        self.sandbox.unwrap_or(if self.strict {
+            sandbox::Mode::On
+        } else {
+            sandbox::Mode::Off
+        })
+    }
+
+    /// Whether the command puts one up, in its worker.
+    fn sandboxed(&self) -> bool {
+        self.sandbox() != sandbox::Mode::Off
     }
 
     fn any(&self) -> bool {
@@ -1730,6 +1781,14 @@ impl Limits {
         }
         if command == LimitFlags::Plain {
             return Ok(false);
+        }
+        // `check` runs nothing.
+        if command != LimitFlags::Check {
+            if let Some(value) = flag_value("--sandbox", arg, args, index)? {
+                once("--sandbox", self.sandbox.is_some())?;
+                self.sandbox = Some(sandbox::Mode::parse(&value)?);
+                return Ok(true);
+            }
         }
         // `sarfar test` reads `--max-steps` as `--timeout-steps`.
         if command != LimitFlags::Test {
@@ -1888,7 +1947,7 @@ fn cmd_audit(args: &[String]) -> Result<i32, String> {
     };
     // A log is text a program's run wrote: with hard limits it is read in
     // a worker.
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None))? {
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None), false)? {
         return Ok(supervise(Supervised {
             command: "audit",
             args: args.to_vec(),
@@ -2333,7 +2392,7 @@ fn cmd_fmt(args: &[String]) -> Result<i32, String> {
         return Err("`--write` and `--check` cannot be used together".to_string());
     }
     let file = file.ok_or_else(|| "missing source file".to_string())?;
-    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None))? {
+    if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None), false)? {
         return Ok(supervise(Supervised {
             command: "fmt",
             args: args.to_vec(),

@@ -10,7 +10,7 @@
 //! an end: [`Connection::allow`] gives the next exchange its time.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use super::{scram, shown, Database, Databases, Place};
@@ -693,7 +693,7 @@ fn refused_only(body: &[u8]) -> Answer<Failure> {
 /// server that takes no connections, or no name server, makes a wait for
 /// ever. So a thread does it, which is left behind when it takes too long:
 /// what it gets then is closed at once.
-fn within<T: Send + 'static>(
+pub(super) fn within<T: Send + 'static>(
     time: Duration,
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> Option<std::io::Result<T>> {
@@ -723,13 +723,21 @@ fn socket(database: &Database, all: &Databases, until: Instant) -> Answer<Box<dy
             .filter(|left| !left.is_zero())
             .ok_or_else(late)
     };
-    let (host, port) = match &database.place {
-        Place::Tcp { host, port } => (host, *port),
+    let host = match &database.place {
+        Place::Tcp { host, .. } => host,
         #[cfg(unix)]
         Place::Unix { dir, port } => {
             let path = dir.join(format!(".s.PGSQL.{port}"));
-            let connect = move || std::os::unix::net::UnixStream::connect(path);
-            return match within(left()?, connect).ok_or_else(late)? {
+            let connected = match all.connect {
+                Some(direct) => match (direct.0)(&path, left()?) {
+                    Err(err) if err.kind() == ErrorKind::TimedOut => None,
+                    done => Some(done),
+                },
+                None => within(left()?, move || {
+                    std::os::unix::net::UnixStream::connect(path)
+                }),
+            };
+            return match connected.ok_or_else(late)? {
                 Ok(socket) => Ok(Box::new(socket)),
                 Err(err) => lost(format!("no server at the granted Unix socket: {err}")),
             };
@@ -737,12 +745,7 @@ fn socket(database: &Database, all: &Databases, until: Instant) -> Answer<Box<dy
         #[cfg(not(unix))]
         Place::Unix { .. } => return lost("this platform has no Unix sockets"),
     };
-    let name = host.clone();
-    let look_up = move || {
-        let found = (name.as_str(), port).to_socket_addrs()?;
-        Ok(found.collect::<Vec<_>>())
-    };
-    let found = match within(left()?, look_up).ok_or_else(late)? {
+    let found = match database.addresses(left()?).ok_or_else(late)? {
         Ok(found) => found,
         Err(err) => return lost(format!("the granted host was not found: {err}")),
     };

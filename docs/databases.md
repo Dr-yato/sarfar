@@ -187,7 +187,7 @@ A transaction cannot be left open or forgotten, since only the prelude can begin
 
 ## Limits
 
-- **Time.** Connecting, the look-up of the host's name included, has `--db-seconds`, and so has each statement, by the server's own `statement_timeout`; the client gives up one second later. A transaction as a whole has no limit of its own but the run's (`--hard-wall-seconds`).
+- **Time.** Connecting, the look-up of the host's name included, has `--db-seconds` (in the sandbox the names are looked up before the program starts, and have that time for themselves), and so has each statement, by the server's own `statement_timeout`; the client gives up one second later. A transaction as a whole has no limit of its own but the run's (`--hard-wall-seconds`).
 - **Memory.** Rows count against `--max-memory` while they arrive, in the interpreter's model, so a query that returns too much stops at the limit and not when the memory is gone. Without that limit a result is at most 256 MiB as values. One row, and any message, is at most 16 MiB, the values of one statement 64 MiB, and they count too.
 - **Steps.** A statement costs 1,000 steps and one for each 64 bytes of its text and values; a row costs one and one for each 64 bytes, and its values what they cost elsewhere.
 - **The server is not trusted.** Every length it sends is checked before anything is taken by it, and room is taken as bytes arrive, not as they are announced. What does not fit the protocol ends the connection and is an `Err`.

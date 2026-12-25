@@ -325,7 +325,9 @@ fn a_stopped_run_is_sealed_with_its_key() {
 fn a_log_that_cannot_be_written_on_is_still_one_chain() {
     let dir = temp_dir("full");
     let (mut cut, mut ended) = (0, 0);
-    for width in (1..240).step_by(12) {
+    let widths = (1..240).step_by(12);
+    // Also from inside the sandbox, where the log is only a descriptor.
+    for (width, mode) in widths.flat_map(|width| [(width, "off"), (width, "on")]) {
         let name = "f".repeat(width);
         // Two calls, or eight: the logs reach past the limit of either
         // shell. Until v0.83 the longest had 2,070 bytes, which a shell that
@@ -344,8 +346,9 @@ fn a_log_that_cannot_be_written_on_is_still_one_chain() {
         let ran = Command::new("sh")
             .args([
                 "-c",
-                "trap '' XFSZ; ulimit -f 3; \"$S\" run --audit log p.sfr",
+                "trap '' XFSZ; ulimit -f 3; \"$S\" run --sandbox=$M --audit log p.sfr",
             ])
+            .env("M", mode)
             .env("S", env!("CARGO_BIN_EXE_sarfar"))
             .current_dir(&dir)
             .stdin(Stdio::null())

@@ -842,6 +842,10 @@ pub(crate) fn classify(
             requires_broken(file, source, func, &diag.message),
         );
     }
+    // Nothing of the program ran.
+    if diag.id == ErrorId::Sandbox.code() {
+        return (CallStatus::DoesNotStart, diag);
+    }
     for (id, status) in [
         (ErrorId::ApprovalNeeded, CallStatus::NeedsApproval),
         (ErrorId::ApprovalDenied, CallStatus::Denied),

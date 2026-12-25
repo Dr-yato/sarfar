@@ -85,4 +85,7 @@ server "touch standby/standby.signal"
 start standby "$((PORT + 1))"
 
 "$PG_BIN/postgres" --version >&2
-SARFAR_TEST_POSTGRES="$DIR:$PORT" cargo test -p sarfarc --test databases_real --locked "$@"
+export SARFAR_TEST_POSTGRES="$DIR:$PORT"
+cargo test -p sarfarc --test databases_real --locked "$@"
+# And from inside the sandbox of the command line.
+cargo test -p sarfar --test sandbox --locked a_real_database

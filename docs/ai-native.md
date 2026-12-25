@@ -23,7 +23,7 @@ Not implemented. The protocol is the stable tool surface an agent calls instead 
 | Tests | Run the package tests, not `cargo test` of this compiler. One file's tests (with its imports) run with `sarfar test` and the MCP tool `sarfar_test`, and since v0.59 a whole package's with `sarfar test` inside it; the MCP tool still takes one file |
 | Compile | Native build, which v0.1 does not do |
 | Profiling | Measurements from a real run |
-| Security analysis | Capability use and sandbox results. `sarfar_check` lists the file access a program declares (v0.52); there is no sandbox |
+| Security analysis | Capability use and sandbox results. `sarfar_check` lists the file access a program declares (v0.52); since v0.88 the kernel enforces the grants on Linux (`security.md`, "The sandbox") |
 | Tool schemas | Machine-readable descriptions of these tools. The MCP tools have JSON Schemas for their input and output (v0.44) |
 
 LSP and MCP are the ways that protocol is exposed. `sarfar lsp` (v0.21) serves editors. `sarfar mcp` (v0.44) serves agents with the check, run, test, format, and explain tools, and since v0.57 with symbols, the type at a position, definitions, and references; project inspection, dependencies, compile, profiling, and security analysis are not tools yet. The CLI JSON remains an agent interface too. Human output remains the default for people.
@@ -42,7 +42,7 @@ Mostly not implemented. What exists: the interpreter recursion cap (default 1000
 
 The design requires:
 
-- Sandboxed execution.
+- Sandboxed execution beyond Linux (v0.88) and around the check of a program.
 - Explicit filesystem and network permissions. Files are declared and granted since v0.52; there is no network yet.
 - Resource limits and timeouts.
 - Secret isolation. Since v0.76 a value declared `secret[T]` cannot be shown or written by code whose file does not declare `@allow(reveal)` (`secrets.md`); that is not information-flow control, and not protection against the host.
