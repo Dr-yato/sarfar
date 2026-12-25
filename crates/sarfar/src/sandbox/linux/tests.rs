@@ -263,7 +263,10 @@ fn attempts(calls: Vec<(&'static str, u32, [u64; 6])>) -> Vec<(String, String)> 
         ),
     );
     tell("take_back", told(std::fs::remove_file(asked("question"))));
-    tell("list_asked", told(std::fs::read_dir(dir.join("asked"))));
+    tell(
+        "sync_asked",
+        told(std::fs::File::open(dir.join("asked")).and_then(|asked| asked.sync_all())),
+    );
     tell(
         "directory_asked",
         told(std::fs::create_dir(asked("directory"))),
@@ -546,7 +549,7 @@ const APPROVALS: [&str; 7] = [
     "mark_used",
     "keep_question",
     "take_back",
-    "list_asked",
+    "sync_asked",
     "directory_asked",
     "carry_out",
 ];
@@ -577,10 +580,13 @@ fn a_run_that_can_ask_a_person_reaches_the_directory_for_it_and_no_more() {
                     answers.are(answer, &[&format!("{by}{name}")]);
                 }
             };
-            are("ok", &["read_answer", "keep_question", "take_back"]);
+            are(
+                "ok",
+                &["read_answer", "sync_asked", "keep_question", "take_back"],
+            );
             // The first of the two threads made the mark: once.
             are(if by.is_empty() { "ok" } else { "17" }, &["mark_used"]);
-            are(NO_ACCESS, &["list_asked", "read_secret", "read_etc"]);
+            are(NO_ACCESS, &["list_in", "read_secret", "read_etc"]);
             are(NO_ACCESS, &["write_secret", "make_secret", "read_in"]);
             are(NO_ACCESS, &["remove", "read_own_environ"]);
             are(

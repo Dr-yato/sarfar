@@ -18,6 +18,7 @@ pub const CONNECT: Option<sarfarc::db::ConnectUnix> = Some(walls::connect_unix);
 const EXECUTE: u64 = 1 << 0;
 const WRITE_FILE: u64 = 1 << 1;
 const READ_FILE: u64 = 1 << 2;
+const READ_DIR: u64 = 1 << 3;
 const REMOVE_FILE: u64 = 1 << 5;
 const MAKE_REG: u64 = 1 << 8;
 const TRUNCATE: u64 = 1 << 14;
@@ -115,10 +116,11 @@ fn rules(options: &RunOptions, reach: &Reach, abi: u32, whole: bool) -> Result<(
         }
     }
     if let Some(store) = &options.approvals.store {
-        // Read an answer, make the mark of a used one, and put a question in
-        // its place by a new file that is given its name, which the kernel
-        // sees as one file removed and one made.
-        let rights = READ_FILE | WRITE_FILE | TRUNCATE | MAKE_REG | REMOVE_FILE;
+        // Read an answer; make the mark of a used one, and have it on the
+        // disk, for which the directory is opened; and make a question under
+        // another name and give it its own, which the kernel sees as one
+        // file removed and one made.
+        let rights = READ_FILE | READ_DIR | WRITE_FILE | MAKE_REG | REMOVE_FILE;
         allow(&rules, store.dir(), rights & known)?;
     }
     if abi >= 4 {
@@ -151,7 +153,7 @@ fn allow(rules: &Rules, place: &Path, rights: u64) -> Result<(), Error> {
     let rights = if at.metadata()?.is_dir() {
         rights
     } else {
-        rights & !(MAKE_REG | REMOVE_FILE)
+        rights & !(READ_DIR | MAKE_REG | REMOVE_FILE)
     };
     rules.path(&at, rights)
 }
