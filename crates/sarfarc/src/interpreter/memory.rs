@@ -1,74 +1,115 @@
 //! Bindings, places, and loans at run time, and the built-in functions that
 //! read or change them.
 
+use std::rc::Rc;
+
 use super::ops::PathOp;
-use super::value::{RefStep, Shape, Value};
-use super::{Rt, Slot, Vm};
+use super::slots::{table_room, Scope, Slot, Var};
+use super::value::{Name, RefStep, Shape, Steps, Value};
+use super::{Frame, Rt, Vm};
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
 
 impl Vm<'_> {
-    /// Index of the innermost scope that defines `name`: one of the
-    /// running frame's scopes, or else the constants' (v0.79: found in the
-    /// index of bound names, not by looking through every live scope).
-    pub(super) fn find_slot(&self, name: &str) -> Option<usize> {
-        let scopes = self.bound.get(name)?;
-        let base = self.frames.last().map_or(0, |frame| frame.scope_base);
-        match scopes.last() {
-            Some(&top) if top >= base => Some(top),
-            _ => scopes
-                .first()
-                .copied()
-                .filter(|&first| first < self.globals),
-        }
+    /// The position of a variable of the running frame, or of a constant
+    /// (v0.83: decided when the program was compiled, not looked up).
+    #[inline(always)]
+    pub(super) fn slot_of(&self, var: Var) -> usize {
+        var.slot(self.base)
+    }
+
+    /// What the program calls the variable.
+    pub(super) fn name_of(&self, var: Var) -> &Name {
+        &self.var_names[var.name as usize]
+    }
+
+    /// The innermost variable of the running frame that is called `name`:
+    /// for a message about a contract, which knows its names only.
+    fn slot_named(&self, name: &str) -> Option<usize> {
+        (self.base..self.slots.len()).rev().find(|&at| {
+            let slot = &self.slots[at];
+            slot.bound && self.var_names[slot.name as usize].as_str() == name
+        })
+    }
+
+    /// The variable at `at`, when it is bound.
+    #[inline(always)]
+    fn bound_slot(&self, at: usize) -> Option<&Slot> {
+        self.slots.get(at).filter(|slot| slot.bound)
+    }
+
+    /// Leave the running frame, which is the one after `depth - 1` others,
+    /// for the fast paths: nothing of it is needed any more.
+    #[inline(always)]
+    pub(super) fn leave_frame(&mut self, depth: usize) {
+        self.frames.truncate(depth);
+        self.base = self.frames[depth - 1].base;
+    }
+
+    /// Start running the code of `frame`, whose variables begin after
+    /// every one there is.
+    #[inline(always)]
+    pub(super) fn push_frame(&mut self, frame: Frame) {
+        self.base = frame.base;
+        self.frames.push(frame);
+    }
+
+    /// Leave the running frame. Its variables stay until its scopes go.
+    pub(super) fn pop_frame(&mut self) -> Option<Frame> {
+        let frame = self.frames.pop();
+        self.base = self.frames.last().map_or(0, |frame| frame.base);
+        frame
     }
 
     /// A new innermost scope.
+    #[inline(always)]
     pub(super) fn push_scope(&mut self) {
-        self.scopes.push(std::collections::HashMap::new());
+        self.scopes.push(Scope {
+            start: self.slots.len(),
+            bound: 0,
+        });
     }
 
-    /// Drop the innermost scope, and its names from the index.
+    /// Drop the innermost scope and its variables.
+    #[inline(always)]
     pub(super) fn pop_scope(&mut self) {
-        let Some(scope) = self.scopes.pop() else {
-            return;
-        };
-        for name in scope.keys() {
-            if let Some(scopes) = self.bound.get_mut(name.as_str()) {
-                scopes.pop();
-                if scopes.is_empty() {
-                    self.bound.remove(name.as_str());
-                }
-            }
+        if let Some(scope) = self.scopes.pop() {
+            self.slots.truncate(scope.start);
         }
     }
 
     /// Drop every scope from `len` on.
+    #[inline(always)]
     pub(super) fn truncate_scopes(&mut self, len: usize) {
-        while self.scopes.len() > len {
-            self.pop_scope();
+        if let Some(scope) = self.scopes.get(len) {
+            let start = scope.start;
+            self.slots.truncate(start);
+            self.scopes.truncate(len);
+            // The room a deep recursion leaves behind is given back: the
+            // memory model counts none for it.
+            if self.slots.capacity() > 4096 && self.slots.len() < self.slots.capacity() / 8 {
+                self.slots.shrink_to(self.slots.capacity() / 4);
+            }
         }
     }
 
-    /// Follow a loan to the binding that owns the value, and the element
+    /// Follow a loan to the variable that owns the value, and the element
     /// path. A loan of a part of a part, lent on through recursion, has a
     /// path as long as the recursion is deep, and every use of it follows
     /// the path: a step per 16 of its steps is charged (v0.79, second
     /// review: at a depth of 44,000 a use cost 400 µs for one step).
-    pub(super) fn owner(&mut self, scope: usize, name: &str) -> (usize, String, Vec<RefStep>) {
-        let found = match self.scopes[scope]
-            .get(name)
-            .and_then(|slot| slot.value.as_ref())
-        {
-            Some(Value::Ref { scope, name, path }) => (*scope, name.clone(), path.clone()),
-            _ => (scope, name.to_string(), Vec::new()),
+    pub(super) fn owner(&mut self, var: Var) -> (usize, Name, Steps) {
+        let at = self.slot_of(var);
+        let found = match self.slots.get(at).and_then(|slot| slot.value.as_ref()) {
+            Some(Value::Ref { slot, name, path }) => (*slot, Rc::clone(name), path.clone()),
+            _ => (at, Rc::clone(self.name_of(var)), Steps::default()),
         };
         self.charge_steps(path_cost(&found.2));
         found
     }
 
-    pub(super) fn value_at(&self, scope: usize, owner: &str, path: &[RefStep]) -> Option<&Value> {
-        let mut value = self.scopes.get(scope)?.get(owner)?.value.as_ref()?;
+    pub(super) fn value_at(&self, slot: usize, path: &[RefStep]) -> Option<&Value> {
+        let mut value = self.slots.get(slot)?.value.as_ref()?;
         for step in path {
             value = match (value, step) {
                 (Value::Array(items), RefStep::At(i)) => items.get(*i)?,
@@ -83,13 +124,8 @@ impl Vm<'_> {
         Some(value)
     }
 
-    pub(super) fn value_at_mut(
-        &mut self,
-        scope: usize,
-        owner: &str,
-        path: &[RefStep],
-    ) -> Option<&mut Value> {
-        let mut value = self.scopes.get_mut(scope)?.get_mut(owner)?.value.as_mut()?;
+    pub(super) fn value_at_mut(&mut self, slot: usize, path: &[RefStep]) -> Option<&mut Value> {
+        let mut value = self.slots.get_mut(slot)?.value.as_mut()?;
         for step in path {
             value = match (value, step) {
                 (Value::Array(items), RefStep::At(i)) => items.get_mut(*i)?,
@@ -101,49 +137,60 @@ impl Vm<'_> {
         Some(value)
     }
 
-    pub(super) fn lookup(&mut self, name: &str, span: Span, take: bool) -> Rt<Value> {
-        let Some(scope) = self.find_slot(name) else {
-            return Err(self.internal(span, &format!("undefined name `{name}` at runtime")));
-        };
-        let borrowed = matches!(
-            self.scopes[scope]
-                .get(name)
-                .and_then(|slot| slot.value.as_ref()),
-            Some(Value::Ref { .. })
-        );
-        if take && !borrowed {
-            return match self.scopes[scope]
-                .get_mut(name)
-                .and_then(|slot| slot.value.take())
-            {
-                Some(value) => Ok(value),
-                None => Err(self.internal(span, &format!("use of moved value `{name}`"))),
-            };
-        }
-        // Reading through a loan copies; nothing is ever moved out of a loan.
-        let (scope, owner, path) = self.owner(scope, name);
-        match self.value_at(scope, &owner, &path).cloned() {
-            Some(value) => {
-                self.charge(&value);
-                Ok(value)
-            }
-            None if borrowed => {
-                Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
-            }
-            None => Err(self.internal(span, &format!("use of moved value `{name}`"))),
-        }
+    pub(super) fn lookup(&mut self, var: Var, span: Span, take: bool) -> Rt<Value> {
+        self.read_slot(self.slot_of(var), var.name, span, take)
     }
 
-    /// Where an assignment to `name` writes: the owner (and element) when `name`
+    /// The value of the variable called `name`, for a message.
+    pub(super) fn lookup_named(&mut self, name: &str, span: Span) -> Rt<Value> {
+        let Some(at) = self.slot_named(name) else {
+            return Err(self.internal(span, &format!("undefined name `{name}` at runtime")));
+        };
+        self.read_slot(at, self.slots[at].name, span, false)
+    }
+
+    fn read_slot(&mut self, at: usize, name: u32, span: Span, take: bool) -> Rt<Value> {
+        let vm = &*self;
+        let error = |what: &str, after: &str| {
+            let name = &vm.var_names[name as usize];
+            Err(vm.internal(span, &format!("{what} `{name}`{after}")))
+        };
+        let Some(slot) = vm.bound_slot(at) else {
+            return error("undefined name", " at runtime");
+        };
+        let value = match &slot.value {
+            None => return error("use of moved value", ""),
+            // Reading through a loan copies; nothing is ever moved out of
+            // a loan.
+            Some(Value::Ref { slot, path, .. }) => {
+                let Some(value) = vm.value_at(*slot, path) else {
+                    return error("loan of", " outlived its owner");
+                };
+                let (value, cost) = (value.clone(), path_cost(path));
+                self.charge_steps(cost);
+                value
+            }
+            Some(value) if !take => value.clone(),
+            Some(_) => {
+                return Ok(self.slots[at].value.take().unwrap_or(Value::Bool(false)));
+            }
+        };
+        self.charge(&value);
+        Ok(value)
+    }
+
+    /// Where an assignment to `var` writes: the owner (and element) when `var`
     /// is a loan. Writing through `&mut` skips the `mut` check; the checker allowed it.
-    pub(super) fn writable(&mut self, name: &str, span: Span) -> Rt<(usize, String, Vec<RefStep>)> {
-        let Some(scope) = self.find_slot(name) else {
+    pub(super) fn writable(&mut self, var: Var, span: Span) -> Rt<(usize, Name, Steps)> {
+        let at = self.slot_of(var);
+        let Some(slot) = self.bound_slot(at) else {
+            let name = self.name_of(var);
             return Err(self.internal(span, &format!("assignment to unknown name `{name}`")));
         };
-        let slot = &self.scopes[scope][name];
         if matches!(slot.value, Some(Value::Ref { .. })) {
-            return Ok(self.owner(scope, name));
+            return Ok(self.owner(var));
         }
+        let name = self.name_of(var);
         if !slot.mutable {
             return Err(self.diag(
                 ErrorId::ImmutableAssign,
@@ -152,45 +199,57 @@ impl Vm<'_> {
                 Some(format!("Declare it with `mut {name} := ...`.")),
             ));
         }
-        Ok((scope, name.to_string(), Vec::new()))
+        Ok((at, Rc::clone(name), Steps::default()))
     }
 
-    pub(super) fn assign(&mut self, name: &str, value: Value, span: Span) -> Rt<()> {
-        let (scope, owner, path) = self.writable(name, span)?;
-        if path.is_empty() {
-            if let Some(slot) = self.scopes[scope].get_mut(&owner) {
+    pub(super) fn assign(&mut self, var: Var, value: Value, span: Span) -> Rt<()> {
+        let at = self.slot_of(var);
+        // The usual case: a variable that holds its own value (v0.83).
+        if let Some(slot) = self.slots.get_mut(at) {
+            if slot.bound && slot.mutable && !matches!(slot.value, Some(Value::Ref { .. })) {
                 slot.value = Some(value);
                 return Ok(());
             }
-        } else if let Some(target) = self.value_at_mut(scope, &owner, &path) {
+        }
+        let (slot, _, path) = self.writable(var, span)?;
+        if path.is_empty() {
+            if let Some(slot) = self.slots.get_mut(slot) {
+                slot.value = Some(value);
+                return Ok(());
+            }
+        } else if let Some(target) = self.value_at_mut(slot, &path) {
             *target = value;
             return Ok(());
         }
+        let name = self.name_of(var);
         Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
     }
 
-    /// Write the place `name` followed by `path`. Every index is bounds-checked
+    /// Write the place `var` followed by `path`. Every index is bounds-checked
     /// against the array it selects from, outermost first. Returns where it
-    /// wrote (v0.74): the owner's scope and name, the whole path inside it,
-    /// and how many of its last steps `path` added.
+    /// wrote (v0.74): the owner, the whole path inside it, and how many of
+    /// its last steps `path` added.
     pub(super) fn place_assign(
         &mut self,
-        name: &str,
+        var: Var,
         path: &[PathOp],
         indexes: &[i64],
         value: Value,
         span: Span,
-    ) -> Rt<(usize, String, Vec<RefStep>, usize)> {
-        let (scope, owner, mut resolved) = self.writable(name, span)?;
+    ) -> Rt<(usize, Name, Steps, usize)> {
+        let (slot, owner, mut resolved) = self.writable(var, span)?;
         let base = resolved.len();
-        self.resolve_path(scope, &owner, &mut resolved, path, indexes, span)?;
-        match self.value_at_mut(scope, &owner, &resolved) {
+        self.resolve_path(slot, &owner, &mut resolved, path, indexes, span)?;
+        match self.value_at_mut(slot, &resolved) {
             Some(target) => {
                 *target = value;
                 let own = resolved.len() - base;
-                Ok((scope, owner, resolved, own))
+                Ok((slot, owner, resolved, own))
             }
-            None => Err(self.internal(span, &format!("loan of `{name}` outlived its owner"))),
+            None => {
+                let name = self.name_of(var);
+                Err(self.internal(span, &format!("loan of `{name}` outlived its owner")))
+            }
         }
     }
 
@@ -209,16 +268,16 @@ impl Vm<'_> {
     /// bounds-checked against its array, a field is looked up in its struct.
     pub(super) fn resolve_path(
         &self,
-        scope: usize,
+        slot: usize,
         owner: &str,
-        resolved: &mut Vec<RefStep>,
+        resolved: &mut Steps,
         path: &[PathOp],
         indexes: &[i64],
         span: Span,
     ) -> Rt<()> {
         let mut next_index = indexes.iter();
         for op in path {
-            let position = match (op, self.value_at(scope, owner, resolved)) {
+            let position = match (op, self.value_at(slot, resolved)) {
                 (PathOp::Index, Some(Value::Array(items))) => {
                     let Some(&i) = next_index.next() else {
                         return Err(self.internal(span, "place is missing an index"));
@@ -259,26 +318,43 @@ impl Vm<'_> {
         }))
     }
 
-    pub(super) fn bind(&mut self, name: &str, value: Value, mutable: bool) {
-        let index = self.scopes.len().wrapping_sub(1);
-        let room = self.scopes.last().map_or(0, |scope| scope.capacity());
-        if let Some(scope) = self.scopes.last_mut() {
-            let slot = Slot {
-                value: Some(value),
-                mutable,
-            };
-            match scope.get_mut(name) {
-                Some(found) => *found = slot,
-                None => {
-                    scope.insert(name.to_string(), slot);
-                    self.bound.entry(name.to_string()).or_default().push(index);
+    /// Bind `var` in the innermost scope.
+    #[inline(always)]
+    pub(super) fn bind(&mut self, var: Var, value: Value, mutable: bool) {
+        self.bind_at(self.slot_of(var), var.name, value, mutable);
+    }
+
+    /// Bind the variable called `name`, in the innermost scope, at `at`.
+    pub(super) fn bind_at(&mut self, at: usize, name: u32, value: Value, mutable: bool) {
+        let Some(scope) = self.scopes.last_mut() else {
+            return;
+        };
+        let before = scope.bound;
+        let slot = Slot {
+            value: Some(value),
+            name,
+            mutable,
+            bound: true,
+        };
+        match self.slots.get_mut(at) {
+            Some(found) => {
+                scope.bound += usize::from(!found.bound);
+                *found = slot;
+            }
+            None => {
+                // A pattern may bind its names in another order than the
+                // alternative before it, which failed part way.
+                while self.slots.len() < at {
+                    self.slots.push(Slot::unbound());
                 }
+                self.slots.push(slot);
+                scope.bound += 1;
             }
         }
         // The variable and the room its scope's table grew by (v0.79).
         if self.counting() {
-            let grown = self.scopes.last().map_or(0, |scope| scope.capacity()) - room;
-            self.account_binding(name, grown);
+            let bound = self.scopes.last().map_or(0, |scope| scope.bound);
+            self.account_binding(name, table_room(bound) - table_room(before));
         }
     }
 }

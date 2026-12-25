@@ -128,3 +128,14 @@ pub fn git_info(root: &Path) -> Git {
         changed,
     }
 }
+
+/// Whether a `python3 --version` line, `Python 3.13.18`, is of Python 3.10 or
+/// later, which `bench/python/match.py` needs for its `match`.
+pub fn python_is_new_enough(version: &str) -> bool {
+    let mut numbers = version
+        .strip_prefix("Python ")
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse::<u32>().ok());
+    numbers.next().flatten() == Some(3) && numbers.next().flatten() >= Some(10)
+}

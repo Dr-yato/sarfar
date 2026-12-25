@@ -6,6 +6,11 @@ use crate::ast::*;
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
 
+/// The variants the built-ins return, whose shapes are found once for a
+/// program (v0.83).
+pub(super) const PRELUDE_VARIANTS: [&str; 4] =
+    ["Option.Some", "Option.None", "Result.Ok", "Result.Err"];
+
 impl Vm<'_> {
     pub(super) fn builtin(&mut self, which: Builtin, argc: usize, span: Span) -> Rt<()> {
         // `len` and `contains` of a range, `step`, and `to_array` (v0.58).
@@ -205,7 +210,7 @@ impl Vm<'_> {
                 };
                 let items = match self.pop(span)? {
                     Value::Array(items) => items,
-                    Value::Ref { scope, name, path } => match self.value_at(scope, &name, &path) {
+                    Value::Ref { slot, path, .. } => match self.value_at(slot, &path) {
                         Some(Value::Array(items)) => items.clone(),
                         _ => return Err(self.internal(span, "sum of a loan that is not an array")),
                     },
@@ -365,13 +370,13 @@ impl Vm<'_> {
 
     /// The array a `&mut` loan on top of the stack points at.
     pub(super) fn loaned_array(&mut self, span: Span) -> Rt<&mut Vec<Value>> {
-        let Value::Ref { scope, name, path } = self.pop(span)? else {
+        let Value::Ref { slot, name, path } = self.pop(span)? else {
             return Err(self.internal(span, "mutating built-in without a loan"));
         };
-        if !matches!(self.value_at(scope, &name, &path), Some(Value::Array(_))) {
+        if !matches!(self.value_at(slot, &path), Some(Value::Array(_))) {
             return Err(self.internal(span, &format!("loan of `{name}` is not a live array")));
         }
-        match self.value_at_mut(scope, &name, &path) {
+        match self.value_at_mut(slot, &path) {
             Some(Value::Array(items)) => Ok(items),
             _ => unreachable!("checked just above"),
         }
@@ -386,8 +391,8 @@ impl Vm<'_> {
         // a second line of defence, should the checker ever let one by.
         if which == Builtin::Sort {
             let secret = match self.stack.last() {
-                Some(Value::Ref { scope, name, path }) => matches!(
-                    self.value_at(*scope, name, path),
+                Some(Value::Ref { slot, path, .. }) => matches!(
+                    self.value_at(*slot, path),
                     Some(Value::Array(items)) if items.iter().any(super::value::holds_secret)
                 ),
                 _ => false,
@@ -600,10 +605,13 @@ impl Vm<'_> {
 
     /// A value of a prelude variant, such as `Option.Some(value: 3)`.
     pub(super) fn variant(&self, key: &str, fields: Vec<Value>, span: Span) -> Rt<Value> {
-        let shape =
-            self.shapes.get(key).cloned().ok_or_else(|| {
-                self.internal(span, &format!("prelude variant `{key}` is missing"))
-            })?;
+        let known = PRELUDE_VARIANTS.iter().position(|name| *name == key);
+        let shape = match known {
+            Some(at) => self.variants[at].clone(),
+            None => self.shapes.get(key).cloned(),
+        };
+        let shape = shape
+            .ok_or_else(|| self.internal(span, &format!("prelude variant `{key}` is missing")))?;
         Ok(Value::Struct {
             shape,
             fields: Fields(fields),

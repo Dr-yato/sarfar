@@ -1,8 +1,9 @@
 //! Running, checking, and timing the programs.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -15,16 +16,45 @@ use crate::suite::{Program, Suite};
 pub enum Implementation {
     /// `sarfar run bench/<name>.sfr -- <size>` on the release binary.
     Sarfar,
+    /// The same on an earlier `sarfar` binary (`--baseline`).
+    Baseline,
     /// The optimized build of `bench/rust/<name>.rs`.
     Rust,
+    /// `python3 bench/python/<name>.py <size>` (`--python`).
+    Python,
 }
 
 impl fmt::Display for Implementation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Implementation::Sarfar => "SARFAR",
+            Implementation::Baseline => "baseline SARFAR",
             Implementation::Rust => "Rust",
+            Implementation::Python => "Python",
         })
+    }
+}
+
+/// Which implementations a run of the suite compares: always SARFAR and
+/// Rust, and each of the other two when it was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lineup {
+    pub baseline: bool,
+    pub python: bool,
+}
+
+impl Lineup {
+    /// The implementations, in the order they take turns.
+    pub fn implementations(self) -> Vec<Implementation> {
+        let mut all = vec![Implementation::Sarfar];
+        if self.baseline {
+            all.push(Implementation::Baseline);
+        }
+        all.push(Implementation::Rust);
+        if self.python {
+            all.push(Implementation::Python);
+        }
+        all
     }
 }
 
@@ -50,15 +80,19 @@ pub trait Exec {
     ) -> io::Result<Outcome>;
 }
 
-/// Runs `sarfar run bench/<name>.sfr -- <size>` and `<rust_bin>/<name>
-/// <size>` as processes in `root`, with no standard input and both output
-/// streams captured.
+/// Runs `sarfar run bench/<name>.sfr -- <size>`, `<rust_bin>/<name> <size>`,
+/// and `<python> bench/python/<name>.py <size>` as processes in `root`, with
+/// no standard input and both output streams captured.
 #[derive(Debug, Clone)]
 pub struct ProcessExec {
     /// The working directory: the repository root, which holds `bench/`.
     pub root: PathBuf,
     /// The `sarfar` binary.
     pub sarfar: PathBuf,
+    /// The earlier `sarfar` binary, when there is one to compare with.
+    pub baseline: Option<PathBuf>,
+    /// The Python interpreter, when Python is measured.
+    pub python: Option<PathBuf>,
     /// The directory of the compiled Rust programs.
     pub rust_bin: PathBuf,
 }
@@ -70,13 +104,24 @@ impl Exec for ProcessExec {
         program: &str,
         size: u64,
     ) -> io::Result<Outcome> {
+        let sarfar = |binary: &Path| {
+            let mut command = Command::new(binary);
+            command
+                .arg("run")
+                .arg(format!("bench/{program}.sfr"))
+                .arg("--");
+            command
+        };
+        let given = |path: &Option<PathBuf>| {
+            path.clone()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "none was given"))
+        };
         let mut command = match implementation {
-            Implementation::Sarfar => {
-                let mut command = Command::new(&self.sarfar);
-                command
-                    .arg("run")
-                    .arg(format!("bench/{program}.sfr"))
-                    .arg("--");
+            Implementation::Sarfar => sarfar(&self.sarfar),
+            Implementation::Baseline => sarfar(&given(&self.baseline)?),
+            Implementation::Python => {
+                let mut command = Command::new(given(&self.python)?);
+                command.arg(format!("bench/python/{program}.py"));
                 command
             }
             Implementation::Rust => Command::new(
@@ -204,7 +249,7 @@ pub fn check_output(
     Ok(())
 }
 
-/// How many runs to make of each program in each language.
+/// How many runs to make of each program in each implementation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// Runs made and checked first, but not timed.
@@ -213,7 +258,7 @@ pub struct Settings {
     pub runs: usize,
 }
 
-/// The timed runs of one program in one language, in milliseconds.
+/// The timed runs of one program in one implementation, in milliseconds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timing {
     pub median_ms: f64,
@@ -258,6 +303,19 @@ pub struct ProgramResult {
     pub rust: Timing,
     /// SARFAR's median over Rust's.
     pub ratio: f64,
+    /// The earlier `sarfar` binary, when the run had one (format 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Timing>,
+    /// The baseline's median over SARFAR's: how many times faster than the
+    /// baseline SARFAR is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_over_sarfar: Option<f64>,
+    /// Python, when the run measured it (format 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python: Option<Timing>,
+    /// SARFAR's median over Python's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sarfar_over_python: Option<f64>,
 }
 
 fn run_checked(
@@ -278,16 +336,17 @@ fn run_checked(
     Ok(outcome)
 }
 
-/// Run every program in both languages at its smoke size and at its full
+/// Run every program in every implementation at its smoke size and at its full
 /// size, and check each checksum. Nothing is timed.
 pub fn verify_suite(
     exec: &mut dyn Exec,
     suite: &Suite,
+    lineup: Lineup,
     log: &mut dyn FnMut(&str),
 ) -> Result<(), BenchError> {
     for p in &suite.programs {
         for (size, checksum) in [(p.smoke_size, &p.smoke_checksum), (p.size, &p.checksum)] {
-            for implementation in [Implementation::Sarfar, Implementation::Rust] {
+            for implementation in lineup.implementations() {
                 log(&format!("check {implementation} {} at size {size}", p.name));
                 run_checked(exec, implementation, &p.name, size, checksum)?;
             }
@@ -296,67 +355,93 @@ pub fn verify_suite(
     Ok(())
 }
 
-/// `settings.warmups` untimed runs, then `settings.runs` timed ones, of one
-/// program in one language at its full size. Every run's output is checked.
+/// `settings.warmups` untimed runs of each implementation, then
+/// `settings.runs` timed ones, of one program at its full size. The
+/// implementations take turns, one run each, so that a busy moment on the
+/// machine falls on all of them alike. Every run's output is checked. The
+/// timings are in the order of `implementations`.
 pub fn measure(
     exec: &mut dyn Exec,
     program: &Program,
-    implementation: Implementation,
+    implementations: &[Implementation],
     settings: &Settings,
-) -> Result<Timing, BenchError> {
+) -> Result<Vec<Timing>, BenchError> {
     if settings.runs == 0 {
         return Err(BenchError::NoRuns);
     }
-    for _ in 0..settings.warmups {
-        run_checked(
-            exec,
-            implementation,
-            &program.name,
-            program.size,
-            &program.checksum,
-        )?;
+    let mut samples = vec![Vec::with_capacity(settings.runs); implementations.len()];
+    for turn in 0..settings.warmups + settings.runs {
+        for (implementation, samples) in implementations.iter().zip(&mut samples) {
+            let outcome = run_checked(
+                exec,
+                *implementation,
+                &program.name,
+                program.size,
+                &program.checksum,
+            )?;
+            if turn >= settings.warmups {
+                samples.push(outcome.wall.as_secs_f64() * 1000.0);
+            }
+        }
     }
-    let mut samples = Vec::with_capacity(settings.runs);
-    for _ in 0..settings.runs {
-        let outcome = run_checked(
-            exec,
-            implementation,
-            &program.name,
-            program.size,
-            &program.checksum,
-        )?;
-        samples.push(outcome.wall.as_secs_f64() * 1000.0);
-    }
-    Timing::from_samples(samples).ok_or(BenchError::NoRuns)
+    samples
+        .into_iter()
+        .map(|samples| Timing::from_samples(samples).ok_or(BenchError::NoRuns))
+        .collect()
 }
 
-/// [`verify_suite`], then [`measure`] each program, SARFAR first, then
-/// Rust. Any wrong or failed run stops it: there are no partial results.
+/// [`verify_suite`], then [`measure`] each program. SARFAR and Rust alone run
+/// one after the other, as they always have; with a baseline or Python, all
+/// of them take turns. Any wrong or failed run stops it: there are no partial
+/// results.
 pub fn run_suite(
     exec: &mut dyn Exec,
     suite: &Suite,
+    lineup: Lineup,
     settings: &Settings,
     log: &mut dyn FnMut(&str),
 ) -> Result<Vec<ProgramResult>, BenchError> {
     if settings.runs == 0 {
         return Err(BenchError::NoRuns);
     }
-    verify_suite(exec, suite, log)?;
+    verify_suite(exec, suite, lineup, log)?;
+    let all = lineup.implementations();
+    let in_turn = if lineup == Lineup::default() {
+        1
+    } else {
+        all.len()
+    };
     let mut results = Vec::with_capacity(suite.programs.len());
     for p in &suite.programs {
-        log(&format!("time SARFAR {} at size {}", p.name, p.size));
-        let sarfar = measure(exec, p, Implementation::Sarfar, settings)?;
-        log(&format!("time Rust {} at size {}", p.name, p.size));
-        let rust = measure(exec, p, Implementation::Rust, settings)?;
-        let ratio = sarfar.median_ms / rust.median_ms;
+        let mut timings = HashMap::new();
+        for group in all.chunks(in_turn) {
+            let names: Vec<String> = group.iter().map(ToString::to_string).collect();
+            log(&format!(
+                "time {} {} at size {}",
+                names.join(", "),
+                p.name,
+                p.size
+            ));
+            let measured = measure(exec, p, group, settings)?;
+            timings.extend(group.iter().copied().zip(measured));
+        }
+        let mut take = |implementation| timings.remove(&implementation);
+        let sarfar = take(Implementation::Sarfar).ok_or(BenchError::NoRuns)?;
+        let rust = take(Implementation::Rust).ok_or(BenchError::NoRuns)?;
+        let baseline = take(Implementation::Baseline);
+        let python = take(Implementation::Python);
         results.push(ProgramResult {
             name: p.name.clone(),
             exercises: p.exercises.clone(),
             size: p.size,
             checksum: p.checksum.clone(),
+            ratio: sarfar.median_ms / rust.median_ms,
+            baseline_over_sarfar: baseline.as_ref().map(|t| t.median_ms / sarfar.median_ms),
+            sarfar_over_python: python.as_ref().map(|t| sarfar.median_ms / t.median_ms),
             sarfar,
             rust,
-            ratio,
+            baseline,
+            python,
         });
     }
     Ok(results)

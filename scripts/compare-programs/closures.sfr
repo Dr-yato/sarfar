@@ -1,0 +1,93 @@
+// Closures: copied, moved, and changed captures, closures inside closures,
+// closures that are kept, returned, and called many times, and recursion
+// through a function value.
+
+struct Button {
+    name: string,
+    press: fn(int) -> int
+}
+
+adder(by: int) -> fn(int) -> int {
+    base := by * 10
+    return fn(n: int) -> int { n + base + by }
+}
+
+compose(f: fn(int) -> int, g: fn(int) -> int) -> fn(int) -> int {
+    return fn(x: int) -> int { g(f(x)) }
+}
+
+walk(f: fn(int) -> int, n: int) -> int {
+    if n == 0 {
+        return 0
+    }
+    return f(n) + walk(f, n - 1)
+}
+
+double(n: int) -> int {
+    return n * 2
+}
+
+main {
+    add2 := adder(2)
+    add3 := adder(3)
+    echo("{add2(1)} {add3(1)} {add2(add3(0))}")
+    both := compose(add2, compose(double, add3))
+    echo(both(1))
+    buttons := [Button(name: "two", press: add2), Button(name: "both", press: both), Button(name: "double", press: double)]
+    for b in &buttons {
+        echo("{b.name}: {b.press(5)}")
+    }
+
+    // Every kind of write to what is outside.
+    mut total := 0
+    mut seen: [string] := []
+    mut slots := [0, 0, 0]
+    mut table := {"n": 0}
+    label := "w"
+    r := walk(fn(n) {
+        total = total + n
+        slots[n % 3] = slots[n % 3] + 1
+        push(&mut seen, "{label}{n}")
+        table.insert("n", total)
+        total := n * n
+        total
+    }, 7)
+    echo("{r} {total} {slots} {seen} {table}")
+
+    // A changing closure in a changing closure, in a loop, with a jump.
+    rows := [[1, 2, 3], [4, 5], []]
+    mut cells := 0
+    mut rounds := 0
+    for limit in [2, 100] {
+        n := count(&rows, fn(row) {
+            rounds = rounds + 1
+            mut here := 0
+            for x in &row {
+                if x > limit {
+                    break
+                }
+                here = here + x
+            }
+            inner := fold(&row, 0, fn(acc, x) {
+                cells = cells + x
+                here = here + 1
+                acc + here
+            })
+            inner > 10
+        })
+        echo("{limit}: {n} {cells} {rounds}")
+    }
+
+    // A capture is a copy: changing the outer one later is not seen.
+    mut step := 1
+    by_step := fn(n: int) -> int { n + step }
+    step = 50
+    echo("{by_step(1)} {step}")
+    names := ["b", "a"]
+    greet := fn(i: int) -> string { "hi {names[i]}" }
+    echo(greet(0) + greet(1))
+    mut order := [3, 1, 2]
+    sort_by(&mut order, fn(a, b) { a > b })
+    echo(order)
+    echo(filter(&order, fn(n) { n % 2 == 1 }))
+}

@@ -18,7 +18,11 @@ pub const MAX_SCALE: u32 = 18;
 /// scale 2) and is kept by `+`, `-`, and `*`; `==` and `<` compare numbers,
 /// so `1.50 == 1.5`. Derived `PartialEq` is structural and is only used to
 /// compare syntax trees.
+///
+/// Laid out for 8-byte places (v0.83), so that a run-time value that holds
+/// one takes 32 bytes and not 48. Its fields are read by copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, packed(8))]
 pub struct Dec {
     pub coeff: i128,
     pub scale: u32,

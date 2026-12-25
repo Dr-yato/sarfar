@@ -73,7 +73,7 @@ pub(super) enum Value {
     /// A calendar day (v0.73). Copied.
     Date(crate::date::Date),
     /// `a..b`, `a..=b`, or a stepped range (v0.58). Copied.
-    Range(super::ranges::RangeVal),
+    Range(Box<super::ranges::RangeVal>),
     Bool(bool),
     Str(String),
     Array(Vec<Value>),
@@ -89,16 +89,16 @@ pub(super) enum Value {
     /// A function value (v0.25): a declared function, or a closure with the
     /// values it captured. Immutable, so copies share it.
     Func(Rc<Closure>),
-    /// A loan of the binding `name` in `scopes[scope]`, or of the part at
-    /// `path` inside it (array elements and struct fields by position, map
+    /// A loan of the variable in `slots[slot]`, which the program calls
+    /// `name`, or of the part at `path` inside it (array elements and struct fields by position, map
     /// values by key). Only ever stored in a parameter slot, a borrow local,
     /// or a `&mut` loop variable. The borrow checker guarantees the owner's
     /// scope outlives the loan and that no one else touches the owner while
     /// it exists, so the path stays in bounds and its keys stay in the map.
     Ref {
-        scope: usize,
-        name: String,
-        path: Vec<RefStep>,
+        slot: usize,
+        name: Name,
+        path: Steps,
     },
     /// A secret value (v0.76): `secret(v)`. Only `reveal` takes it out;
     /// every rendering of a value writes it as [`SECRET_MARK`], and the
@@ -109,6 +109,55 @@ pub(super) enum Value {
 /// How a secret is written wherever the interpreter or a tool renders a
 /// value for a person: a diagnostic, a test report, `redact` (v0.76).
 pub(crate) const SECRET_MARK: &str = "<secret>";
+
+/// A variable's name, shared by everything that mentions it. One pointer
+/// wide, so that a loan is no larger than other values (v0.83).
+pub(super) type Name = Rc<String>;
+
+/// A loan's path inside its owner: nothing for the variable itself, which
+/// is what most loans lend (v0.83).
+#[derive(Default)]
+// Boxed on purpose: a loan must fit in a value.
+#[allow(clippy::box_collection)]
+pub(super) struct Steps(Option<Box<Vec<RefStep>>>);
+
+impl Steps {
+    pub(super) fn push(&mut self, step: RefStep) {
+        self.0.get_or_insert_with(Box::default).push(step);
+    }
+
+    /// The steps it has room for, which the memory count includes.
+    pub(super) fn capacity(&self) -> usize {
+        self.0.as_ref().map_or(0, |steps| steps.capacity())
+    }
+}
+
+impl Clone for Steps {
+    fn clone(&self) -> Steps {
+        Steps::from(&self[..])
+    }
+}
+
+impl From<&[RefStep]> for Steps {
+    fn from(steps: &[RefStep]) -> Steps {
+        if steps.is_empty() {
+            Steps(None)
+        } else {
+            Steps(Some(Box::new(steps.to_vec())))
+        }
+    }
+}
+
+impl Deref for Steps {
+    type Target = [RefStep];
+
+    fn deref(&self) -> &[RefStep] {
+        match &self.0 {
+            Some(steps) => steps,
+            None => &[],
+        }
+    }
+}
 
 /// One step of a loan's path inside its owner.
 #[derive(Debug, Clone, PartialEq)]
@@ -239,6 +288,27 @@ impl Clone for Value {
     /// Deep copy. Children are copied in order onto `done`, then each parent
     /// collects its last `n` results.
     fn clone(&self) -> Value {
+        // A value with nothing inside it needs no stack of its own (v0.83):
+        // most copies are of numbers.
+        match self {
+            Value::Int(n) => return Value::Int(*n),
+            Value::Bool(b) => return Value::Bool(*b),
+            Value::Float(x) => return Value::Float(*x),
+            Value::Decimal(d) => return Value::Decimal(*d),
+            Value::Money(m) => return Value::Money(*m),
+            Value::Date(d) => return Value::Date(*d),
+            Value::Range(r) => return Value::Range(r.clone()),
+            Value::Str(text) => return Value::Str(text.clone()),
+            Value::Func(closure) => return Value::Func(Rc::clone(closure)),
+            Value::Ref { slot, name, path } => {
+                return Value::Ref {
+                    slot: *slot,
+                    name: Rc::clone(name),
+                    path: path.clone(),
+                }
+            }
+            _ => {}
+        }
         let mut tasks = vec![CloneTask::Visit(self)];
         let mut done: Vec<Value> = Vec::new();
         while let Some(task) = tasks.pop() {
@@ -249,14 +319,14 @@ impl Clone for Value {
                     Value::Decimal(d) => done.push(Value::Decimal(*d)),
                     Value::Money(m) => done.push(Value::Money(*m)),
                     Value::Date(d) => done.push(Value::Date(*d)),
-                    Value::Range(r) => done.push(Value::Range(*r)),
+                    Value::Range(r) => done.push(Value::Range(r.clone())),
                     Value::Bool(b) => done.push(Value::Bool(*b)),
                     Value::Str(text) => done.push(Value::Str(text.clone())),
                     Value::Func(closure) => done.push(Value::Func(Rc::clone(closure))),
                     Value::Set(set) => done.push(Value::Set(set.clone())),
-                    Value::Ref { scope, name, path } => done.push(Value::Ref {
-                        scope: *scope,
-                        name: name.clone(),
+                    Value::Ref { slot, name, path } => done.push(Value::Ref {
+                        slot: *slot,
+                        name: Rc::clone(name),
                         path: path.clone(),
                     }),
                     Value::Array(items) => {

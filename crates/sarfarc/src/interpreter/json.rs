@@ -23,15 +23,16 @@ use crate::diagnostics::{ErrorId, MAX_NESTING};
 use crate::json::{self, Codec, Decimals, EncodeError, Key, Record, Shape, Tree};
 use crate::span::Span;
 
-/// The slot that holds a decoded value while its invariants are checked.
-const HOLDER: &str = "<json>";
+/// The variable that holds a decoded value while its invariants are checked.
+pub(super) const HOLDER: &str = "<json>";
 
 /// A decoded value whose invariants are being checked (v0.77): the
 /// structs in it that have invariants and are not checked yet, the next
 /// one last, each by its place in the value.
 pub(super) struct Decoding {
-    /// The scope that holds the value, under [`HOLDER`].
+    /// The scope that holds the value, under [`HOLDER`], and its variable.
     holder: usize,
+    slot: usize,
     pending: Vec<Vec<RefStep>>,
     /// The struct being checked.
     at: Vec<RefStep>,
@@ -138,8 +139,8 @@ impl Vm<'_> {
                     Decimals::Strings
                 };
                 let value = match self.pop(span)? {
-                    Value::Ref { scope, name, path } => {
-                        self.value_at(scope, &name, &path).cloned().ok_or_else(|| {
+                    Value::Ref { slot, name, path } => {
+                        self.value_at(slot, &path).cloned().ok_or_else(|| {
                             self.internal(span, &format!("loan of `{name}` outlived its owner"))
                         })?
                     }
@@ -241,10 +242,12 @@ impl Vm<'_> {
         // runs on a loan of its struct; nothing else can reach it.
         pending.reverse();
         let holder = self.scopes.len();
-        self.scopes.push(std::collections::HashMap::new());
-        self.bind(HOLDER, value, false);
+        let slot = self.slots.len();
+        self.push_scope();
+        self.bind_at(slot, self.holder_name, value, false);
         self.check_next(Decoding {
             holder,
+            slot,
             pending,
             at: Vec::new(),
             span,
@@ -264,11 +267,10 @@ impl Vm<'_> {
         loop {
             let Some(at) = decoding.pending.pop() else {
                 let value = self
-                    .scopes
-                    .get_mut(decoding.holder)
-                    .and_then(|scope| scope.get_mut(HOLDER))
+                    .slots
+                    .get_mut(decoding.slot)
                     .and_then(|slot| slot.value.take());
-                self.scopes.truncate(decoding.holder);
+                self.truncate_scopes(decoding.holder);
                 let Some(value) = value else {
                     return Err(self.internal(span, "a decoded value was lost"));
                 };
@@ -276,7 +278,7 @@ impl Vm<'_> {
                 self.stack.push(ok);
                 return Ok(());
             };
-            let name = match self.value_at(decoding.holder, HOLDER, &at) {
+            let name = match self.value_at(decoding.slot, &at) {
                 Some(Value::Struct { shape, .. }) => shape.name.clone(),
                 _ => return Err(self.internal(span, "a decoded struct was lost")),
             };
@@ -284,10 +286,10 @@ impl Vm<'_> {
                 continue;
             };
             decoding.at = at.clone();
-            let holder = decoding.holder;
+            let slot = decoding.slot;
             self.contract_frame(invariant.func, FrameKind::Decoded(Box::new(decoding)), span)?;
-            self.bind(crate::contracts::SELF_SLOT, Value::Bool(true), false);
-            return self.bind_fields(invariant, holder, HOLDER, &at, span);
+            self.bind(invariant.this, Value::Bool(true), false);
+            return self.bind_fields(invariant, slot, HOLDER, &at, span);
         }
     }
 
@@ -295,27 +297,27 @@ impl Vm<'_> {
     /// value: the decode is an `Err` that names the struct's path and the
     /// rule, and the value is dropped.
     pub(super) fn decoded_broken(&mut self, clause: &Clause) -> Rt<()> {
-        let Some(frame) = self.frames.pop() else {
+        let Some(frame) = self.pop_frame() else {
             return Err(self.internal(clause.span, "a contract ended outside its frame"));
         };
         let FrameKind::Decoded(decoding) = frame.kind else {
             return Err(self.internal(clause.span, "a decode ended outside its frame"));
         };
-        let path = self.json_path(decoding.holder, &decoding.at);
+        let path = self.json_path(decoding.slot, &decoding.at);
         let message = format!(
             "{path}: this `{}` does not meet `{}`",
             clause.owner,
             super::value::shorten_text(&clause.text)
         );
-        self.scopes.truncate(decoding.holder);
+        self.truncate_scopes(decoding.holder);
         self.stack.truncate(frame.stack_base);
         self.decode_failed(message, decoding.span)
     }
 
     /// The JSON path of the part at `at` of the decoded value being held.
-    fn json_path(&self, holder: usize, at: &[RefStep]) -> String {
+    fn json_path(&self, slot: usize, at: &[RefStep]) -> String {
         let mut path = String::from("$");
-        let mut value = self.value_at(holder, HOLDER, &[]);
+        let mut value = self.value_at(slot, &[]);
         for step in at {
             let Some(current) = value else {
                 break;

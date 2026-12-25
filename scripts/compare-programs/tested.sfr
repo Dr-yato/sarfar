@@ -1,0 +1,96 @@
+// `test` blocks and `@entry` functions: tests that share names, one that
+// fails, one that runs into small limits only, and entries that `sarfar
+// call` gives structs, lists, and options.
+
+struct Line {
+    name: string,
+    net: money[EUR],
+    count: int := 1
+}
+
+const RATES := [0.07d, 0.19d]
+
+@entry
+total(lines: [Line], rate: decimal, note: Option[string]) -> Result[money[EUR], string] {
+    if len(lines) == 0 {
+        return Result.Err(error: "no lines")
+    }
+    mut total := money(0d, "EUR")
+    for line in lines {
+        total = total + line.net * line.count
+    }
+    match note {
+        Some(value) if len(value) > 100 {
+            return Result.Err(error: value)
+        }
+        else {
+        }
+    }
+    return Result.Ok(value: total + mul(total, rate, Rounding.HalfUp))
+}
+
+@entry
+depth(n: int) -> int
+    requires n < 5000
+{
+    if n <= 0 {
+        return 0
+    }
+    n := n - 1
+    return depth(n) + 1
+}
+
+// Goes deep with a loan, a loop, and an arm open at every level.
+sink(xs: &mut [int], left: int) -> int {
+    for i, x in [left, -1] {
+        match x {
+            ..0 {
+                return i
+            }
+            1 {
+                push(&mut xs, left)
+                break
+            }
+            n {
+                if n % 100 == 0 {
+                    push(&mut xs, n)
+                }
+                below := sink(&mut xs, n - 1)
+                return below + i
+            }
+        }
+    }
+    return left * 10
+}
+
+test "totals round once" {
+    lines := [Line(name: "tea", net: money(1.05d, "EUR"), count: 3), Line(name: "cup", net: money(4d, "EUR"))]
+    assert_eq(total(clone(lines), RATES[1], Option.None), Result.Ok(value: money(8.51d, "EUR")))
+    assert_eq(total(lines, RATES[0], Option.Some(value: "x")), Result.Ok(value: money(7.65d, "EUR")))
+    assert(total([], 0d, Option.None).is_err())
+}
+
+test "goes deep" {
+    mut xs: [int] := []
+    left := 300
+    assert_eq(sink(&mut xs, left), 10)
+    assert_eq(xs, [300, 200, 100, 1])
+    assert_eq(depth(left), left)
+}
+
+test "fails after some output" {
+    mut left := 3
+    while left > 0 {
+        echo("left {left}")
+        left = left - 1
+    }
+    xs := [left]
+    assert_eq(xs, [1])
+}
+
+main {
+    mut xs: [int] := []
+    echo(sink(&mut xs, 700))
+    echo(xs)
+    echo(depth(900))
+}
