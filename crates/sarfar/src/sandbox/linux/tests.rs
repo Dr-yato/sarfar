@@ -11,7 +11,7 @@ use std::os::unix::net::{SocketAddr as UnixAddr, UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sarfarc::approvals::{ApprovalKey, Approvals, Store};
 use sarfarc::db::Databases;
@@ -772,7 +772,16 @@ fn a_connection_to_a_unix_socket_is_waited_for_so_long_and_no_longer() {
     end.read_exact(&mut read).unwrap();
     assert_eq!(&read, b"hello");
     drop(listener);
-    assert_eq!(kind(&path).unwrap_err(), ConnectionRefused);
+    // A process that another test is just starting holds a copy of the
+    // listener until it runs its own program.
+    let until = Instant::now() + Duration::from_secs(10);
+    let last = loop {
+        match kind(&path) {
+            Err(kind) if kind != TimedOut => break kind,
+            _ => assert!(Instant::now() < until, "still taken"),
+        }
+    };
+    assert_eq!(last, ConnectionRefused);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
