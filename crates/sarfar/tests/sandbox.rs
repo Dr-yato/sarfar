@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -21,7 +22,7 @@ fn temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sarfar-boxtest-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    sarfarc::paths::canonicalize(&dir).unwrap()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -55,6 +56,7 @@ const SOME: bool = cfg!(all(
 ));
 
 /// Reads `late/file` until it is there, or refused for another reason.
+#[cfg(target_os = "linux")]
 const LATE: &str = r#"@allow(read)
 @allow(write)
 
@@ -275,8 +277,9 @@ fn a_required_sandbox_is_in_the_log_and_one_that_is_not_there_refuses() {
     let called = run(&dir, &["call", "--sandbox=required", "one.sfr", "one"]);
     let tested = run(&dir, &["test", "--sandbox=required", "one.sfr"]);
     // No grant: seccomp is all it takes.
-    if ran.status.success() {
-        assert!(SOME);
+    let inside = ran.status.success();
+    assert!(SOME || !inside);
+    if inside {
         assert!(called.status.success() && tested.status.success());
         let log = fs::read_to_string(dir.join("log")).unwrap();
         let header: Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();

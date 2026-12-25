@@ -238,10 +238,23 @@ fn attempts(calls: Vec<(&'static str, u32, [u64; 6])>) -> Vec<(String, String)> 
     all
 }
 
+#[allow(unconditional_recursion)]
+fn overflow(n: u64) -> u64 {
+    let on_the_stack = std::hint::black_box([n; 512]);
+    overflow(n + 1) + on_the_stack[7]
+}
+
 /// [`Sandbox::raise`] of a process inside: the sandbox, and then the
 /// attempts, on the thread of the program and on the one that waits for it.
 fn raise_and_try(options: &RunOptions) -> Vec<String> {
     let lacks = raise(options);
+    match job().case.as_str() {
+        "overflow" => {
+            overflow(1);
+        }
+        "panic" => panic!("a panic inside"),
+        _ => {}
+    }
     // The test harness has begun a line.
     let mut told = String::from("\n");
     for (name, answer) in attempts(raw_calls()) {
@@ -344,15 +357,7 @@ fn enter(case: &str, needs: u32, abi: u32) -> Option<Answers> {
     let hidden = dir.join("abstract");
     let hidden = UnixAddr::from_abstract_name(hidden.as_os_str().as_encoded_bytes()).unwrap();
     let _abstract = UnixListener::bind_addr(&hidden).unwrap();
-    let ran = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "sandbox::linux::tests::inside"])
-        .args(["--ignored", "--nocapture", "--test-threads=1"])
-        .env(
-            JOB,
-            format!("{case}|{}|{abi}|{granted}|{other}", dir.display()),
-        )
-        .output()
-        .unwrap();
+    let ran = start(&format!("{case}|{}|{abi}|{granted}|{other}", dir.display()));
     let text = String::from_utf8_lossy(&ran.stdout).into_owned();
     let answers: BTreeMap<String, String> = text
         .lines()
@@ -373,6 +378,30 @@ fn enter(case: &str, needs: u32, abi: u32) -> Option<Answers> {
     }
     std::fs::remove_dir_all(&dir).unwrap();
     Some(Answers(answers))
+}
+
+/// This test binary, to run [`inside`] alone with `job`.
+fn start(job: &str) -> std::process::Output {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "sandbox::linux::tests::inside"])
+        .args(["--ignored", "--nocapture", "--test-threads=1"])
+        .env(JOB, job)
+        .output()
+        .unwrap()
+}
+
+/// How a worker that has a fault says so works inside too.
+#[test]
+fn a_stack_overflow_and_a_panic_are_still_told() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let abort = start(&format!("overflow|/|{ANY_ABI}|1|1"));
+    let said = String::from_utf8_lossy(&abort.stderr);
+    assert!(said.contains("has overflowed its stack"), "{said}");
+    assert_eq!(abort.status.signal(), Some(6), "{said}");
+    let panicked = start(&format!("panic|/|{ANY_ABI}|1|1"));
+    let said = String::from_utf8_lossy(&panicked.stderr);
+    assert!(said.contains("a panic inside"), "{said}");
+    assert_eq!(panicked.status.code(), Some(101), "{said}");
 }
 
 const NO_CALL: &str = "38"; // ENOSYS
