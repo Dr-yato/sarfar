@@ -131,7 +131,10 @@ impl Terms {
         let store = match &self.approvals {
             Some((dir, key)) => {
                 let key = ApprovalKey::from_hex(&key.holds, Path::new(&key.file))?;
-                Some(Store::open(Path::new(dir), key)?)
+                Some(
+                    Store::open(Path::new(dir), key)
+                        .map_err(|why| format!("the directory of approvals `{dir}`: {why}"))?,
+                )
             }
             None => None,
         };
@@ -348,8 +351,16 @@ pub fn work_call() -> i32 {
     let Some(terms) = read_line::<Terms>(&mut input) else {
         return internal(hard::SERVE_JOB);
     };
-    let (Ok(options), Some(snapshot)) = (terms.enter(), terms.snapshot.clone()) else {
+    let Some(snapshot) = terms.snapshot.clone() else {
         return internal(hard::SERVE_JOB);
+    };
+    let options = match terms.enter() {
+        Ok(options) => options,
+        // For the server's log, which is where it is looked for.
+        Err(why) => {
+            eprintln!("error: a call cannot be made: {why}");
+            return 2;
+        }
     };
     let likely: Option<String> = read_line(&mut input).unwrap_or_default();
     drop(input);

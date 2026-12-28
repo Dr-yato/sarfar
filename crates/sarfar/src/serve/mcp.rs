@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 use sarfarc::entry::{shown_name, CallReport, CallStatus, EntryInfo};
 use sarfarc::VERSION;
 
-use super::openapi::{description, CALL_STATUS_WORDS};
+use super::openapi::{code, description, CALL_STATUS_WORDS};
 use super::worker::status_word;
 use super::{log, not_called, plain_request_id, Counted, Outcome, Server};
 use crate::http::{Head, Refusal, Response};
@@ -149,18 +149,29 @@ fn schema(schema: &impl serde::Serialize, definitions: &mut Map<String, Value>) 
     schema
 }
 
+/// What a model is told first of a call that the server could not make.
+pub const NOTHING_RAN: &str = "Nothing of this call ran, and nothing is wrong with it: something is missing on the server's machine, and the server's log says what. The call can be made again later.";
+/// And of one that was stopped, or whose worker died.
+pub const MAY_HAVE_RUN: &str = "This call was stopped before it gave an answer. It may have done some or all of its work. Do not make it again before you know what it did: tell the person you work for.";
+
 /// What a model is told before the report of a call that waits for a person,
 /// that a person said no to, or that the server could not make; empty for
-/// any other. `approvals`: whether
-/// this server can be answered at all.
+/// any other. `approvals`: whether this server can be answered at all.
 pub fn note(report: &mut CallReport, approvals: bool) -> String {
     match report.status {
         CallStatus::NeedsApproval | CallStatus::Denied => {}
         CallStatus::DoesNotCheck | CallStatus::DoesNotStart | CallStatus::CannotBeRead => {
-            return "Nothing of this call ran, and nothing is wrong with it: something is missing on the server's machine, and the server's log says what. The call can be made again later.".to_string();
+            return NOTHING_RAN.to_string();
         }
         _ => return String::new(),
     }
+    // Under `--private-errors` the question stays inside, and a model that
+    // is asked to show it would make one up.
+    let digest = report
+        .approval
+        .as_ref()
+        .filter(|approval| approval.request.is_none())
+        .map(|approval| approval.digest.clone());
     let Some(diagnostic) = report.diagnostics.first_mut() else {
         return String::new();
     };
@@ -172,6 +183,13 @@ pub fn note(report: &mut CallReport, approvals: bool) -> String {
             diagnostic.suggested_fix = Some("This server was started without approvals, so no call goes past this step, and whoever calls cannot change that. The server's operator can: `sarfar serve --approvals DIR --approval-key-file KEY` (docs/approvals.md).".to_string());
             "Only a person can answer this. You cannot approve it, and no tool can. Show the question to the person you work for, word for word, and tell them that this server was started without approvals, so that no call goes past this step."
         }
+    };
+    let next = match digest {
+        Some(digest) if report.status == CallStatus::NeedsApproval => next.replace(
+            "Show the question to the person you work for, word for word,",
+            &format!("What the question is, this server does not tell you, so do not guess it. Give the person you work for its digest, by which the server's operator finds it, {digest},"),
+        ),
+        _ => next.to_string(),
     };
     format!("{}\n\n{next}", diagnostic.message)
 }
@@ -204,8 +222,20 @@ impl Named {
                 format!("Header mismatch: `{header}` {what}"),
             ))
         };
+        let name = self.name.as_deref().map(plain_value);
         let Some(version) = modern_version(params) else {
-            // An older client: of the three it sends at most the first.
+            // An older client: of the three it sends at most the first. One
+            // that is there all the same is something to go by, and has to be
+            // true.
+            if self.method.as_deref().is_some_and(|said| said != method) {
+                return mismatch("Mcp-Method", "is there and is not the `method`");
+            }
+            if method == "tools/call"
+                && name.is_some()
+                && name.as_deref() != params["name"].as_str()
+            {
+                return mismatch("Mcp-Name", "is there and is not `params.name`");
+            }
             return match self.version.as_deref() {
                 None => Ok(()),
                 Some(version) if !SUPPORTED.contains(&version) => Err(RpcError {
@@ -229,7 +259,6 @@ impl Named {
         if self.method.as_deref() != Some(method) {
             return mismatch("Mcp-Method", "must be there and be the `method`");
         }
-        let name = self.name.as_deref().map(plain_value);
         if method == "tools/call" && name.as_deref() != params["name"].as_str() {
             return mismatch("Mcp-Name", "must be there and be `params.name`");
         }
@@ -373,8 +402,8 @@ impl protocol::Tools for Entries<'_> {
 
     fn instructions(&self) -> String {
         format!(
-            "Each tool is one function of the program `{}`. A call runs it once, in a process of its own, with the access and the limits that the person who started this server gave it: nothing you send changes them. The result is a report. `status` says how the call ended: `returned` and `returned_err`: `result` is the answer (an `Err` is an answer too, not a fault). `refused`: the arguments break a type or a `requires` rule; nothing ran; `diagnostics` says what to correct. `failed` and `stopped`: the program stopped and may have done some of its work: find out before you call again. `needs_approval`: a person has to answer a question first; you cannot; show it to them, and make the same call again once they have. `denied`: a person said no; do not make the call again.",
-            self.server.title
+            "Each tool is one function of the program {}. A call runs it once, in a process of its own, with the access and the limits that the person who started this server gave it: nothing you send changes them. The result is a report. `status` says how the call ended: `returned` and `returned_err`: `result` is the answer (an `Err` is an answer too, not a fault). `refused`: the arguments break a type or a `requires` rule; nothing ran; `diagnostics` says what to correct. `failed` and `stopped`: the program stopped and may have done some of its work: find out before you call again. `needs_approval`: a person has to answer a question first; you cannot; show it to them, and make the same call again once they have. `denied`: a person said no; do not make the call again.",
+            code(&self.server.title)
         )
     }
 

@@ -346,7 +346,7 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
     let files = snapshot.files().count();
     let title = Path::new(snapshot.main().0)
         .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        .map_or_else(String::new, |name| printable(&name.to_string_lossy()));
     terms.snapshot = Some(snapshot);
     // With `--stdio` there is no port, and so nobody else to be reached by.
     let listener = match (!config.stdio).then(|| TcpListener::bind(config.address)) {
@@ -512,7 +512,19 @@ fn printable(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         if c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+            || matches!(
+                c,
+                '\u{ad}'
+                    | '\u{61c}'
+                    | '\u{180e}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}'
+                    | '\u{feff}'
+                    | '\u{fff9}'..='\u{fffb}'
+                    | '\u{e0001}'
+                    | '\u{e0020}'..='\u{e007f}'
+            )
         {
             out.extend(c.escape_unicode());
         } else {
@@ -1122,7 +1134,7 @@ impl Server {
             seal,
             ..Outcome::empty()
         };
-        let stop = match &end {
+        let mut stop = match &end {
             hard::End::Exited(0) => match worker_answer(stdout, tool) {
                 Some(answer) => {
                     let http = answer.http;
@@ -1141,6 +1153,11 @@ impl Server {
                 .stop(&what, &limits, hard::Reader::Serve)
                 .unwrap_or_else(|| hard::exit_stop(&what, -1)),
         };
+        if stop.reason == "crashed" {
+            // Not "run it again", as for a command: whoever reads this may
+            // do it, and the call may have paid already.
+            stop.fix = "This is not a finding about the arguments: the worker died, from a bug in SARFAR or from a kill from outside. It may have done some or all of its work: look at what the program changes (the files and the databases it writes, its audit log) before you send the call again.".to_string();
+        }
         let seal = match (&audit, &before) {
             (Some(audit), Some(before)) => {
                 hard::end_audit(audit, before, &stop, self.audit_key.as_ref())
@@ -1166,6 +1183,14 @@ impl Server {
             format!("stopped:{}", stop.reason),
             seal,
         );
+        if tool {
+            outcome.note = if nothing_ran {
+                mcp::NOTHING_RAN
+            } else {
+                mcp::MAY_HAVE_RUN
+            }
+            .to_string();
+        }
         if nothing_ran {
             let own = &mut outcome.response.headers;
             own.push(("Retry-After", "5".to_string()));

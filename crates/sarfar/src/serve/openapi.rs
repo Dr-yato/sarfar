@@ -36,11 +36,27 @@ pub const CALL_STATUS_WORDS: [&str; 10] = [
 /// What an entry is, for whoever may call it: its declaration, and the rules
 /// that are written under it.
 pub fn description(entry: &EntryInfo) -> String {
-    let mut description = format!("`{}`", entry.signature);
+    let mut description = code(&entry.signature);
     for clause in &entry.contracts {
-        description.push_str(&format!("\n\n`{clause}`"));
+        description.push_str(&format!("\n\n{}", code(clause)));
     }
     description
+}
+
+/// A piece of the program as code in Markdown that ends where the piece
+/// does, whatever is in it: a text in a `requires` could otherwise go on as
+/// if the server said it, or hold characters that a model reads and a
+/// person does not see.
+pub fn code(text: &str) -> String {
+    let text = super::printable(text);
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    match longest {
+        0 => format!("`{text}`"),
+        n => {
+            let fence = "`".repeat(n + 1);
+            format!("{fence} {text} {fence}")
+        }
+    }
 }
 
 /// The OpenAPI 3.1 description of a server. Its schemas are those of
