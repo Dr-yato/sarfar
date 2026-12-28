@@ -166,7 +166,7 @@ pub fn note(report: &mut CallReport, approvals: bool) -> String {
     };
     let next = match (report.status, approvals) {
         (CallStatus::Denied, _) => "A person said no to this step, and you cannot change that. Do not make the same call again. Tell the person you work for, and go by the reason, if there is one.",
-        (_, true) => "Only a person can answer this. You cannot approve it, and no tool can. Show the question to the person you work for, word for word, and wait. Once it is approved on the server's machine, make this call again with the same arguments; until then it stops here each time.",
+        (_, true) => "Only a person can answer this. You cannot approve it, and no tool can. Show the question to the person you work for, word for word, and wait. Once it is approved on the server's machine, make this call again with exactly the same arguments in the same order; until then it stops here each time.",
         (_, false) => {
             // The fix is written for whoever starts the server.
             diagnostic.suggested_fix = Some("This server was started without approvals, so no call goes past this step, and whoever calls cannot change that. The server's operator can: `sarfar serve --approvals DIR --approval-key-file KEY` (docs/approvals.md).".to_string());
