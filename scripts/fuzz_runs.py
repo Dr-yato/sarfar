@@ -1732,7 +1732,7 @@ class Busy:
         return [*before, Stmt(head + " {", body, "}")]
 
     def statement(self, size):
-        rng, roll = self.rng, self.rng.random()
+        roll = self.rng.random()
         if roll < 0.18 or not self.free:
             return self.let()
         n = self.pick(self.free)
@@ -1765,7 +1765,7 @@ class Busy:
         words = [
             [f"seen.insert({key}, {b})", f"seen.insert({key}, {n})"],
             [f"some.insert({key})", "some.insert(n)"],
-            [f"names.insert(word, {b})", f"names.insert(word, names.get(word).unwrap_or(0) + 1)"],
+            [f"names.insert(word, {b})", "names.insert(word, names.get(word).unwrap_or(0) + 1)"],
             ['word = "k{wrap(%s, 9)}"' % self.plain()],
             [f'notes.insert(wrap({a}, 9), "n{{{n}}}")', f"notes.insert({key}, clone(word))"],
             [f'echo(notes.get({n}).unwrap_or("none"))'],
@@ -1778,7 +1778,7 @@ class Busy:
             [f"xs[wrap({a}, 6)] = xs[wrap({b}, 6)]"],
             [f"grid[wrap({a}, 2)][wrap({b}, 3)] = {b}"],
             [f"if len(xs) < 40 {{\n        push(&mut xs, {b})\n    }}"],
-            [f"if len(xs) > 6 {{\n        echo(pop(&mut xs))\n    }}"],
+            ["if len(xs) > 6 {\n        echo(pop(&mut xs))\n    }"],
             [f"seen.insert(wrap({a}, 30), {b})", f"seen.remove({a})"],
             [f"some.insert(wrap({a}, 30))", f"some.remove({a})"],
             [f'names.insert("k{{wrap({self.plain()}, 9)}}", {b})'],
@@ -1786,7 +1786,7 @@ class Busy:
             [f"f = {self.float()}", f"g = {self.float()} + 0.25"],
             [f"ok = {self.bool()}"],
             [f"pair.0 = {b}", f"spot.size = {b}"],
-            [f"cost = cost + cost", f'cost = money({self.pick(["1d", "2.50d"])}, "EUR") + cost'],
+            ["cost = cost + cost", f'cost = money({self.pick(["1d", "2.50d"])}, "EUR") + cost'],
             [f"loan := &mut xs\n    loan[wrap({a}, 6)] = {b}"],
             [self.call("int", 1) or "abs(n)"],
             [f"echo({a})", 'echo("{%s} {f}")' % n],
