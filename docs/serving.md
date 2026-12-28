@@ -337,7 +337,7 @@ $ python3 agent.py examples/approval.sfr -- tools/list
 ```
 
 - **The name** is the entry's. A function that is not marked is not in the list, and calling it is answered like a name that nobody declared.
-- **The description** is the declaration and its contracts, as in the OpenAPI document. A comment above the function is a note to the readers of the source, and is not shown: write a rule as `requires`, where it is also checked.
+- **The description** is the declaration and its contracts, as in the OpenAPI document. A comment above the function is a note to the readers of the source, and is not shown: write a rule as `requires`, where it is also checked. The declaration and each rule stand as code, and a character that a reader does not see, or that turns the direction of a line, as its number (`\u{202e}`): a text in a rule cannot go on as if the server said it, nor say to a model what the person who looks at the tool does not see. It is still the text of the program's author.
 - **The schemas** are made of the declared types, as those of `GET /entries`: `inputSchema` of the parameters, `outputSchema` of the whole report with the type of the result in it.
 - **`annotations.readOnlyHint`** is there, and `true`, only where the program proves it: it declares what it uses with `@allow` and no `write` or `db_write` is among it, or the server was started with `--strict`, under which everything has to be declared; and it asks for no approval. A run is held to those declarations, so this is not a promise of the program's author. Of any other program nothing is said, and a host then takes its tools for ones that may change things. The hint is about files and databases, and one for the whole program.
 
@@ -392,7 +392,8 @@ $ python3 agent.py examples/serving.sfr -- quote '{"plan": "Team", "seats": 12, 
 | How the call ended | `isError` | What the agent is told |
 | --- | --- | --- |
 | `returned`, `returned_err` | `false` | The result. An `Err` is an answer of the rule, as everywhere. |
-| `refused`, `failed`, `stopped` | `true` | The report with its diagnostics. After `refused` nothing ran, and the agent can correct what it passed. After the other two the program may have done some of its work. |
+| `refused`, `failed` | `true` | The report with its diagnostics. After `refused` nothing ran, and the agent can correct what it passed. After `failed` the program may have done some of its work. |
+| `stopped` | `true` | First, in words, that the call may have done some or all of its work and is not to be made again before that is known; or, when no worker could be started, that nothing ran. Then the report. |
 | `needs_approval`, `denied` | `true` | First, in words, the question or the no, and that the agent cannot answer it; then the report. |
 | There was no place for it in time, or the server is ending | `true` | In words, and with no report, that nothing ran and when to call again. |
 
@@ -407,7 +408,7 @@ Only a person can answer this. You cannot approve it, and no tool can. Show the 
 
 The person answers with `sarfar approve`, and the agent makes the same call again. The yes is for the text of the arguments, byte for byte, so the same values in another order are another question.
 
-No answer names the directory of the logs, that of the approvals, a key, the token, or the address of a database. Where a call could not be made because one of them is gone, `/call` says which, and a tool only that the server's log knows. What `/call` shows of the program itself, a file's name, a line of its source, the values in a message, a tool shows too: `--private-errors` keeps that inside for both.
+No answer names the directory of the logs, that of the approvals, a key, the token, or the address of a database. Where a call could not be made because one of them is gone, `/call` says which, and a tool only that the server's log knows. What `/call` shows of the program itself, a file's name, a line of its source, the values in a message, a tool shows too: `--private-errors` keeps that inside for both. The question of an approval then stays inside too: the agent is given its digest, and told not to guess the question.
 
 ### The protocol
 
@@ -415,7 +416,7 @@ The revisions are those of `sarfar mcp`: 2026-07-28, which has no handshake, and
 
 - **One message in, one JSON answer out.** There is no stream of events and no session: `GET` and `DELETE` on `/mcp` are 405, `initialize` gives no `Mcp-Session-Id`, and a request without a revision is taken for one of a client that did the handshake. A notification is answered with 202 and nothing else, and does nothing, also when it is a `tools/call` without an `id`.
 - **No batch.** An array of messages, which the 2025-03-26 revision alone allows, is refused with `-32600`. It would make any number of calls of one request.
-- **Over HTTP, 2026-07-28 repeats the revision, the method, and the tool's name in headers** (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`), for a gateway to go by. They must be there and say what the body says, or it is `-32020` and nothing runs: a gateway that lets `quote` through must not have let `pay` through.
+- **Over HTTP, 2026-07-28 repeats the revision, the method, and the tool's name in headers** (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`), for a gateway to go by. They must be there and say what the body says, or it is `-32020` and nothing runs: a gateway that lets `quote` through must not have let `pay` through. The older revisions have no such headers for the method and the name, so a request of one may leave them out, and a gateway that goes by them has to refuse what comes without; where they are there, they have to be true in every revision.
 - **What is wrong with a message** is an error of the protocol: `-32700` for what is not JSON, `-32600` for what is no request, a key written twice included, `-32601` for a method there is not, `-32602` for a tool there is not or arguments that are no object, `-32022` for a revision there is not. The HTTP status is 400, but for `-32602` (200) and `-32601` (404 for 2026-07-28, 200 before it, where a 404 means a session that is over). What is refused before the message is read, for its token, its origin, or its size, is answered as at every path.
 - **A message has at most `--max-body` bytes** (1 MiB), and at most 64 KiB besides the arguments. The server reads only that little; the arguments go to the worker as they came. An `id` goes back as it was written.
 - **Over standard input** a message is one line. Calls are made at the same time, `--max-calls` of them, and each is answered when it ends, so a short one does not wait for a long one; everything else is answered at once. After 128 messages without an answer the server reads no further until one is answered. One worker is kept ready (`--ready-workers`), not one for each core.

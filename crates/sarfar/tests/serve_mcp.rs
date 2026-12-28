@@ -810,6 +810,19 @@ fn a_message_that_is_none_is_an_error_of_the_protocol_and_no_call() {
         (one.replacen("2.0", "1.0", 1), 400, -32600, json!(1)),
         // More around the arguments than there is anything for.
         (long(70_000), 400, -32600, Value::Null),
+        // And an `id` that no reply could hold.
+        (
+            format!(r#"{{"id":"\ud800","x":"{}"}}"#, "x".repeat(70_000)),
+            400,
+            -32600,
+            Value::Null,
+        ),
+        (
+            format!(r#"{{"id":1e999,"x":"{}"}}"#, "x".repeat(70_000)),
+            400,
+            -32600,
+            Value::Null,
+        ),
         (
             one.replacen(
                 "\"name\"",

@@ -360,7 +360,9 @@ fn take_apart(text: &str) -> Result<Message<'_>, Value> {
     }
     if around.len() > MAX_AROUND {
         return invalid(
-            id.filter(|id| id.len() <= MAX_AROUND),
+            // Not read by anything yet: half a character or a number out of
+            // range would make the reply one that a client cannot read.
+            id.filter(|id| id.len() <= MAX_AROUND && serde_json::from_str::<Value>(id).is_ok()),
             format!("besides the arguments of a call a message has at most {MAX_AROUND} bytes"),
         );
     }
