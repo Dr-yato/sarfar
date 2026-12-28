@@ -38,7 +38,8 @@ fn shown(report: &DatabaseReport) -> String {
 }
 
 /// The answers of a catalogue: the tables a statement locks, the columns
-/// that may be `NULL` by their place from 1, and the types of its own.
+/// that may be `NULL` by their place from 1, each under its own name there,
+/// and the types of its own.
 fn catalogue(sql: &str, locks: &[(&str, &str)], nullable: &[(&str, &str, &str)]) -> Option<Reply> {
     let two = vec![("a", TEXT), ("b", TEXT)];
     if sql.contains("pg_locks") {
@@ -46,17 +47,23 @@ fn catalogue(sql: &str, locks: &[(&str, &str)], nullable: &[(&str, &str, &str)])
         return Some(Reply::Rows(two, rows));
     }
     if sql.contains("pg_attribute") {
-        let rows = nullable.iter().map(|(at, t, c)| cells(&[at, t, c]));
-        return Some(Reply::Rows(
-            vec![("at", TEXT), ("t", TEXT), ("c", TEXT)],
-            rows.collect(),
-        ));
+        let rows = nullable.iter().map(|(at, t, c)| cells(&[at, t, c, "true"]));
+        return Some(sources(rows.collect()));
     }
     if sql.contains("format_type") {
         let own = [cells(&["16500", "order_status"])];
         return Some(Reply::Rows(two, own.to_vec()));
     }
     None
+}
+
+/// What the catalogue says of the columns: the place, the table, the name
+/// there, and whether it may be `NULL`.
+fn sources(rows: Vec<pg::Row>) -> Reply {
+    Reply::Rows(
+        vec![("at", TEXT), ("t", TEXT), ("c", TEXT), ("n", TEXT)],
+        rows,
+    )
 }
 
 /// The answer to `Parse` and `Describe` of a statement without values.
@@ -152,6 +159,11 @@ test "it" {{
             begin if begin.starts_with("begin") => {
                 assert!(begin.contains(" read only;"), "{begin}");
                 assert!(begin.contains("statement_timeout = 5000"), "{begin}");
+                // Nor do the locks outlive a client that stands still.
+                assert!(
+                    begin.contains("idle_in_transaction_session_timeout = 5000"),
+                    "{begin}"
+                );
                 assert!(!open);
                 open = true;
             }
@@ -240,7 +252,7 @@ fn a_value_of_another_type_is_shown_at_the_value() {
             [
                 message(b'1', b""),
                 message(b't', &types),
-                columns(&[("id", INT4), ("name", INT4)]),
+                columns_from(ITEMS, &[("id", INT4, 1), ("name", INT4, 2)]),
             ]
             .concat(),
         )
@@ -295,22 +307,25 @@ fn a_value_of_another_type_is_shown_at_the_value() {
 #[test]
 fn the_rows_are_held_against_the_type_with_a_fix_for_each_problem() {
     let shop = server(|sql, _| {
-        catalogue(sql, &[], &[("2", "items", "name"), ("3", "items", "note")]).unwrap_or_else(
-            || {
-                described(columns_from(
-                    ITEMS,
-                    &[
-                        ("id", NUMERIC, 1),
-                        ("name", TEXT, 2),
-                        ("remark", TEXT, 3),
-                        ("status", STATUS, 4),
-                        ("made", 1184, 0),
-                        ("price_amount", NUMERIC, 5),
-                        ("price_currency", TEXT, 6),
-                    ],
-                ))
-            },
+        catalogue(
+            sql,
+            &[],
+            &[("2", "items", "name"), ("3", "items", "remark")],
         )
+        .unwrap_or_else(|| {
+            described(columns_from(
+                ITEMS,
+                &[
+                    ("id", NUMERIC, 1),
+                    ("name", TEXT, 2),
+                    ("remark", TEXT, 3),
+                    ("status", STATUS, 4),
+                    ("made", 1184, 0),
+                    ("price_amount", NUMERIC, 5),
+                    ("price_currency", TEXT, 6),
+                ],
+            ))
+        })
     });
     let item = "struct Item {\n    id: int,\n    name: string,\n    note: Option[string],\n    status: string,\n    made: date,\n    price: money[EUR]\n}\n\n";
     let report = check(
@@ -333,7 +348,8 @@ fn the_rows_are_held_against_the_type_with_a_fix_for_each_problem() {
             ("SFR-E0134", "Declare the field as the column is, `id: decimal`, or, if the field is right, have the query convert the column, `id::bigint as id`."),
             ("SFR-E0134", "If `remark` is the one, write `remark as note` in the query."),
             ("SFR-E0134", "Have the query give it as a text, `status::text as status`."),
-            ("SFR-E0134", "Take the day in the query, `made::date as made`."),
+            // It is of no table, so nothing is there that `made` names.
+            ("SFR-E0134", "Take the day in the query, `(…)::date as made`. Write what the query gives there now in place of `…`."),
             ("SFR-E0134", "Declare the field, `remark: Option[string]`, or leave the column out of the query."),
             ("SFR-E0135", "Declare the field as an `Option`, `name: Option[string]`, or leave such rows out of the query, `where name is not null`. If the query leaves them out already, nothing is wrong."),
         ],
@@ -347,7 +363,7 @@ fn the_rows_are_held_against_the_type_with_a_fix_for_each_problem() {
     assert!(messages.contains("whether this query can give such a row is not known"));
     assert_eq!(
         report.statements[0].row.as_deref(),
-        Some("struct Item {\n    id: decimal,\n    name: Option[string],\n    remark: Option[string],\n    // a order_status: select `status::text as status`\n    status: string,\n    // a timestamp with time zone: select `made::text as made`\n    made: string,\n    price: money[EUR]\n}")
+        Some("struct Item {\n    id: decimal,\n    name: Option[string],\n    remark: Option[string],\n    // a order_status: select `status::text as status`\n    status: string,\n    // a timestamp with time zone: select `(…)::text as made`\n    made: string,\n    price: money[EUR]\n}")
     );
     let json = serde_json::to_value(&report).unwrap();
     let column = &json["statements"][0]["columns"][1];
@@ -756,4 +772,246 @@ fn damaged_descriptions_never_panic_and_never_pass_as_whole() {
             assert_ne!(report.statements[0].status, Status::Fits);
         }
     }
+}
+
+#[test]
+fn a_fix_names_a_column_as_a_statement_has_to() {
+    // `user` without quotes is the user of the session, which fits a
+    // `string` and is not the column; `Stock` is `stock`; and what the query
+    // computes or names itself has no name in it.
+    let shop = server(|sql, _| match sql {
+        sql if sql.contains("pg_attribute") => sources(vec![
+            cells(&["1", "items", "user", "false"]),
+            cells(&["2", "items", "Stock", "true"]),
+            cells(&["3", "items", "amount", "false"]),
+        ]),
+        sql if sql.contains("pg_catalog") => catalogue(sql, &[], &[]).unwrap(),
+        _ => described(columns_from(
+            ITEMS,
+            &[
+                ("user", STATUS, 1),
+                ("Stock", INT4, 2),
+                ("total", NUMERIC, 3),
+                ("count", 20, 0),
+            ],
+        )),
+    });
+    let row =
+        "struct Row {\n    user: string,\n    Stock: string,\n    total: int,\n    n: int\n}\n\n";
+    let call = "db_query(\"shop\", \"select 1\")";
+    let report = check(&shop, &one("db_read", row, "[Row]", call));
+    let fixes: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.suggested_fix.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        fixes,
+        [
+            "Have the query give it as a text, `\"user\"::text as \"user\"`.",
+            "Declare the field as the column is, `Stock: Option[int]`, or, if the field is right, have the query convert the column, `\"Stock\"::text as \"Stock\"`.",
+            "Declare the field as the column is, `total: decimal`, or, if the field is right, have the query convert the column, `(…)::bigint as total`. Write what the query gives there now in place of `…`.",
+            "If `count` is the one, write `(…) as n` in the query. Write what the query gives there now in place of `…`.",
+            "Declare the field, `count: int`, or leave the column out of the query.",
+        ]
+    );
+    // The words a run says as well.
+    assert!(report.diagnostics[0]
+        .message
+        .contains("write `\"user\"::text` in the query"));
+    let row = report.statements[0].row.as_deref().unwrap();
+    assert!(
+        row.contains("// a order_status: select `\"user\"::text as \"user\"`"),
+        "{row}"
+    );
+
+    let row = row.replace("user: string", "user: Option[string]");
+    let row = row.replace("Stock: Option[int]", "Stock: int");
+    let row = row.replace("total: decimal", "total: decimal,\n    note: string");
+    let told = shown(&check(
+        &shop,
+        &one("db_read", &format!("{row}\n\n"), "[Row]", call),
+    ));
+    assert!(told.contains("`where \"Stock\" is not null`"), "{told}");
+    // And in a `returning`.
+    let shop =
+        server(|sql, _| catalogue(sql, &[], &[]).unwrap_or_else(|| described(message(b'n', b""))));
+    let call = "db_query(\"shop\", \"delete from items\")";
+    let row = "struct Row {\n    Stock: int,\n    id: int\n}\n\n";
+    let told = shown(&check(&shop, &one("db_write", row, "[Row]", call)));
+    assert!(told.contains("Add `returning \"Stock\", id`"), "{told}");
+}
+
+#[test]
+fn money_of_which_only_one_column_may_be_null_is_warned_of_in_an_option_too() {
+    let shop = |currency: &'static str| {
+        server(move |sql, _| match sql {
+            sql if sql.contains("pg_attribute") => sources(vec![
+                cells(&["1", "items", "net_amount", "true"]),
+                cells(&["2", "items", "net_currency", currency]),
+            ]),
+            sql if sql.contains("pg_catalog") => catalogue(sql, &[], &[]).unwrap(),
+            _ => described(columns_from(
+                ITEMS,
+                &[("net_amount", NUMERIC, 1), ("net_currency", TEXT, 2)],
+            )),
+        })
+    };
+    let call = "db_query(\"shop\", \"select 1\")";
+    let row = |ty: &str| format!("struct Row {{\n    net: {ty}\n}}\n\n");
+    for ty in ["money", "Option[money]"] {
+        let report = check(&shop("false"), &one("db_read", &row(ty), "[Row]", call));
+        let [found] = &report.diagnostics[..] else {
+            panic!("{ty}: {}", shown(&report));
+        };
+        assert_eq!(found.id, "SFR-E0135");
+        assert!(report.ok);
+        // `Option[money]` would be no repair.
+        let fix = found.suggested_fix.as_deref().unwrap();
+        assert!(
+            fix.contains("`net_amount: Option[decimal]` and `net_currency: string`"),
+            "{fix}"
+        );
+        let split = report.statements[0].row.as_deref().unwrap();
+        assert_eq!(
+            split,
+            "struct Row {\n    net_amount: Option[decimal],\n    net_currency: string\n}"
+        );
+        // And that struct has nothing left to say about it.
+        let split = format!("{split}\n\n");
+        let report = check(&shop("false"), &one("db_read", &split, "[Row]", call));
+        assert!(report.diagnostics.is_empty(), "{}", shown(&report));
+    }
+    // Both may: then an `Option` is what is missing.
+    let source = one("db_read", &row("Option[money]"), "[Row]", call);
+    assert!(check(&shop("true"), &source).diagnostics.is_empty());
+    let source = one("db_read", &row("money"), "[Row]", call);
+    assert_eq!(check(&shop("true"), &source).diagnostics.len(), 2);
+}
+
+#[test]
+fn a_column_past_the_twentieth_is_asked_about_null_too() {
+    let names: Vec<String> = (1..=30).map(|n| format!("c{n}")).collect();
+    let list: Vec<(&str, u32, u16)> = (1u16..)
+        .zip(&names)
+        .map(|(n, name)| (name.as_str(), INT4, n))
+        .collect();
+    let table = columns_from(ITEMS, &list);
+    let shop = server(move |sql, _| {
+        catalogue(sql, &[], &[("30", "items", "c30")]).unwrap_or_else(|| described(table.clone()))
+    });
+    let fields: Vec<String> = names.iter().map(|n| format!("    {n}: int")).collect();
+    let row = format!("struct Row {{\n{}\n}}\n\n", fields.join(",\n"));
+    let call = "db_query(\"shop\", \"select 1\")";
+    let report = check(&shop, &one("db_read", &row, "[Row]", call));
+    assert_eq!(report.diagnostics.len(), 1, "{}", shown(&report));
+    assert!(report.diagnostics[0].message.contains("the column `c30`"));
+}
+
+#[test]
+fn a_view_that_cannot_be_changed_is_the_programs_mistake() {
+    let shop = server(|_, _| {
+        Reply::Unread(
+            "55000",
+            "cannot delete from view \"totals\"",
+            "provide a trigger",
+            0,
+        )
+    });
+    let call = "db_execute(\"shop\", \"delete from totals\")";
+    let report = check(&shop, &one("db_write", "", "int", call));
+    assert_eq!(report.exit_code(), 1, "{}", shown(&report));
+    assert_eq!(report.diagnostics[0].id, "SFR-E0133");
+    // The rest of that class is the server's: a lock that is not to be had.
+    let shop = server(|_, _| Reply::Unread("55P03", "could not obtain lock", "", 0));
+    let report = check(&shop, &one("db_write", "", "int", call));
+    assert_eq!(report.exit_code(), 3, "{}", shown(&report));
+}
+
+#[test]
+fn an_int_for_a_function_of_integers_is_shown_at_the_value() {
+    let reads = AtomicUsize::new(0);
+    let shop = server(move |sql, _| {
+        if let Some(reply) = catalogue(sql, &[], &[]) {
+            return reply;
+        }
+        if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Reply::Unread("42883", "function left(text, bigint) does not exist", "", 8);
+        }
+        let types = [&[0, 1][..], &INT4.to_be_bytes()].concat();
+        let rows = columns(&[("left", TEXT)]);
+        Reply::Described([message(b'1', b""), message(b't', &types), rows].concat())
+    });
+    let call = "db_query(\"shop\", \"select left(name, $1) from items\", 3)";
+    let report = check(&shop, &one("db_read", "", "[string]", call));
+    let [found] = &report.diagnostics[..] else {
+        panic!("{}", shown(&report));
+    };
+    let fix = found.suggested_fix.as_deref();
+    assert_eq!(fix, Some("Have the SQL convert it, `$1::integer`."));
+    let at = found.snippet.find("3)").unwrap() as u32 + 1;
+    assert_eq!(found.span.start.column, at);
+}
+
+#[test]
+fn a_database_without_an_encoding_counts_bytes() {
+    let shop = server(|sql, _| match sql {
+        "select 1" => {
+            let setting = message(b'S', b"server_encoding\0SQL_ASCII\0");
+            Reply::Described(
+                [
+                    setting,
+                    message(b'1', b""),
+                    message(b't', &[0, 0]),
+                    columns(&[("n", INT4)]),
+                ]
+                .concat(),
+            )
+        }
+        "select 'ü€', prize from items" => Reply::Unread("42703", "no column", "", 17),
+        // In the middle of a character: no place is claimed.
+        "select 'ü€'" => Reply::Unread("42703", "no column", "", 10),
+        _ => catalogue(sql, &[], &[]).unwrap(),
+    });
+    let mut source = "@allow(db_read: \"shop\")\n\n".to_string();
+    for (n, sql) in ["select 1", "select 'ü€', prize from items", "select 'ü€'"]
+        .iter()
+        .enumerate()
+    {
+        source.push_str(&format!(
+            "f{n}() -> Result[int, string] {{\n    return db_query_one(\"shop\", \"{sql}\")\n}}\n\n"
+        ));
+    }
+    let report = check(&shop, &source);
+    let under: Vec<String> = report
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let (from, to) = (d.span.start.column as usize, d.span.end.column as usize);
+            d.snippet.chars().skip(from - 1).take(to - from).collect()
+        })
+        .collect();
+    assert_eq!(under, ["prize", "\"select 'ü€'\""], "{}", shown(&report));
+}
+
+#[test]
+fn a_catalogue_without_an_end_is_given_up() {
+    // 32 MiB in rows that are each short enough, and then a proper end.
+    let long = "x".repeat(60_000);
+    let one_row = pg::row(&cells(&[&long, "true"]));
+    let mut flood = one_row.repeat((32 << 20) / one_row.len());
+    flood.extend(message(b'C', b"SELECT 1\0"));
+    flood.extend(pg::ready(b'T'));
+    let shop = server(move |sql, _| match sql.contains("pg_locks") {
+        true => Reply::Then(vec![("a", TEXT), ("b", TEXT)], flood.clone()),
+        false => described(columns(&[("n", INT4)])),
+    });
+    let source = one("db_read", "", "[int]", "db_query(\"shop\", \"select 1\")");
+    let report = check(&shop, &source);
+    assert_eq!(report.exit_code(), 3, "{}", shown(&report));
+    assert!(
+        shown(&report).contains("its catalogue gives more than one holds"),
+        "{}",
+        shown(&report)
+    );
 }

@@ -472,8 +472,9 @@ fn described_shop() -> Server {
         if sql.contains("pg_locks") {
             Reply::Rows(vec![("t", TEXT), ("w", TEXT)], vec![])
         } else if sql.contains("pg_attribute") {
-            let null = cells(&["1", "items", "since"]);
-            Reply::Rows(vec![("at", TEXT), ("t", TEXT), ("c", TEXT)], vec![null])
+            let null = cells(&["1", "items", "since", "true"]);
+            let names = vec![("at", TEXT), ("t", TEXT), ("c", TEXT), ("n", TEXT)];
+            Reply::Rows(names, vec![null])
         } else if sql.starts_with("select") {
             let columns = pg::columns_from(
                 16_400,
@@ -521,7 +522,9 @@ fn db_check_tells_people_and_programs_and_runs_nothing() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("= suggested fix: Have the query convert it, `price_amount::numeric as price_amount`."),
+            // The query has it as `amount as price_amount`: the table knows
+            // no `price_amount` that could be converted.
+            stderr.contains("= suggested fix: Have the query convert it, `(…)::numeric as price_amount`. Write what"),
             "{stderr}"
         );
         assert!(stderr.contains("warning[SFR-E0135]: the column `since` may be NULL"));
@@ -577,6 +580,11 @@ fn db_check_says_why_it_was_not_made() {
             "unknown `sarfar db` command",
         ),
         (&["db", "check"], "missing file"),
+        // The flag forgotten: not the name of a file, which is repeated.
+        (
+            &["db", "check", "shop=postgres://tester:hunter2-x@h/d"],
+            "the address of a database is not a file",
+        ),
         (
             &[
                 "db",

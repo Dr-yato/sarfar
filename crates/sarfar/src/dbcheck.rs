@@ -54,6 +54,12 @@ pub fn command(args: &[String]) -> Result<i32, String> {
             return Err(format!(
                 "unexpected argument after the file; a database is granted with a flag, `{USAGE}`"
             ));
+        } else if arg.contains("postgres://") || arg.contains("postgresql://") {
+            // Nor is this repeated, as the name of a file would be: with the
+            // flag forgotten, it is the address, with what is in it.
+            return Err(format!(
+                "the address of a database is not a file; a database is granted with a flag, `{USAGE}`"
+            ));
         } else {
             file = Some(arg.clone());
         }

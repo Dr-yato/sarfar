@@ -5,7 +5,9 @@
 //! the program is checked: those of a function that nothing calls too. Each
 //! is given to the server to read and to describe (`Parse` and `Describe`),
 //! in a transaction that is `READ ONLY` and rolled back. **None is
-//! executed**: no message that could run one is ever sent. What PostgreSQL
+//! executed**: no message that could run one is ever sent. (Reading one
+//! makes the values of its literals, and those of an array or a row of a
+//! domain meet the domain's `check`: `docs/databases.md`.) What PostgreSQL
 //! says is then held against the program by [`rows::Plan`], which reads the
 //! rows of a run, so what is found here is what a run would have met.
 //!
@@ -16,12 +18,15 @@
 //! Whether a column may hold `NULL` is asked of `pg_attribute`. These
 //! questions are SARFAR's own, and the only statements that are executed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use super::rows::{self, Kind, Misfit, Plan, Problem, Wanted};
-use super::wire::{cells, Column, Connection, Description, Failure, Next, Refusal, Session};
+use super::sql::quoted;
+use super::wire::{
+    cells, Column, Connection, Description, Failure, Next, Refusal, Session, MAX_MESSAGE,
+};
 use super::{shown, Database, Databases};
 use crate::ast::{Builtin, Type};
 use crate::capabilities::{Capability, Declared};
@@ -191,6 +196,12 @@ struct Facts {
     /// The columns, by their place, whose table allows `NULL`, with the name
     /// of the table and of its column.
     nullable: HashMap<usize, (String, String)>,
+    /// The columns, by their place, whose table never has `NULL` in them.
+    full: HashSet<usize>,
+    /// Of each column whether the query can name it as it is named in the
+    /// rows: a column of a table, under its own name. `count` is not the
+    /// name of anything in `select count(*)`.
+    own: Vec<bool>,
     /// The names of the types this program does not know by their number.
     types: HashMap<u32, String>,
     /// The tables it changes, and those it only locks rows of.
@@ -206,6 +217,30 @@ impl Facts {
             Some(name) => name.clone(),
             None => rows::type_name(id),
         }
+    }
+
+    /// The column at `at` of `columns` converted to the type `cast`, as the
+    /// query writes it: `status::text`. A value the query computes, or gives
+    /// another name, is `(…)`, which [`explained`] says more of.
+    fn converted(&self, columns: &[Column], at: usize, cast: &str) -> String {
+        match self.own.get(at) {
+            Some(true) => format!("{}::{cast}", quoted(&shown(&columns[at].name, 63))),
+            _ => format!("(…)::{cast}"),
+        }
+    }
+
+    /// The same with the name it has in the rows: `status::text as status`.
+    fn cast(&self, columns: &[Column], at: usize, cast: &str) -> String {
+        let name = quoted(&shown(&columns[at].name, 63));
+        format!("{} as {name}", self.converted(columns, at, cast))
+    }
+}
+
+/// `fix`, with what its `…` stands for.
+fn explained(fix: String) -> String {
+    match fix.contains("(…)") {
+        true => format!("{fix} Write what the query gives there now in place of `…`."),
+        false => fix,
     }
 }
 
@@ -493,6 +528,10 @@ impl Check<'_> {
                 let n = at + 1;
                 let number = |kind| matches!(kind, Kind::Int | Kind::Float | Kind::Decimal);
                 let (wanted, fix) = match Kind::reading(*id) {
+                    Some(wanted) if wanted == *kind => (
+                        ty.clone(),
+                        format!("Have the SQL convert it, `${n}::{ty}`."),
+                    ),
                     Some(wanted) => {
                         // Those PostgreSQL converts when it is told to.
                         let converts = *kind == Kind::Str
@@ -531,7 +570,12 @@ impl Check<'_> {
             .unwrap_or(call.at);
         // Not the statement's fault: the server's state, or what it lacks.
         let of_the_server = ["08", "25", "40", "53", "55", "57", "58", "XX"];
-        if of_the_server.iter().any(|class| code.starts_with(class)) {
+        // But for the one of a statement that changes a view which cannot be
+        // changed.
+        let of_the_server = |code: &str| {
+            code != "55000" && of_the_server.iter().any(|class| code.starts_with(class))
+        };
+        if of_the_server(code) {
             findings.push(Finding::new(
                 ErrorId::DatabaseNotAsked,
                 at,
@@ -615,6 +659,7 @@ impl Check<'_> {
                 let names: Vec<String> = rows::wanted(codec, row)
                     .into_iter()
                     .filter_map(|wanted| wanted.column)
+                    .map(|column| quoted(&column))
                     .collect();
                 let fix = if names.is_empty() {
                     "Add `returning` and the column, or run the statement with `db_execute`, which gives the number of rows it changed.".to_string()
@@ -656,15 +701,27 @@ impl Check<'_> {
             Shape::Struct(record) => record.display.clone(),
             _ => String::new(),
         };
-        for wanted in rows::wanted(codec, row).iter().take(MAX_MISFITS) {
-            if wanted.optional {
-                continue;
-            }
+        let named = |name: &String| columns.iter().position(|column| column.name == *name);
+        let all = rows::wanted(codec, row);
+        let mut told = 0;
+        for wanted in &all {
             let at = match &wanted.column {
-                Some(name) => columns.iter().position(|column| column.name == *name),
+                Some(name) => named(name),
                 None if columns.len() == 1 => Some(0),
                 None => None,
             };
+            // The other column of an amount of money, which never is `NULL`:
+            // no `Option` takes one without the other.
+            let other = all.iter().find(|other| {
+                wanted.money && other.field == wanted.field && other.column != wanted.column
+            });
+            let other = other.filter(|other| {
+                let at = other.column.as_ref().and_then(named);
+                at.is_some_and(|at| facts.full.contains(&at))
+            });
+            if wanted.optional && other.is_none() {
+                continue;
+            }
             // Of the wrong type it was told with the right one.
             let Some(at) = at.filter(|&at| Kind::reading(columns[at].type_id) == Some(wanted.kind))
             else {
@@ -675,14 +732,33 @@ impl Check<'_> {
             };
             let name = shown(&columns[at].name, 63);
             let ty = &wanted.ty;
+            told += 1;
+            if told > MAX_MISFITS {
+                break;
+            }
+            let in_sql = quoted(column);
+            if let Some(other) = other {
+                let without = shown(other.column.as_deref().unwrap_or_default(), 63);
+                let ty =
+                    |wanted: &Wanted| rows::hidden(wanted.kind.name().to_string(), wanted.secret);
+                let mut finding = Finding::new(
+                    ErrorId::MayBeNull,
+                    call.at,
+                    format!("the column `{name}` may be NULL and `{without}` may not, and money that has only one of the two would be an `Err` for the whole query. The table `{table}` allows NULL in `{column}`; whether this query can give such a row is not known"),
+                    format!("Read the two into fields of their own, `{name}: Option[{}]` and `{without}: {}`, or leave such rows out of the query, `where {in_sql} is not null`. If the query leaves them out already, nothing is wrong.", ty(wanted), ty(other)),
+                );
+                finding.severity = Severity::Warning;
+                findings.push(finding);
+                continue;
+            }
             let (into, fix) = match &wanted.field {
                 Some(field) => (
                     format!("the field `{field}` of `{target}` is no `Option`"),
-                    format!("Declare the field as an `Option`, `{field}: Option[{ty}]`, or leave such rows out of the query, `where {column} is not null`. If the query leaves them out already, nothing is wrong."),
+                    format!("Declare the field as an `Option`, `{field}: Option[{ty}]`, or leave such rows out of the query, `where {in_sql} is not null`. If the query leaves them out already, nothing is wrong."),
                 ),
                 None => (
                     format!("the type is `{ty}`, no `Option`"),
-                    format!("Read it into an `Option[{ty}]`, or leave such rows out of the query, `where {column} is not null`. If the query leaves them out already, nothing is wrong."),
+                    format!("Read it into an `Option[{ty}]`, or leave such rows out of the query, `where {in_sql} is not null`. If the query leaves them out already, nothing is wrong."),
                 ),
             };
             let mut finding = Finding::new(
@@ -742,8 +818,12 @@ impl Check<'_> {
 impl Asking {
     fn begin(&mut self) -> Answer<()> {
         self.session.allow(self.time);
+        // The second one is for the server: were this process stopped, or the
+        // network gone, the locks of a statement would be held until
+        // somebody noticed, and whoever changes a table waits for them, and
+        // everybody else for that one.
         let begin = format!(
-            "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout = {}",
+            "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout = {0}; SET LOCAL idle_in_transaction_session_timeout = {0}",
             self.time.as_millis()
         );
         // Alone, and answered, before a statement of the program is sent:
@@ -797,9 +877,14 @@ impl Asking {
             .iter()
             .zip(sent)
             .enumerate()
-            .filter(|(_, (takes, sent))| **takes != 0 && !same(**takes, **sent))
+            .filter(|(_, (takes, sent))| **takes != 0 && takes != sent)
             .map(|(at, (takes, _))| (at, *takes))
             .collect();
+        // An `int` is sent as bigint, which a column of the type integer
+        // takes, and a function of integers does not.
+        if others.len() > MAX_VALUES {
+            others.retain(|(at, takes)| !same(*takes, sent[*at]));
+        }
         if others.len() > MAX_VALUES {
             return Ok(Vec::new());
         }
@@ -858,6 +943,7 @@ impl Asking {
         }
         facts.locks.retain(|table| !facts.changes.contains(table));
         let columns = description.columns.as_deref().unwrap_or_default();
+        facts.own = columns.iter().map(|c| c.source.is_some()).collect();
         let sources: Vec<(usize, (u32, u16))> = columns
             .iter()
             .enumerate()
@@ -866,9 +952,10 @@ impl Asking {
         if !sources.is_empty() {
             let tables = array(sources.iter().map(|(_, (table, _))| table.to_string()));
             let numbers = array(sources.iter().map(|(_, (_, n))| n.to_string()));
-            // Of a table alone: a view does not say what its columns allow.
+            // `NULL` of a table alone: a view does not say what its columns
+            // allow.
             let found = self.ask(
-                "select k.at::pg_catalog.text, c.relname::pg_catalog.text, a.attname::pg_catalog.text from rows from (pg_catalog.unnest($1::pg_catalog.oid[]), pg_catalog.unnest($2::pg_catalog.int4[])) with ordinality as k(rel, att, at) join pg_catalog.pg_class c on c.oid = k.rel join pg_catalog.pg_attribute a on a.attrelid = k.rel and a.attnum = k.att join pg_catalog.pg_type t on t.oid = a.atttypid where c.relkind in ('r', 'p', 'f') and not a.attnotnull and not t.typnotnull",
+                "select k.at::pg_catalog.text, c.relname::pg_catalog.text, a.attname::pg_catalog.text, case when c.relkind in ('r', 'p', 'f') then (not a.attnotnull and not t.typnotnull)::pg_catalog.text end from rows from (pg_catalog.unnest($1::pg_catalog.oid[]), pg_catalog.unnest($2::pg_catalog.int4[])) with ordinality as k(rel, att, at) join pg_catalog.pg_class c on c.oid = k.rel join pg_catalog.pg_attribute a on a.attrelid = k.rel and a.attnum = k.att join pg_catalog.pg_type t on t.oid = a.atttypid",
                 &[tables, numbers],
             )?;
             let Some(found) = found else {
@@ -876,14 +963,23 @@ impl Asking {
                 return Ok(facts);
             };
             for row in found {
-                let [Some(at), Some(table), Some(column)] = &row[..] else {
+                let [Some(at), Some(table), Some(column), null] = &row[..] else {
                     continue;
                 };
                 let at = at.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-                if let Some((at, _)) = at.and_then(|at| sources.get(at)) {
-                    facts
-                        .nullable
-                        .insert(*at, (shown(table, 63), shown(column, 63)));
+                let Some((at, _)) = at.and_then(|at| sources.get(at)) else {
+                    continue;
+                };
+                facts.own[*at] = columns[*at].column.name == *column;
+                match null.as_deref() {
+                    Some("true") => {
+                        let named = (shown(table, 63), shown(column, 63));
+                        facts.nullable.insert(*at, named);
+                    }
+                    Some("false") => {
+                        facts.full.insert(*at);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -935,9 +1031,16 @@ impl Asking {
         let values: Vec<Option<String>> = values.iter().cloned().map(Some).collect();
         self.session.run(&values, 0)?;
         let mut out = Vec::new();
+        let mut held = 0;
         loop {
             match self.session.next(MAX_ANSWER) {
                 Ok(Next::Row(row)) => {
+                    held += row.len() as u64;
+                    if held > MAX_MESSAGE {
+                        return Err(Failure::Lost(
+                            "its catalogue gives more than one holds".into(),
+                        ));
+                    }
                     // No question here has more answers than a statement has
                     // columns.
                     let texts = cells(&row, columns).filter(|_| out.len() < 1 << 16);
@@ -1056,11 +1159,7 @@ fn field_type(
         true => format!("Option[{name}]"),
         false => name,
     };
-    let name = shown(&column.name, 63);
-    (
-        ty,
-        kind.is_none().then(|| format!("{name}::text as {name}")),
-    )
+    (ty, kind.is_none().then(|| facts.cast(columns, at, "text")))
 }
 
 /// What to do about one problem of the columns.
@@ -1073,25 +1172,36 @@ fn misfit(
     facts: &Facts,
     out: &Statement,
 ) -> Finding {
-    let told = |fix: String| Finding::new(ErrorId::RowsDoNotFit, at, problem.message.clone(), fix);
+    let told = |fix: String| {
+        let message = problem.message.clone();
+        Finding::new(ErrorId::RowsDoNotFit, at, message, explained(fix))
+    };
     match &problem.what {
         Misfit::NoRow => told(String::new()),
         Misfit::NotOne => told(match &out.row {
             Some(row) if !row.contains("//") => {
                 let line: Vec<&str> = row.lines().map(str::trim).collect();
-                format!("Declare a struct for the row, `{}`, and read the query into it.", line.join(" "))
+                format!(
+                    "Declare a struct for the row, `{}`, and read the query into it.",
+                    line.join(" ")
+                )
             }
-            _ => "Select the one column the type is for, or declare a struct with a field for each.".to_string(),
+            _ => {
+                "Select the one column the type is for, or declare a struct with a field for each."
+                    .to_string()
+            }
         }),
         Misfit::Twice(name) => told(format!(
-            "Give one of the two another name, with `as`, and declare a field for it: `… as other_{name}`."
+            "Give one of the two another name, with `as`, and declare a field for it: `… as {}`.",
+            quoted(&format!("other_{name}"))
         )),
         Misfit::Type { column, kind } => {
-            let name = shown(&columns[*column].name, 63);
             let is = facts.type_name(columns[*column].type_id);
-            let field = wanted
-                .iter()
-                .find(|w| w.column.as_deref().is_none_or(|c| c == columns[*column].name));
+            let field = wanted.iter().find(|w| {
+                w.column
+                    .as_deref()
+                    .is_none_or(|c| c == columns[*column].name)
+            });
             let secret = field.is_some_and(|field| field.secret);
             let (ty, cast) = field_type(columns, *column, facts, secret);
             let days = matches!(columns[*column].type_id, 1114 | 1184) && *kind == Kind::Date;
@@ -1102,18 +1212,18 @@ fn misfit(
                 true if !field.is_some_and(|(_, field)| field.optional) => " It may be NULL: read it into an `Option`, or leave such rows out of the query.",
                 _ => "",
             };
-            let cast_to = kind.cast();
+            let converted = facts.cast(columns, *column, kind.cast());
             let read_as = Kind::reading(columns[*column].type_id).map(Kind::name);
             let fix = match (cast, field) {
-                _ if days => format!("Take the day in the query, `{name}::date as {name}`.{null}"),
+                _ if days => format!("Take the day in the query, `{converted}`.{null}"),
                 (Some(cast), _) if *kind == Kind::Str => {
                     format!("Have the query give it as a text, `{cast}`.{null}")
                 }
                 (Some(cast), Some((field, _))) => format!("Have the query give it as a text, `{cast}`, and declare the field so, `{field}: {ty}`."),
                 (Some(cast), None) => format!("Have the query give it as a text, `{cast}`, and read it into a `{ty}`."),
-                (None, _) if money => format!("Have the query convert it, `{name}::{cast_to} as {name}`.{null}"),
-                (None, Some((field, _))) => format!("Declare the field as the column is, `{field}: {ty}`, or, if the field is right, have the query convert the column, `{name}::{cast_to} as {name}`."),
-                (None, None) => format!("Read it into the type the column has, `{ty}`, or have the query convert it, `{name}::{cast_to}`."),
+                (None, _) if money => format!("Have the query convert it, `{converted}`.{null}"),
+                (None, Some((field, _))) => format!("Declare the field as the column is, `{field}: {ty}`, or, if the field is right, have the query convert the column, `{converted}`."),
+                (None, None) => format!("Read it into the type the column has, `{ty}`, or have the query convert it, `{}`.", facts.converted(columns, *column, kind.cast())),
             };
             let expected = field.map_or(kind.name(), |(_, field)| &field.ty);
             let actual = match read_as {
@@ -1132,12 +1242,17 @@ fn misfit(
                 Misfit::Extra(at) if Kind::reading(columns[at].type_id) == Some(*kind) => Some(at),
                 _ => None,
             });
-            let missing = |p: &&Problem| matches!(&p.what, Misfit::Missing { kind: k, .. } if k == kind);
+            let missing =
+                |p: &&Problem| matches!(&p.what, Misfit::Missing { kind: k, .. } if k == kind);
             let one = all.iter().filter(missing).count() == 1;
             told(match (spare.next(), spare.next()) {
                 (Some(at), None) if one => {
                     let name = shown(&columns[at].name, 63);
-                    format!("If `{name}` is the one, write `{name} as {column}` in the query.")
+                    let is = match facts.own.get(at) {
+                        Some(true) => quoted(&name),
+                        _ => "(…)".to_string(),
+                    };
+                    format!("If `{name}` is the one, write `{is} as {}` in the query.", quoted(column))
                 }
                 _ => format!("Select it in the query, as `{column}`, or take the field `{field}` out of the type."),
             })
@@ -1147,12 +1262,17 @@ fn misfit(
             let name = shown(&columns[*column].name, 63);
             told(match cast {
                 None if crate::navigation::is_field_name(&name) => {
-                    format!("Declare the field, `{name}: {ty}`, or leave the column out of the query.")
+                    format!(
+                        "Declare the field, `{name}: {ty}`, or leave the column out of the query."
+                    )
                 }
                 Some(cast) if crate::navigation::is_field_name(&name) => {
                     format!("Leave the column out of the query, or have it give a text, `{cast}`, and declare the field, `{name}: {ty}`.")
                 }
-                _ => "Give the column the name of a field, with `as`, or leave it out of the query.".to_string(),
+                _ => {
+                    "Give the column the name of a field, with `as`, or leave it out of the query."
+                        .to_string()
+                }
             })
         }
     }
@@ -1191,11 +1311,27 @@ fn row_struct(columns: &[Column], facts: &Facts, row: Option<(&Codec, usize)>) -
             let is = Kind::reading(columns[at].type_id) == Some(kind) || is_money(name);
             is.then_some(at)
         };
+        let (amount, currency) = (of("_amount", Kind::Decimal)?, of("_currency", Kind::Str)?);
+        // Money cannot say that only one of the two is `NULL`.
+        let null = |at| facts.nullable.contains_key(&at);
+        let full = |at| facts.full.contains(&at);
+        if (null(amount) && full(currency)) || (full(amount) && null(currency)) {
+            return None;
+        }
         // A field of this name would take the place of the money.
         if index.contains_key(name) || !crate::navigation::is_field_name(name) {
             return None;
         }
-        Some((of("_amount", Kind::Decimal)?, of("_currency", Kind::Str)?))
+        Some((amount, currency))
+    };
+    // What to select in place of a column that no such field takes.
+    let note = |at: usize, cast: &str| {
+        format!(
+            "    // `{}` is of the type {}: select `{}`\n",
+            names[at],
+            facts.type_name(columns[at].type_id),
+            facts.cast(columns, at, cast)
+        )
     };
     let mut fields = Vec::new();
     for (at, name) in names.iter().enumerate() {
@@ -1208,11 +1344,17 @@ fn row_struct(columns: &[Column], facts: &Facts, row: Option<(&Codec, usize)>) -
             Some((_, (amount, currency))) if at != amount.min(currency) => continue,
             Some((stem, (amount, currency))) => {
                 let null = |at| facts.nullable.contains_key(&at);
+                // The program has it as money, and the table does not yet.
+                let notes = [(amount, Kind::Decimal), (currency, Kind::Str)]
+                    .into_iter()
+                    .filter(|(at, kind)| Kind::reading(columns[*at].type_id) != Some(*kind))
+                    .map(|(at, kind)| note(at, kind.cast()))
+                    .collect::<String>();
                 (
                     stem,
                     "money".to_string(),
-                    None,
-                    null(amount) && null(currency),
+                    Some(notes),
+                    null(amount) || null(currency),
                 )
             }
             None => {
@@ -1220,8 +1362,9 @@ fn row_struct(columns: &[Column], facts: &Facts, row: Option<(&Codec, usize)>) -
                 let ty = kind.unwrap_or(Kind::Str).name().to_string();
                 let note = kind.is_none().then(|| {
                     format!(
-                        "    // a {}: select `{name}::text as {name}`\n",
-                        facts.type_name(columns[at].type_id)
+                        "    // a {}: select `{}`\n",
+                        facts.type_name(columns[at].type_id),
+                        facts.cast(columns, at, "text")
                     )
                 });
                 (*name, ty, note, facts.nullable.contains_key(&at))

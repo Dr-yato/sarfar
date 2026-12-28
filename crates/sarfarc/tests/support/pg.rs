@@ -18,7 +18,7 @@ pub const TEXT: u32 = 25;
 pub const DATE: u32 = 1082;
 pub const NUMERIC: u32 = 1700;
 
-type Row = Vec<Option<String>>;
+pub type Row = Vec<Option<String>>;
 
 /// What the server answers to one statement.
 #[derive(Clone)]

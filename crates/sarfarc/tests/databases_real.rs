@@ -799,7 +799,11 @@ fn a_real_server_says_what_is_wrong_and_where() {
 #[test]
 fn a_check_says_what_a_run_says_later() {
     let Some(real) = real() else { return };
-    let options = real.database("check_agrees", THINGS);
+    let more = [
+        "create view sums as select count(*) as n from things",
+        "create table odd (\"user\" uuid)",
+    ];
+    let options = real.database("check_agrees", &[THINGS, &more].concat());
     let mut writing = options.clone();
     writing.databases.granted[0].writes = true;
     let queries = [
@@ -836,6 +840,14 @@ fn a_check_says_what_a_run_says_later() {
         ("int", "insert into log (what) values ('a') returning id"),
         ("int", "insert into log (what) values ('a')"),
         ("int", "select nothing from nowhere"),
+        // The second reading.
+        ("int", "delete from sums returning n"),
+        ("string", "select \\\"user\\\" from odd"),
+        (
+            "Paid",
+            "select 1.5::float8 as p_amount, 'EUR' as p_currency",
+        ),
+        ("int", "select n from sums"),
     ];
     let types =
         "struct Pair {\n    a: int,\n    b: string\n}\n\nstruct Paid {\n    p: money[EUR]\n}\n\n";
@@ -870,7 +882,7 @@ fn a_check_says_what_a_run_says_later() {
             assert!(told.contains(same), "{sql}: {told}\n{ran}");
         }
     }
-    assert_eq!((fit, not), (16, 17));
+    assert_eq!((fit, not), (17, 20));
 }
 
 #[test]
@@ -1081,4 +1093,169 @@ fn the_example_and_the_card_of_the_docs_fit() {
         &granted(&grant, false),
     );
     assert!(report.ok, "{}", render_human(&report.diagnostics));
+}
+
+#[test]
+fn a_literal_is_read_into_its_type_while_the_statement_is_read() {
+    // The one way in which a check has the database call a function of its
+    // own (docs/databases.md): PostgreSQL makes the value of a literal while
+    // it reads a statement, and the value of an array or a row of a domain
+    // is held against the domain's `check`.
+    let Some(real) = real() else { return };
+    let options = real.database(
+        "check_literal",
+        &[
+            "create table t (id int)",
+            "create function mind(int) returns bool language plpgsql as 'begin perform pg_sleep(0.3); perform pg_advisory_lock(93); return true; end'",
+            "create function spoil(int) returns bool language plpgsql as 'begin insert into t values ($1); return true; end'",
+            "create domain minded as int check (mind(value))",
+            "create domain spoiled as int check (spoil(value))",
+        ],
+    );
+    let timed = |sql: &str| {
+        let call = format!("db_query_one(\"shop\", \"{sql}\")");
+        let started = std::time::Instant::now();
+        let report = check_databases("t.sfr", &unused("db_write", &[("int", &call)]), &options);
+        (report, started.elapsed().as_millis() >= 300)
+    };
+    // Of a plain domain the `check` is left for the run.
+    let (report, called) = timed("select 1 where '1'::minded is null");
+    assert!(report.ok && !called);
+    let (report, called) = timed("select 1 where '\\{1\\}'::minded[] is null");
+    assert!(report.ok && called);
+    // What it does is held as all of the check is: it changes nothing, and
+    // the session it could leave something in is over.
+    let (report, _) = timed("select 1 where '\\{1\\}'::spoiled[] is null");
+    let told = render_human(&report.diagnostics);
+    assert!(told.contains("read-only transaction"), "{told}");
+    let left = "@allow(db_read: \"shop\")\n\nmain {\n    n: Result[int, string] := db_query_one(\"shop\", \"select (select count(*) from t) + (select count(*) from pg_locks where locktype = 'advisory' and objid = 93)\")\n    echo(n)\n}\n";
+    let out = run_source_with("t.sfr", left, &options).stdout;
+    assert_eq!(out, "Result.Ok(value: 0)\n");
+}
+
+/// A program that reads `sql` into `Row`, with that struct.
+fn reads_rows(row: &str, sql: &str) -> String {
+    let sql = sql.replace('"', "\\\"");
+    format!("@allow(db_read: \"shop\")\n\n{row}\n\nmain {{\n    x: Result[[Row], string] := db_query(\"shop\", \"{sql}\")\n    echo(x)\n}}\n")
+}
+
+#[test]
+fn a_fix_that_is_taken_gives_the_column_and_nothing_else() {
+    let Some(real) = real() else { return };
+    let options = real.database(
+        "check_fixes",
+        &[
+            "create type mood as enum ('good')",
+            "create table t (id int not null, \"user\" uuid not null, \"Order\" mood not null, \"end\" jsonb not null, made timestamp not null)",
+            "insert into t values (7, '00000000-0000-0000-0000-000000000009', 'good', '3', '2026-01-02 03:04')",
+        ],
+    );
+    for (selected, name, ty, reads) in [
+        // Without its quotes this is `postgres`, and fits.
+        (
+            "\"user\"",
+            "user",
+            "string",
+            "00000000-0000-0000-0000-000000000009",
+        ),
+        ("\"Order\"", "Order", "string", "good"),
+        ("\"end\"", "end", "string", "3"),
+        ("id", "id", "decimal", "7"),
+        ("made", "made", "date", "2026-01-02"),
+        // Another name, one that is also a column's, and a value.
+        ("\"user\" as id", "id", "string", "0009"),
+        ("id as other", "other", "decimal", "7"),
+        ("count(*)", "count", "decimal", "1"),
+        ("id + 1 as id", "id", "decimal", "8"),
+        ("now() - now() as gone", "gone", "string", "00:00:00"),
+    ] {
+        let row = format!("struct Row {{\n    {name}: {ty}\n}}");
+        let source = reads_rows(&row, &format!("select {selected} from t"));
+        let report = check_databases("t.sfr", &source, &options);
+        let [found] = &report.diagnostics[..] else {
+            panic!("{selected}: {}", render_human(&report.diagnostics));
+        };
+        let fix = found.suggested_fix.as_deref().unwrap();
+        let code = fix.split('`').find(|code| code.contains("::")).unwrap();
+        let expression = selected.split(" as ").next().unwrap();
+        let code = code.replace("(…)", &format!("({expression})"));
+        let source = reads_rows(&row, &format!("select {code} from t"));
+        let report = check_databases("t.sfr", &source, &options);
+        assert!(
+            report.diagnostics.is_empty(),
+            "{code}: {}",
+            render_human(&report.diagnostics)
+        );
+        let out = run_source_with("t.sfr", &source, &options).stdout;
+        assert!(
+            out.contains(reads) && out.starts_with("Result.Ok"),
+            "{code}: {out}"
+        );
+    }
+}
+
+#[test]
+fn every_word_the_server_does_not_leave_free_is_put_in_quotes() {
+    let Some(real) = real() else { return };
+    let options = real.options(false);
+    let source = "@allow(db_read: \"shop\")\n\nmain {\n    x: Result[[string], string] := db_query(\"shop\", \"select word::text from pg_get_keywords() where catcode <> 'U' order by word\")\n    match x {\n        Ok(words) {\n            for word in words {\n                echo(word)\n            }\n        }\n        Err(why) {\n            echo(why)\n        }\n    }\n}\n";
+    let words = run_source_with("t.sfr", source, &options).stdout;
+    assert!(words.lines().count() > 100, "{words}");
+    for word in words.lines() {
+        assert_eq!(sarfarc::db::sql::quoted(word), format!("\"{word}\""));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_that_stands_still_does_not_hold_its_locks() {
+    use std::io::{Read, Write};
+    let Some(real) = real() else { return };
+    let mut options = real.database("check_stands", &["create table t (id int)"]);
+    // Something in between that passes everything on until the table was
+    // locked, and from then on nothing that this side says: for the server
+    // it is a client that is there and does nothing.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let path = format!("{}/.s.PGSQL.{}", real.dir, real.port);
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let between = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let mut server = std::os::unix::net::UnixStream::connect(path).unwrap();
+        let (mut from, mut to) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+        std::thread::spawn(move || std::io::copy(&mut from, &mut to));
+        let mut bytes = [0; 4096];
+        loop {
+            let read = client.read(&mut bytes).unwrap();
+            server.write_all(&bytes[..read]).unwrap();
+            if bytes[..read].windows(13).any(|w| w == b"delete from t") {
+                break;
+            }
+        }
+        // The connection to the server stays open until the test is done.
+        let _ = wait.recv();
+        drop(server);
+    });
+    let mut through = granted(
+        &format!("shop=postgres://postgres@127.0.0.1:{port}/check_stands"),
+        false,
+    );
+    through.databases.seconds = Some(1);
+    let source = unused(
+        "db_write",
+        &[("int", "db_execute(\"shop\", \"delete from t\")")],
+    );
+    let report = check_databases("t.sfr", &source, &through);
+    assert_eq!(report.exit_code(), 3);
+    // The check gave up after its second, and the server after the same.
+    // Whoever changes the table now gets it.
+    options.databases.granted[0].writes = true;
+    let mut admin = Connection::open(&options.databases.granted[0], &options.databases).unwrap();
+    admin.allow(std::time::Duration::from_secs(10));
+    admin
+        .simple("begin; set local lock_timeout = 3000; alter table t add column more int; commit")
+        .unwrap();
+    admin.close();
+    done.send(()).unwrap();
+    between.join().unwrap();
 }

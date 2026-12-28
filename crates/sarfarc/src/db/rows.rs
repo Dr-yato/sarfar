@@ -8,6 +8,7 @@
 //! query that does not fit its type changes nothing.
 
 use super::shown;
+use super::sql::quoted;
 use super::wire::{cells, Column};
 use crate::ast::{Builtin, Type};
 use crate::date::Date;
@@ -386,7 +387,7 @@ fn fits(
     }
     let name = shown(&column.name, 63);
     let message = format!(
-        "the column `{name}` is of the type {}, and {place} is {wanted}, read from {}: change the type, or write `{name}::{}` in the query where the database can convert it",
+        "the column `{name}` is of the type {}, and {place} is {wanted}, read from {}: change the type, or write `{}::{}` in the query where the database can convert it",
         names(column.type_id),
         match kind {
             Kind::Int => "smallint, integer, or bigint",
@@ -398,6 +399,7 @@ fn fits(
                 _ => "boolean",
             },
         },
+        quoted(&name),
         kind.cast(),
     );
     Err(Problem {

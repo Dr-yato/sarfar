@@ -155,6 +155,9 @@ pub struct Connection {
     /// The server only repeats another one's changes (`in_hot_standby`), and
     /// has no serializable transactions.
     pub standby: bool,
+    /// The database keeps its texts in no encoding it knows (`SQL_ASCII`),
+    /// so what it counts in one are bytes.
+    counts_bytes: bool,
 }
 
 /// `4` bytes, high one first.
@@ -266,6 +269,7 @@ impl Connection {
             at: 0,
             asides: 0,
             standby: false,
+            counts_bytes: false,
         };
         // The start has no kind before its length.
         let mut start = Message::new(0).number(196_608);
@@ -486,7 +490,12 @@ impl Connection {
             }
         };
         match (refused, state, parameters, columns) {
-            (Some(refused), Some(Session::Failed), ..) => Ok(Err(refused)),
+            (Some(mut refused), Some(Session::Failed), ..) => {
+                if self.counts_bytes {
+                    refused.position = refused.position.and_then(|at| characters(sql, at));
+                }
+                Ok(Err(refused))
+            }
             (None, Some(Session::InTransaction), Some(parameters), Some(columns)) => {
                 Ok(Ok(Description {
                     parameters,
@@ -659,6 +668,9 @@ impl Connection {
                     let setting = text(&body).and_then(|(key, rest)| Some((key, text(rest)?.0)));
                     match setting {
                         Some((b"in_hot_standby", value)) => self.standby = value == b"on",
+                        Some((b"server_encoding", value)) => {
+                            self.counts_bytes = value == b"SQL_ASCII";
+                        }
                         // Set at the start of the session. A statement can
                         // change them for the session (`set_config`), and
                         // texts would then be stored and read wrong without
@@ -681,6 +693,12 @@ impl Connection {
             }
         }
     }
+}
+
+/// The place in characters, from 1, of the byte `at` of `sql`, from 1.
+fn characters(sql: &str, at: u32) -> Option<u32> {
+    let before = sql.get(..(at as usize).checked_sub(1)?)?;
+    u32::try_from(before.chars().count() + 1).ok()
 }
 
 /// The state in a `ReadyForQuery`.

@@ -968,7 +968,7 @@ Category `capability`, v0.88, before the program starts. The command was given `
 Category `database`, v0.91, from `sarfar db check` ([databases.md](databases.md), "Checking the statements before the program runs"). The database was given the statement to read, not to run, and refused it. The message has the `SQLSTATE` and the server's words:
 
 - a name that is not there (`42703` a column, `42P01` a table, `42883` a function), or a syntax error (`42601`). The place is the word in the SQL, inside the literal, and the end of the literal where the statement stops too early. The fix is the server's own proposal where it has one, `Perhaps you meant to reference the column "products.stock".`;
-- a value of another type than the statement takes. The place is the value, `expected_type` is the type to pass, and the message names the type of the database. The fix is to pass that type or to convert in the SQL, `$1::date`. A type that no value of SARFAR is sent as, such as an enum of the database or `uuid`, takes a `string` and the conversion, `$1::order_status`. Only a value that is refused by itself is reported: an `int` that is compared with a `numeric` is none.
+- a value of another type than the statement takes. The place is the value, `expected_type` is the type to pass, and the message names the type of the database. The fix is to pass that type or to convert in the SQL, `$1::date`. A type that no value of SARFAR is sent as, such as an enum of the database or `uuid`, takes a `string` and the conversion, `$1::order_status`. Only a value that is refused by itself is reported: an `int` that is compared with a `numeric` is none. An `int` is sent as `bigint`, which a function of integers does not take: the fix is `$1::integer`.
 
 When a value is wrong, the rows of the statement are checked as well, as they are once it is put right.
 
@@ -985,7 +985,7 @@ Category `database`, v0.91, from `sarfar db check`. The database described the r
 <a id="sfr-e0135"></a>
 ### SFR-E0135 — a column that may be NULL is read into no `Option`
 
-Category `database`, v0.91, from `sarfar db check`, and a **warning**: `ok` can be `true` with it. The column comes from a table that allows `NULL` in it, and the field, or the one value, is not an `Option`: one row with `NULL` would be an `Err` for the whole query. Whether the query can return such a row the catalogue does not say, so it may be nothing: a `where` can leave those rows out. Declare an `Option`, or leave them out. That there is no warning proves nothing: of a value the query computes, a column of a view, and the far side of an outer join the catalogue does not say it.
+Category `database`, v0.91, from `sarfar db check`, and a **warning**: `ok` can be `true` with it. The column comes from a table that allows `NULL` in it, and the field, or the one value, is not an `Option`: one row with `NULL` would be an `Err` for the whole query. Whether the query can return such a row the catalogue does not say, so it may be nothing: a `where` can leave those rows out. Declare an `Option`, or leave them out. For `money` whose table allows `NULL` in only one of its two columns an `Option[money]` is no repair, and is warned of too: declare the two columns as fields of their own. That there is no warning proves nothing: of a value the query computes, a column of a view, and the far side of an outer join the catalogue does not say it.
 
 <a id="sfr-e0136"></a>
 ### SFR-E0136 — a statement writes in a file that only reads
