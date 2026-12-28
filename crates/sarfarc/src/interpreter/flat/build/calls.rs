@@ -123,6 +123,7 @@ impl<'a> Builder<'_, 'a> {
         if !simple || base + highest + 8 >= WINDOW {
             return None;
         }
+        self.spend(range.len())?;
         // An argument that is in a register is read there: a function never
         // writes its parameters.
         let mut args = Vec::with_capacity(params);
@@ -367,7 +368,7 @@ impl<'a> Builder<'_, 'a> {
         if let (Op::Binary { .. }, Some(Op::JumpIfFalse { .. })) =
             (self.code.get(until - 1)?, self.code.get(until))
         {
-            if !matches!(self.hot[ip], Hot::Read(_)) && !self.targets.contains(&until) {
+            if !matches!(self.hot[ip], Hot::Read(_)) && !self.facts.targets.contains(&until) {
                 until += 1;
             }
         }
@@ -375,7 +376,7 @@ impl<'a> Builder<'_, 'a> {
             return None;
         }
         let ops: &'a [Op] = &self.code[ip..until];
-        if (ip + 1..until).any(|at| self.targets.contains(&at)) {
+        if (ip + 1..until).any(|at| self.facts.targets.contains(&at)) {
             return None;
         }
         // How many operands they use, and how many they leave.
@@ -457,7 +458,7 @@ impl<'a> Builder<'_, 'a> {
         let id = self.flat.groups.len() as u32 - 1;
         self.groups.push(id);
         if let (Some(read), 1) = (read, left) {
-            let kind = self.kinds.get(&(until as u32 - 1)).copied();
+            let kind = self.facts.kinds.get(&(until as u32 - 1)).copied();
             let read = self.vm.funcs[self.func as usize].fast.read(read);
             if let Some(kind) = kind.filter(|kind| *kind != Kind::Nothing && read.makes_one()) {
                 let temp = self.temp(count)?;
@@ -478,7 +479,9 @@ impl<'a> Builder<'_, 'a> {
         let owned = matches!(self.hot[ip], Hot::Read(_) | Hot::Unwrap(_));
         let last = until - 1;
         let until = match self.code.get(until) {
-            Some(Op::Deref { .. }) if owned && left == 1 && !self.targets.contains(&until) => {
+            Some(Op::Deref { .. })
+                if owned && left == 1 && !self.facts.targets.contains(&until) =>
+            {
                 until + 1
             }
             _ => until,
@@ -492,8 +495,8 @@ impl<'a> Builder<'_, 'a> {
             self.point = None;
         }
         // A plain value that they made is brought into a register at once.
-        let kind = self.kinds.get(&(until as u32 - 1));
-        let kind = kind.or(self.kinds.get(&(last as u32))).copied();
+        let kind = self.facts.kinds.get(&(until as u32 - 1));
+        let kind = kind.or(self.facts.kinds.get(&(last as u32))).copied();
         let kind = kind.or(match ops.last() {
             Some(Op::Binary {
                 op: BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq,

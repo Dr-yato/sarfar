@@ -182,25 +182,39 @@ pub(super) struct Program<'a> {
     pub(super) unwraps: &'a HashMap<String, Rc<reads::Unwrap>>,
     /// Where each loop begins that some function runs (v0.89), after an
     /// entry for each function.
-    pub(super) heads: &'a RefCell<Vec<flat::Head>>,
+    pub(super) heads: &'a RefCell<Heads>,
 }
 
 impl Program<'_> {
     /// The number of the loop of the function `func` that begins at `ip`.
     fn head(&self, func: usize, ip: usize) -> u32 {
         let mut heads = self.heads.borrow_mut();
-        let (func, ip) = (func as u32, ip as u32);
-        // Those of the function being linked are the last ones.
-        let known = heads
-            .iter()
-            .rev()
-            .take_while(|head| head.func == func)
-            .position(|head| head.ip == ip);
-        if let Some(back) = known {
-            return (heads.len() - 1 - back) as u32;
+        let Heads { list, loops } = &mut *heads;
+        *loops.entry((func, ip)).or_insert_with(|| {
+            list.push(flat::Head {
+                func: func as u32,
+                ip: ip as u32,
+            });
+            list.len() as u32 - 1
+        })
+    }
+}
+
+/// The heads of a program, and the number of each loop's.
+pub(super) struct Heads {
+    pub(super) list: Vec<flat::Head>,
+    loops: HashMap<(usize, usize), u32>,
+}
+
+impl Heads {
+    /// Those of `funcs` functions, whose loops are not known yet.
+    pub(super) fn new(funcs: usize) -> Heads {
+        Heads {
+            list: (0..funcs as u32)
+                .map(|func| flat::Head { func, ip: 0 })
+                .collect(),
+            loops: HashMap::new(),
         }
-        heads.push(flat::Head { func, ip });
-        heads.len() as u32 - 1
     }
 }
 

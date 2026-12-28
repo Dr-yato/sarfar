@@ -13,12 +13,14 @@ mod effects;
 mod ops;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::mem::{size_of, size_of_val};
+use std::rc::Rc;
 
 use super::super::hot::Hot;
 use super::super::ops::{Loop, Op, PathOp};
 use super::super::slots::Var;
 use super::super::value::Value;
-use super::super::Vm;
+use super::super::{CompiledFn, Vm};
 use super::{
     kinds_of, Captured, Cost, Crossing, Entry, Flat, Group, Head, Ins, Kind, Local, Needs, Operand,
     Point, Reg, Shown, State, Test, Turns, Unit, NESTED, NONE, WINDOW,
@@ -37,16 +39,9 @@ pub(super) fn region(vm: &Vm, flat: &mut Flat, head: Head) -> Option<u32> {
     let func = vm.funcs.get(head.func as usize)?;
     let from = head.ip as usize;
     // A loop, up to its last jump back, or the whole function.
-    let until = if from == 0 {
-        func.code.len()
-    } else {
-        let back = |(at, op): (usize, &Op)| match op {
-            Op::Jump(to) | Op::ForNext { body: to } | Op::RepeatNext { body: to, .. } => {
-                (*to == from && at >= from).then_some(at + 1)
-            }
-            _ => None,
-        };
-        func.code.iter().enumerate().filter_map(back).max()?
+    let until = match from {
+        0 => func.code.len(),
+        _ => *Facts::of(vm, flat, head.func)?.ends.get(&from)?,
     };
     if until - from > LARGEST {
         return None;
@@ -67,7 +62,7 @@ pub(super) fn region(vm: &Vm, flat: &mut Flat, head: Head) -> Option<u32> {
         state.locals.push(Local {
             name: slot.name,
             mutable: slot.mutable,
-            plain: plain.filter(|_| !builder.lent.contains(&(at as u32, slot.name))),
+            plain: plain.filter(|_| !builder.facts.lent.contains(&(at as u32, slot.name))),
             reg: u8::try_from(at).ok()?,
         });
     }
@@ -193,7 +188,7 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
         .then(|| {
             let mut builder = Builder::new(vm, flat, func, (0, compiled.code.len()), true)?;
             builder.gives = compiled.gives;
-            let lent = |var: &Var| builder.lent.contains(&(var.at, var.name));
+            let lent = |var: &Var| builder.facts.lent.contains(&(var.at, var.name));
             if compiled.params.iter().any(lent) {
                 return None;
             }
@@ -210,6 +205,97 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
     };
     flat.units[id as usize] = unit;
     Some((id, gives))
+}
+
+/// What the ops of a function say of all of it. It is looked for once: a
+/// function may have many loops, and each is compiled on its own.
+pub(super) struct Facts {
+    kinds: HashMap<u32, Kind>,
+    /// Variables that are lent somewhere, by position and name.
+    lent: HashSet<(u32, u32)>,
+    /// Ops that some jump goes to.
+    targets: HashSet<usize>,
+    /// The end of each loop, after its last jump back, by where it begins.
+    ends: HashMap<usize, usize>,
+    /// How many variables there are at once, and how many loops, at the most.
+    top: usize,
+    max_loops: usize,
+}
+
+impl Facts {
+    fn of(vm: &Vm, flat: &mut Flat, func: u32) -> Option<Rc<Facts>> {
+        if let Some(facts) = flat.facts.get(&func) {
+            return Some(Rc::clone(facts));
+        }
+        let facts = Rc::new(Facts::find(vm.funcs.get(func as usize)?));
+        flat.facts.insert(func, Rc::clone(&facts));
+        Some(facts)
+    }
+
+    fn find(compiled: &CompiledFn) -> Facts {
+        let mut lent = HashSet::new();
+        let mut targets = HashSet::new();
+        let mut ends = HashMap::new();
+        let (mut top, mut max_loops) = (compiled.params.len(), 0);
+        let mut see = |var: &Var| {
+            if var.at & Var::GLOBAL == 0 {
+                top = top.max(var.at as usize + 1);
+            }
+        };
+        for (ip, op) in compiled.code.iter().enumerate() {
+            if let Op::Jump(to) | Op::ForNext { body: to } | Op::RepeatNext { body: to, .. } = op {
+                if *to <= ip {
+                    ends.insert(*to, ip + 1);
+                }
+            }
+            match op {
+                Op::Borrow { var, .. } | Op::Snapshot { var, .. } => {
+                    see(var);
+                    lent.insert((var.at, var.name));
+                }
+                Op::Load { var, .. }
+                | Op::Bind { var, .. }
+                | Op::Assign { var, .. }
+                | Op::ReadPlace { var, .. }
+                | Op::PlaceAssign { var, .. } => see(var),
+                Op::For {
+                    var, index, after, ..
+                } => {
+                    see(var);
+                    index.iter().for_each(&mut see);
+                    targets.insert(*after);
+                    max_loops += 1;
+                }
+                Op::ForRange { var, after, .. } => {
+                    see(var);
+                    targets.insert(*after);
+                    max_loops += 1;
+                }
+                Op::Repeat { after, .. } => {
+                    targets.insert(*after);
+                    max_loops += 1;
+                }
+                Op::Jump(to)
+                | Op::JumpIfFalse { target: to, .. }
+                | Op::JumpIfTrue { target: to, .. }
+                | Op::ForNext { body: to }
+                | Op::RepeatNext { body: to, .. } => {
+                    targets.insert(*to);
+                }
+                _ => {}
+            }
+        }
+        // The state of a loop needs two registers.
+        let max_loops = max_loops.min(16);
+        Facts {
+            kinds: kinds_of(compiled),
+            lent,
+            targets,
+            ends,
+            top,
+            max_loops,
+        }
+    }
 }
 
 /// A place to go on: where, with what, and its number until its position is
@@ -245,7 +331,7 @@ struct Builder<'b, 'a> {
     flat: &'b mut Flat,
     code: &'a [Op],
     hot: &'a [Hot],
-    kinds: HashMap<u32, Kind>,
+    facts: Rc<Facts>,
     range: (usize, usize),
     leaf: bool,
     /// Whether the run counts steps or memory: then only what it costs is
@@ -272,12 +358,8 @@ struct Builder<'b, 'a> {
     items: HashMap<u8, Kind>,
     /// The kinds of plain values behind variables that are not plain.
     behind: HashMap<u8, Kind>,
-    /// Variables that are lent somewhere, by position and name.
-    lent: HashSet<(u32, u32)>,
     /// Variables that are assigned in this code, or bound, by position.
     changed: HashSet<u32>,
-    /// Ops that some jump goes to.
-    targets: HashSet<usize>,
     state: State,
     blocks: HashMap<usize, Block>,
     todo: BTreeSet<usize>,
@@ -327,51 +409,11 @@ impl<'b, 'a> Builder<'b, 'a> {
     ) -> Option<Builder<'b, 'a>> {
         let compiled = vm.funcs.get(func as usize)?;
         let code: &'a [Op] = &compiled.code;
-        let mut lent = HashSet::new();
-        let mut targets = HashSet::new();
-        let (mut top, mut max_loops) = (compiled.params.len(), 0);
-        let mut see = |var: &Var| {
-            if var.at & Var::GLOBAL == 0 {
-                top = top.max(var.at as usize + 1);
-            }
-        };
-        for op in code {
-            match op {
-                Op::Borrow { var, .. } | Op::Snapshot { var, .. } => {
-                    see(var);
-                    lent.insert((var.at, var.name));
-                }
-                Op::Load { var, .. }
-                | Op::Bind { var, .. }
-                | Op::Assign { var, .. }
-                | Op::ReadPlace { var, .. }
-                | Op::PlaceAssign { var, .. } => see(var),
-                Op::For {
-                    var, index, after, ..
-                } => {
-                    see(var);
-                    index.iter().for_each(&mut see);
-                    targets.insert(*after);
-                    max_loops += 1;
-                }
-                Op::ForRange { var, after, .. } => {
-                    see(var);
-                    targets.insert(*after);
-                    max_loops += 1;
-                }
-                Op::Repeat { after, .. } => {
-                    targets.insert(*after);
-                    max_loops += 1;
-                }
-                Op::Jump(to)
-                | Op::JumpIfFalse { target: to, .. }
-                | Op::JumpIfTrue { target: to, .. }
-                | Op::ForNext { body: to }
-                | Op::RepeatNext { body: to, .. } => {
-                    targets.insert(*to);
-                }
-                _ => {}
-            }
+        let facts = Facts::of(vm, flat, func)?;
+        let (top, max_loops) = (facts.top, facts.max_loops);
+        let first_free = top + 2 * max_loops;
+        if first_free + 32 > WINDOW {
+            return None;
         }
         let changed = code
             .get(range.0..range.1)?
@@ -380,12 +422,6 @@ impl<'b, 'a> Builder<'b, 'a> {
                 Op::Bind { var, .. } | Op::Assign { var, .. } => Some(var.at),
                 _ => None,
             });
-        // The state of a loop needs two registers.
-        let max_loops = max_loops.min(16);
-        let first_free = top + 2 * max_loops;
-        if first_free + 32 > WINDOW {
-            return None;
-        }
         Some(Builder {
             vm,
             flat,
@@ -396,7 +432,8 @@ impl<'b, 'a> Builder<'b, 'a> {
                 &compiled.fast.free
             },
             counts: vm.metered(),
-            kinds: kinds_of(compiled),
+            changed: changed.collect(),
+            facts,
             range,
             leaf,
             func,
@@ -411,9 +448,6 @@ impl<'b, 'a> Builder<'b, 'a> {
             points: Vec::new(),
             items: HashMap::new(),
             behind: HashMap::new(),
-            lent,
-            changed: changed.collect(),
-            targets,
             state: State::default(),
             blocks: HashMap::new(),
             todo: BTreeSet::new(),
@@ -463,7 +497,7 @@ impl<'b, 'a> Builder<'b, 'a> {
                     );
                     if !own
                         || self.changed.contains(&u32::from(at))
-                        || self.lent.contains(&(u32::from(at), local.name))
+                        || self.facts.lent.contains(&(u32::from(at), local.name))
                     {
                         continue;
                     }
@@ -602,7 +636,7 @@ impl<'b, 'a> Builder<'b, 'a> {
         // Up to here no op is taken with those before it.
         let mut alone = 0;
         loop {
-            if ip != start && (self.targets.contains(&ip) || ip >= self.range.1) {
+            if ip != start && (self.facts.targets.contains(&ip) || ip >= self.range.1) {
                 self.settle(self.state.stack.len())?;
                 let state = self.state.clone();
                 let label = self.goto(ip, state);
@@ -621,6 +655,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             if self.out.len() > 4 * LARGEST {
                 return None;
             }
+            self.spend(1)?;
             self.start(ip);
             if fused.as_ref().is_some_and(|(_, end, _)| ip >= *end) {
                 fused = None;
@@ -694,6 +729,26 @@ impl<'b, 'a> Builder<'b, 'a> {
             self.emit(Ins::Leave);
             return Some(());
         }
+    }
+
+    /// Take what `count` instructions need out of [`Flat::room`]: a point of
+    /// each.
+    fn spend(&mut self, count: usize) -> Option<()> {
+        let State {
+            locals,
+            scopes,
+            stack,
+            loops,
+            checking,
+        } = &self.state;
+        let point = size_of::<Point>()
+            + size_of_val(&locals[..])
+            + size_of_val(&scopes[..])
+            + size_of_val(&stack[..])
+            + size_of_val(&loops[..])
+            + size_of_val(&checking[..]);
+        self.flat.room = self.flat.room.checked_sub(count * point)?;
+        Some(())
     }
 
     /// Whether the ops at `ip` lead to an end of the program and not back:

@@ -8,6 +8,7 @@
 //! instruction. `scripts/fuzz_runs.py` looks for more.
 
 use std::ops::RangeInclusive;
+use std::time::{Duration, Instant};
 
 use sarfarc::{
     render_human, run_source_with, AuditOptions, AuditTo, Report, RunOptions, DEFAULT_AUDIT_BYTES,
@@ -894,6 +895,64 @@ main {
             (132012, 353053),
         ],
     );
+}
+
+/// Each loop is compiled on its own, and must not go through the whole
+/// function for that: this took minutes.
+#[test]
+fn a_function_with_very_many_loops() {
+    let loops: String = (0..12_000)
+        .map(|by| format!("    for i in 0..45 {{ n = (n + i * {by}) % 1009 }}\n"))
+        .collect();
+    let src = format!("main {{\n    mut n := 0\n{loops}    echo(n)\n}}\n");
+    let begun = Instant::now();
+    let report = run(&src, None, None, false);
+    assert_eq!(report.stdout, "165\n");
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(60), "{took:?}");
+}
+
+/// A loop is compiled for itself and for each loop around it. What that may
+/// take has an end, since no limit of the run counts it: this small program
+/// took 250 MB. It runs in a process of its own, which says how much
+/// it needed.
+#[cfg(target_os = "linux")]
+#[test]
+fn loops_in_very_many_loops() {
+    const ALONE: &str = "SARFAR_TEST_LOOPS_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "loops_in_very_many_loops", "--nocapture"])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(output.status.success(), "{text}");
+        let peak = text.split_once("VmHWM:").unwrap().1;
+        let peak: u64 = peak.split_whitespace().next().unwrap().parse().unwrap();
+        assert!(peak < 120_000, "{peak} kB");
+        return;
+    }
+    // Each loop has a turn that the ops must run, so that the next one is
+    // compiled on its own too.
+    let (depth, mut src) = (150, "main {\n    mut n := 1\n".to_string());
+    for i in 0..40 {
+        src += &format!("    mut v{i} := {i}\n");
+    }
+    for i in 0..depth {
+        src += &format!("mut c{i} := 0\nwhile c{i} < 45 {{\nc{i} = c{i} + 1\n");
+        src += &format!("if c{i} < 45 {{\necho(c{i})\ncontinue\n}}\n");
+    }
+    for by in 0..250 {
+        src += &format!("n = (n * 3 + {by} * v{}) % 1009\n", by % 40);
+    }
+    src += &"}\n".repeat(depth);
+    src += "echo(n)\n}\n";
+    let report = run(&src, None, Some(1 << 24), false);
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    assert!(report.stdout.ends_with("\n44\n534\n"));
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    println!("{status}");
 }
 
 /// The rounding records of a division in a loop: one for each turn, in

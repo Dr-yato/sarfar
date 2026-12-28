@@ -33,6 +33,7 @@ mod build;
 mod run;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::budget::{self, BINDING_BYTES, BLOCK_BYTES, SLOT_BYTES, VALUE_BYTES};
 use super::ops::{Loop, Op};
@@ -469,6 +470,11 @@ pub(super) struct Flat {
     /// many loops the frame has then, those in registers too.
     loops: Vec<(super::slots::Var, Option<super::slots::Var>, u32)>,
     units: Vec<Unit>,
+    facts: HashMap<u32, Rc<build::Facts>>,
+    /// How many bytes code may still take, about: [`ROOM`] at first, and
+    /// [`OP_ROOM`] for each op of the program. With none left nothing more is
+    /// compiled.
+    room: usize,
     /// The regions of each head.
     regions: HashMap<u32, Vec<u32>>,
     /// The leaves by function and the kinds of their arguments. `None` for
@@ -486,6 +492,7 @@ impl Flat {
     pub(super) fn new(funcs: &[CompiledFn]) -> Flat {
         Flat {
             ensures: funcs.iter().any(|func| func.ensures.is_some()),
+            room: ROOM + OP_ROOM * funcs.iter().map(|func| func.code.len()).sum::<usize>(),
             ..Flat::default()
         }
     }
@@ -501,6 +508,11 @@ const NEVER: u32 = 0;
 /// The regions a head may have: one for each kind of its variables that it
 /// met.
 const REGIONS: usize = 4;
+/// What compiled code may take, besides so much for each op of the program.
+/// No limit of a run counts it, and a loop is compiled once for itself and once
+/// for each loop around it, so a small program could ask for a lot.
+const ROOM: usize = 8 << 20;
+const OP_ROOM: usize = 2048;
 /// How deep calls may nest whose code is in their caller's. A region is not
 /// entered, and a leaf not called, with fewer calls left than this, so none of
 /// those can be one too many.

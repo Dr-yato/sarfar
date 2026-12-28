@@ -32,7 +32,7 @@ impl<'a> Builder<'_, 'a> {
                         if matches!(
                             code.get(next),
                             Some(Op::JumpIfFalse { .. } | Op::JumpIfTrue { .. })
-                        ) && !self.targets.contains(&next) =>
+                        ) && !self.facts.targets.contains(&next) =>
                     {
                         Entry::Test(Test {
                             op: BinOp::Eq,
@@ -51,7 +51,7 @@ impl<'a> Builder<'_, 'a> {
                 self.push(entry);
             }
             Op::Neg { .. } => {
-                let entry = self.plain(self.kinds.get(&(ip as u32)).copied())?;
+                let entry = self.plain(self.facts.kinds.get(&(ip as u32)).copied())?;
                 let temp = self.temp(self.state.stack.len())?;
                 let (kind, reg) = self.reg(entry, temp)?;
                 self.emit(match kind {
@@ -233,7 +233,7 @@ impl<'a> Builder<'_, 'a> {
                     return None;
                 }
                 let (at, local) = self.local(var)?;
-                let kind = self.kinds.get(&(ip as u32)).or(self.items.get(&at));
+                let kind = self.facts.kinds.get(&(ip as u32)).or(self.items.get(&at));
                 let kind = *kind?;
                 if local.plain.is_some() || kind == Kind::Nothing {
                     return None;
@@ -380,7 +380,7 @@ impl<'a> Builder<'_, 'a> {
     /// follow it at once.
     pub(super) fn text(&mut self, text: &str, ip: usize) -> usize {
         let adds = |ip: usize| match (self.code.get(ip), self.code.get(ip + 1)) {
-            (Some(Op::Str(text)), Some(Op::Concat { .. })) if !self.targets.contains(&ip) => {
+            (Some(Op::Str(text)), Some(Op::Concat { .. })) if !self.facts.targets.contains(&ip) => {
                 Some(text)
             }
             _ => None,
@@ -490,8 +490,12 @@ impl<'a> Builder<'_, 'a> {
         if at as usize > count || (at as usize) < start {
             return None;
         }
-        let like = self.kinds.get(&(self.ip as u32).checked_sub(1)?).copied();
-        let lent = self.lent.contains(&(var.at, var.name));
+        let like = self
+            .facts
+            .kinds
+            .get(&(self.ip as u32).checked_sub(1)?)
+            .copied();
+        let lent = self.facts.lent.contains(&(var.at, var.name));
         let plain = match self.state.stack.last()? {
             Entry::Real => like.filter(|_| !lent),
             Entry::Copy(at) => {
@@ -618,7 +622,7 @@ impl<'a> Builder<'_, 'a> {
         );
         // A number and an amount may meet in `*`, but then the result is no
         // plain value.
-        let gives = self.kinds.get(&(ip as u32)).copied();
+        let gives = self.facts.kinds.get(&(ip as u32)).copied();
         let like = if tests {
             self.known(0).or(self.known(1))
         } else {
@@ -659,7 +663,7 @@ impl<'a> Builder<'_, 'a> {
                     self.code.get(ip + 1),
                     Some(Op::ContractCheck(_) | Op::Assert { eq: false, .. })
                 );
-            if at_once && !self.targets.contains(&(ip + 1)) {
+            if at_once && !self.facts.targets.contains(&(ip + 1)) {
                 self.push(Entry::Test(test));
             } else {
                 self.compute_test(test, temp)?;
@@ -748,7 +752,8 @@ impl<'a> Builder<'_, 'a> {
         else {
             return None;
         };
-        let inner = self.targets.contains(&(ip + 1)) || self.targets.contains(&(ip + 2));
+        let inner =
+            self.facts.targets.contains(&(ip + 1)) || self.facts.targets.contains(&(ip + 2));
         if inner || !matches!(self.code.get(ip + 2)?, Op::Pop) {
             return None;
         }
@@ -805,7 +810,9 @@ impl<'a> Builder<'_, 'a> {
                 }
                 self.state.stack.pop();
                 // The new length, which is nearly never used.
-                if matches!(self.code.get(next), Some(Op::Pop)) && !self.targets.contains(&next) {
+                if matches!(self.code.get(next), Some(Op::Pop))
+                    && !self.facts.targets.contains(&next)
+                {
                     return Some(next + 1);
                 }
                 let temp = self.temp(self.state.stack.len())?;
@@ -851,7 +858,7 @@ impl<'a> Builder<'_, 'a> {
             // What was there before is nearly never used.
             (Builtin::MapInsert, 3)
                 if matches!(self.code.get(next), Some(Op::Pop))
-                    && !self.targets.contains(&next) =>
+                    && !self.facts.targets.contains(&next) =>
             {
                 self.insert()?;
                 return Some(next + 1);
@@ -980,7 +987,7 @@ impl<'a> Builder<'_, 'a> {
         let call = ip + 2;
         if self.flat.ensures
             || !matches!(self.hot.get(call)?, Hot::Unwrap(_))
-            || (ip + 1..=call).any(|at| self.targets.contains(&at))
+            || (ip + 1..=call).any(|at| self.facts.targets.contains(&at))
         {
             return None;
         }
@@ -1021,7 +1028,7 @@ impl<'a> Builder<'_, 'a> {
         match *self.state.loops.last()? {
             Turns::Range(reg, var) => {
                 let at = u8::try_from(var.at).ok()?;
-                if at as usize != start || self.lent.contains(&(var.at, var.name)) {
+                if at as usize != start || self.facts.lent.contains(&(var.at, var.name)) {
                     return None;
                 }
                 self.emit(Ins::Mov(at, reg));
@@ -1043,12 +1050,12 @@ impl<'a> Builder<'_, 'a> {
                 let first = start + usize::from(index.is_some());
                 if var.at as usize != first
                     || index.is_some_and(|index| index.at as usize != start)
-                    || index.is_some_and(|index| self.lent.contains(&(index.at, index.name)))
+                    || index.is_some_and(|index| self.facts.lent.contains(&(index.at, index.name)))
                 {
                     return None;
                 }
                 let at = u8::try_from(var.at).ok()?;
-                let kind = self.kinds.get(&(ip as u32)).copied();
+                let kind = self.facts.kinds.get(&(ip as u32)).copied();
                 let kind = kind.or_else(|| self.walked_kind(ip));
                 // `for x in &mut xs` lends each element.
                 let (at_for, _) = self.for_op(ip)?;
@@ -1057,7 +1064,8 @@ impl<'a> Builder<'_, 'a> {
                     Some(Op::Borrow { .. })
                 );
                 let behind = kind;
-                let kind = kind.filter(|_| !lends && !self.lent.contains(&(var.at, var.name)));
+                let kind =
+                    kind.filter(|_| !lends && !self.facts.lent.contains(&(var.at, var.name)));
                 let index_at = match index {
                     Some(index) => u8::try_from(index.at).ok()?,
                     None => NONE,

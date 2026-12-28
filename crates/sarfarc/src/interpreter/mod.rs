@@ -499,11 +499,7 @@ impl Prepared {
                 Some((name.to_string(), Rc::new(reads::unwrap_of(&func.code)?)))
             })
             .collect();
-        let heads = std::cell::RefCell::new(
-            (0..funcs.len() as u32)
-                .map(|func| flat::Head { func, ip: 0 })
-                .collect(),
-        );
+        let heads = std::cell::RefCell::new(hot::Heads::new(funcs.len()));
         let linked = hot::Program {
             heads: &heads,
             funcs: &names,
@@ -521,7 +517,7 @@ impl Prepared {
                 .all(|(i, var)| var.at as usize == i);
         }
         Prepared {
-            heads: heads.into_inner(),
+            heads: heads.into_inner().list,
             var_names,
             holder_name,
             variants: builtins::PRELUDE_VARIANTS.map(|name| shapes.get(name).cloned()),
