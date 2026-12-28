@@ -221,6 +221,45 @@ fn check_source_here(
     report.with_capabilities(compiled.declared.listed(path, imports))
 }
 
+/// Check the program at `path`, and then every statement it can send against
+/// the databases that `options` grants, by the names it calls them (v0.91).
+/// Nothing of the program runs, and none of its statements is executed: the
+/// server reads and describes each, in a transaction that may only read and
+/// is rolled back. The program needs no `main`. With `options.strict` it is
+/// checked as a strict run checks it. See [`db::check`].
+pub fn check_databases(
+    path: &str,
+    source: &str,
+    options: &RunOptions,
+) -> db::check::DatabaseReport {
+    on_compiler_stack(|| {
+        with_call_limit(options, || {
+            let strict = options.strict.then_some(options);
+            let compiled = compile_as(
+                path,
+                source,
+                Mode::Statements,
+                &options.imports,
+                &|_| None,
+                strict,
+            );
+            let mut report = match &compiled.result {
+                Err(diagnostics) => db::check::DatabaseReport::failure(diagnostics.clone()),
+                Ok(_) => db::check::Check {
+                    path,
+                    source,
+                    map: &compiled.map,
+                    declared: &compiled.declared,
+                    databases: &options.databases,
+                }
+                .run(&compiled.statements),
+            };
+            report.capabilities = compiled.declared.listed(path, &options.imports);
+            report
+        })
+    })
+}
+
 /// [`check_source`] for one file of a package that `sarfar check` checks
 /// as a whole (v0.59): a file with no `main` is a library there, so it
 /// gets no `SFR-E0013`. Otherwise as [`check_source`], imports and
@@ -1363,6 +1402,9 @@ enum Mode {
     /// A file of a package that `sarfar check` checks whole (v0.59): `main`
     /// is optional, since a file without one is a library.
     Library,
+    /// `sarfar db check` (v0.91): as `Library`, and the statements of the
+    /// program are collected.
+    Statements,
 }
 
 /// What [`compile_as`] produces.
@@ -1376,6 +1418,9 @@ struct Compilation {
     entries: Vec<entry::EntrySig>,
     /// The review of a strict check (limits), for a program that checked.
     review: Option<review::Review>,
+    /// The statements it sends to databases (v0.91), for
+    /// [`Mode::Statements`] and a program that checked.
+    statements: Vec<db::check::Call>,
 }
 
 thread_local! {
@@ -1474,6 +1519,7 @@ fn compile_loaded(
         declared,
         entries: Vec::new(),
         review: None,
+        statements: Vec::new(),
     };
     let program = match loaded {
         Ok(program) => program,
@@ -1495,7 +1541,9 @@ fn compile_loaded(
         Mode::Check => types::typecheck(path, source, &program),
         Mode::Editor => types::typecheck_editor(path, source, &program),
         Mode::Run(interface) => types::typecheck_run(path, source, &program, interface),
-        Mode::Tests | Mode::Library => types::typecheck_tests(path, source, &program),
+        Mode::Tests | Mode::Library | Mode::Statements => {
+            types::typecheck_tests(path, source, &program)
+        }
     };
     // Problems with import aliases and `pub` (v0.53) are reported with the
     // type checker's, before them.
@@ -1560,6 +1608,10 @@ fn compile_loaded(
         }
         _ => None,
     };
+    let statements = match mode {
+        Mode::Statements => review::sql_calls(&typed.program, &typed.types_by_span, &typed.json),
+        _ => Vec::new(),
+    };
     Compilation {
         result: Ok((
             typed.lowered,
@@ -1571,5 +1623,6 @@ fn compile_loaded(
         declared,
         entries: typed.entries,
         review,
+        statements,
     }
 }

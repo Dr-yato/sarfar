@@ -8,7 +8,8 @@
 //! when the program is checked; [`wire`] speaks PostgreSQL's protocol,
 //! version 3, over a socket, with [`scram`] to prove the password; and
 //! [`rows`] turns what comes back into the type the program names. Nothing
-//! here knows the interpreter: `interpreter/db.rs` joins the two.
+//! here knows the interpreter: `interpreter/db.rs` joins the two. [`check`]
+//! asks a database about the statements of a program that does not run.
 
 use std::io::Read as _;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs as _};
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::{withhold, withhold_bytes, withhold_environments, Withheld};
 
+pub mod check;
 pub mod rows;
 pub mod scram;
 pub mod sql;

@@ -9,6 +9,7 @@
 #![deny(unsafe_code)]
 
 mod approve;
+mod dbcheck;
 mod hard;
 mod http;
 mod lsp;
@@ -162,6 +163,10 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
     if bad == 0 {
         return usage("the command");
     }
+    if command == "db" {
+        // Nor here: it may be the address of a database.
+        return Err(format!("argument {bad} of `sarfar db` is not valid UTF-8"));
+    }
     if !matches!(
         command,
         "run" | "check" | "test" | "fmt" | "audit" | "approve"
@@ -250,6 +255,7 @@ fn dispatch(args: &[String]) -> Result<i32, String> {
         "lock" => cmd_lock(&args[1..]),
         "audit" => cmd_audit(&args[1..]),
         "approve" => approve::approve(&args[1..]),
+        "db" => dbcheck::command(&args[1..]),
         other if other.starts_with('-') => Err(format!("unknown option `{other}`")),
         other => Err(format!("unknown command `{other}`")),
     }
@@ -351,6 +357,18 @@ COMMANDS:
         --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host
                                          As for run; without a grant, only the tests that reach the
                                          database fail
+        --output human|json              Report format
+    db check <file> [options]            Have the database read and describe every statement the
+                                         program can send, before it runs: names, the types of its
+                                         values, and the columns of its rows against the program's
+                                         types (docs/databases.md). Nothing of the program runs, and no
+                                         statement is executed
+        --allow-db-read NAME=URL, --db-seconds N, --db-plain-host HOST
+                                         As for run. --allow-db-write is taken and only reads too
+        --structs                        Print for each query a struct that takes its rows
+        --strict                         Check the program as `run --strict` would, in a worker process
+                                         under the default hard limits; --max-source and the --hard-*
+                                         flags are as for run
         --output human|json              Report format
     call <file> <function> [options]     Call an @entry function with its arguments as one JSON
                                          object, and print its result as JSON (docs/calling.md)
@@ -459,7 +477,7 @@ EXIT CODES:
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
     2    usage error, or a command that is not implemented in v0.88
     3    input/output error (missing file, unreadable path, scaffold conflict, an address `serve`
-         cannot listen on)
+         cannot listen on); db check: a statement was not checked, whatever else was found
     4    call: the function returned the Err of its Result; audit verify: the log is incomplete
     5    call: refused for what the caller passed (not an entry, or arguments refused)
     6    the worker process of the command was stopped by a hard limit (SFR-E0112) or ended
@@ -2489,6 +2507,8 @@ enum Shape<'a> {
     /// a directory or a package, with status `stopped`; under `--list`
     /// the listing's shape, with no test.
     Tests { list: bool },
+    /// `sarfar db check`: a report with no statement.
+    Databases,
     /// `sarfar call`: the call's report with status `stopped`, or with
     /// `--list` (no function) the list's report, with no entry.
     Call { function: Option<&'a str> },
@@ -2609,6 +2629,11 @@ fn supervise(job: Supervised) -> i32 {
             let mut report = Report::failure("", vec![diagnostic]);
             report.audit_seal = seal.map(Box::new);
             serde_json::to_string_pretty(&report)
+        }
+        Shape::Databases => {
+            serde_json::to_string_pretty(&sarfarc::db::check::DatabaseReport::failure(vec![
+                diagnostic,
+            ]))
         }
         Shape::Tests { list: true } if directory => Ok(serde_json::json!({
             "files": [{"file": job.file, "tests": [], "diagnostics": [diagnostic]}]

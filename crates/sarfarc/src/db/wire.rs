@@ -91,6 +91,37 @@ pub struct Column {
     pub type_id: u32,
 }
 
+/// A column of a described statement, with where the database has it from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Described {
+    pub column: Column,
+    /// The object id of the table, or view, and the number of its column.
+    /// `None` for a value the query computes.
+    pub source: Option<(u32, u16)>,
+}
+
+/// What a server says of a statement it read and did not run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Description {
+    /// The object ids of the types of its parameters.
+    pub parameters: Vec<u32>,
+    /// `None` when it returns no rows.
+    pub columns: Option<Vec<Described>>,
+}
+
+/// Why a server did not take a statement it was only asked to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub code: String,
+    pub message: String,
+    /// What the server proposes. A statement that did not run has met no
+    /// data, so this quotes none: it speaks of the statement's text and of
+    /// the names in the catalogue.
+    pub hint: Option<String>,
+    /// The place in the statement, in characters from 1.
+    pub position: Option<u32>,
+}
+
 /// The state of the session after an exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Session {
@@ -204,6 +235,22 @@ impl Message {
         self.0[1..5].copy_from_slice(&len.to_be_bytes());
         self.0
     }
+}
+
+/// Have a statement read and described, and nothing more: `Parse` of the
+/// statement without a name, `Describe`, `Sync`.
+fn to_read(sql: &str, types: &[u32]) -> Vec<u8> {
+    let mut parse = Message::new(b'P')
+        .text("")
+        .text(sql)
+        .short(types.len() as u16);
+    for id in types {
+        parse = parse.number(*id);
+    }
+    let mut out = parse.end();
+    out.extend(Message::new(b'D').bytes(b"S").text("").end());
+    out.extend(Message::new(b'S').end());
+    out
 }
 
 impl Connection {
@@ -370,16 +417,7 @@ impl Connection {
         if let Some(begin) = begin {
             out.extend(Message::new(b'Q').text(begin).end());
         }
-        let mut parse = Message::new(b'P')
-            .text("")
-            .text(sql)
-            .short(types.len() as u16);
-        for id in types {
-            parse = parse.number(*id);
-        }
-        out.extend(parse.end());
-        out.extend(Message::new(b'D').bytes(b"S").text("").end());
-        out.extend(Message::new(b'S').end());
+        out.extend(to_read(sql, types));
         self.send(&out)?;
         let begun = match begin {
             Some(_) => self.simple_answer().map(Some),
@@ -416,6 +454,45 @@ impl Connection {
         match (begun, refused, state) {
             (Err(refused), ..) | (_, Some(refused), _) => Err(refused),
             (Ok(_), None, Some(Session::InTransaction)) if described => Ok(columns),
+            _ => broken("a statement outside its transaction"),
+        }
+    }
+
+    /// Have the server read `sql` and say what it takes and gives, in the
+    /// open transaction. `types` are the types of its parameters, 0 for one
+    /// the server is to find out. No portal is made of the statement and
+    /// nothing is executed: `Parse`, `Describe`, `Sync`.
+    pub fn describe(&mut self, sql: &str, types: &[u32]) -> Answer<Result<Description, Refusal>> {
+        self.send(&to_read(sql, types))?;
+        let mut parameters = None;
+        let mut columns = None;
+        let mut refused = None;
+        let state = loop {
+            let (kind, body) = self.receive(MAX_MESSAGE)?;
+            match kind {
+                b'1' => {}
+                b't' if parameters.is_none() => match described_parameters(&body) {
+                    Some(ids) => parameters = Some(ids),
+                    None => return broken("parameters it does not describe"),
+                },
+                b'T' if columns.is_none() => match columns_with_source(&body) {
+                    Some(found) => columns = Some(Some(found)),
+                    None => return broken("columns it does not describe"),
+                },
+                b'n' if columns.is_none() => columns = Some(None),
+                b'E' if refused.is_none() => refused = Some(refused_reading(&body)?),
+                b'Z' => break session(&body),
+                _ => return broken("an answer to another question"),
+            }
+        };
+        match (refused, state, parameters, columns) {
+            (Some(refused), Some(Session::Failed), ..) => Ok(Err(refused)),
+            (None, Some(Session::InTransaction), Some(parameters), Some(columns)) => {
+                Ok(Ok(Description {
+                    parameters,
+                    columns,
+                }))
+            }
             _ => broken("a statement outside its transaction"),
         }
     }
@@ -624,13 +701,20 @@ fn tag(body: &[u8]) -> String {
 
 /// The columns of a `RowDescription`.
 fn described_columns(body: &[u8]) -> Option<Vec<Column>> {
+    let columns = columns_with_source(body)?;
+    Some(columns.into_iter().map(|c| c.column).collect())
+}
+
+/// The columns of a `RowDescription`, each with the table it is from.
+fn columns_with_source(body: &[u8]) -> Option<Vec<Described>> {
     let (count, mut rest) = short(body)?;
     let mut columns = Vec::new();
     for _ in 0..count {
         let (name, after) = text(rest)?;
         // The table and its column, the type, its size and modifier, and the
         // format, which is text (0) as nobody asked for another.
-        let after = after.get(6..)?;
+        let (table, after) = number(after)?;
+        let (attribute, after) = short(after)?;
         let (id, after) = number(after)?;
         let (_, after) = short(after)?;
         let (_, after) = number(after)?;
@@ -638,13 +722,28 @@ fn described_columns(body: &[u8]) -> Option<Vec<Column>> {
         if format != 0 {
             return None;
         }
-        columns.push(Column {
-            name: String::from_utf8(name.to_vec()).ok()?,
-            type_id: id as u32,
+        columns.push(Described {
+            column: Column {
+                name: String::from_utf8(name.to_vec()).ok()?,
+                type_id: id as u32,
+            },
+            source: (table != 0 && attribute != 0).then_some((table as u32, attribute)),
         });
         rest = after;
     }
     rest.is_empty().then_some(columns)
+}
+
+/// The types in a `ParameterDescription`.
+fn described_parameters(body: &[u8]) -> Option<Vec<u32>> {
+    let (count, mut rest) = short(body)?;
+    let mut ids = Vec::new();
+    for _ in 0..count {
+        let (id, after) = number(rest)?;
+        ids.push(id as u32);
+        rest = after;
+    }
+    rest.is_empty().then_some(ids)
 }
 
 /// What an `ErrorResponse` says: its code and its message, and none of the
@@ -686,6 +785,38 @@ fn refused_only(body: &[u8]) -> Answer<Failure> {
         ended @ Failure::Lost(_) => Err(ended),
         refused => Ok(refused),
     }
+}
+
+/// The refusal of a statement that was only read, with the server's hint and
+/// the place in the text. One that ends the session is an `Err`.
+fn refused_reading(body: &[u8]) -> Answer<Refusal> {
+    let (code, message) = match refused_only(body)? {
+        Failure::Refused { code, message } => (code, message),
+        ended => return Err(ended),
+    };
+    let (mut hint, mut position) = (None, None);
+    let mut rest = body;
+    while let Some((&kind, after)) = rest.split_first() {
+        let Some((value, after)) = text(after).filter(|_| kind != 0) else {
+            break;
+        };
+        match kind {
+            b'H' => hint = Some(shown(&String::from_utf8_lossy(value), QUOTED)),
+            b'P' => {
+                position = std::str::from_utf8(value)
+                    .ok()
+                    .and_then(|digits| digits.parse().ok())
+            }
+            _ => {}
+        }
+        rest = after;
+    }
+    Ok(Refusal {
+        code,
+        message,
+        hint: hint.filter(|hint| !hint.is_empty()),
+        position,
+    })
 }
 
 /// What `work` gives within `time`, else `None`. The standard library looks a

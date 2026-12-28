@@ -324,16 +324,7 @@ pub(crate) fn review(
         })
         .collect();
 
-    let mut walker = Walker {
-        types,
-        user_fns: user_functions(typed),
-        within: String::new(),
-        found: Vec::new(),
-        decls: declarations(typed),
-        money_here: false,
-        int_drops: Vec::new(),
-        output: false,
-    };
+    let mut walker = Walker::new(typed, types);
     walker.program(typed);
     let mut seen = HashSet::new();
     let mut found = walker.found;
@@ -488,6 +479,29 @@ struct Hit {
     within: String,
 }
 
+/// Every call of `typed` that sends a statement to a database, with the
+/// span of the call, in the order of the source: those of a function nothing
+/// calls too.
+pub(crate) fn sql_calls(
+    typed: &Program,
+    types: &HashMap<Span, Type>,
+    json: &crate::json::Codecs,
+) -> Vec<crate::db::check::Call> {
+    let mut walker = Walker::new(typed, types);
+    walker.program(typed);
+    let mut seen = HashSet::new();
+    let mut calls = walker.sql;
+    calls.retain(|(at, _)| !in_prelude(at.start.line) && seen.insert(*at));
+    calls.sort_by_key(|(at, _)| (at.start.line, at.start.column));
+    calls
+        .into_iter()
+        .map(|(at, mut call)| {
+            call.codec = json.get(&at).cloned();
+            call
+        })
+        .collect()
+}
+
 struct Walker<'a> {
     types: &'a HashMap<Span, Type>,
     user_fns: HashSet<String>,
@@ -500,6 +514,8 @@ struct Walker<'a> {
     /// `%` and `/` of ints found in it so far (v0.79, second review).
     money_here: bool,
     int_drops: Vec<Hit>,
+    /// The calls that send a statement, each with its span and no codec yet.
+    sql: Vec<(Span, crate::db::check::Call)>,
     /// Set while the text of an interpolation goes straight to `echo` or
     /// `print`: output, not a value the program goes on with.
     output: bool,
@@ -538,6 +554,22 @@ fn declarations(program: &Program) -> HashMap<String, (Vec<String>, Vec<Type>)> 
         }
     }
     decls
+}
+
+impl<'a> Walker<'a> {
+    fn new(typed: &Program, types: &'a HashMap<Span, Type>) -> Walker<'a> {
+        Walker {
+            types,
+            user_fns: user_functions(typed),
+            within: String::new(),
+            found: Vec::new(),
+            decls: declarations(typed),
+            money_here: false,
+            int_drops: Vec::new(),
+            sql: Vec::new(),
+            output: false,
+        }
+    }
 }
 
 impl Walker<'_> {
@@ -732,6 +764,38 @@ impl Walker<'_> {
         }
     }
 
+    /// A call of a built-in that sends a statement, whose name and SQL the
+    /// type checker made sure are literals.
+    fn sends(&mut self, which: Builtin, span: Span, args: &[Expr]) {
+        let literal = |arg: &Expr| match arg {
+            Expr::Str { parts, .. } => literal_text(parts),
+            _ => None,
+        };
+        let [database, sql, values @ ..] = args else {
+            return;
+        };
+        if let (Some(database), Some(text)) = (literal(database), literal(sql)) {
+            let call = crate::db::check::Call {
+                which,
+                database,
+                sql: text,
+                at: sql.span(),
+                values: values
+                    .iter()
+                    .map(|value| {
+                        let ty = self
+                            .type_of(value)
+                            .map_or(Type::Error, |ty| ty.referent().clone());
+                        (value.span(), ty)
+                    })
+                    .collect(),
+                codec: None,
+                within: self.within.clone(),
+            };
+            self.sql.push((span, call));
+        }
+    }
+
     fn program(&mut self, program: &Program) {
         for item in &program.items {
             match item {
@@ -889,13 +953,16 @@ impl Walker<'_> {
             self.money_here = true;
         }
         match expr {
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { callee, args, span } => {
                 let target = builtin_target(callee, &self.user_fns);
                 if target == Some(Builtin::Amount) {
                     self.hit(callee.span(), Found::Unwrap);
                 }
                 if let Some(builtin) = target {
                     self.call(builtin, callee.span(), args);
+                    if builtin.is_sql() {
+                        self.sends(builtin, *span, args);
+                    }
                 }
                 self.expr(callee);
                 for (i, arg) in args.iter().enumerate() {

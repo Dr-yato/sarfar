@@ -146,6 +146,20 @@ impl Declared {
             .map(|(_, decl)| decl)
     }
 
+    /// What the file with the load index `file` declares of the database
+    /// `name`.
+    pub(crate) fn database(&self, file: usize, name: &str) -> Option<&AllowDecl> {
+        self.databases
+            .iter()
+            .filter(|(at, _)| *at == file)
+            .map(|(_, decl)| decl)
+            .find(|decl| {
+                decl.dir
+                    .as_ref()
+                    .is_some_and(|(written, _)| written == name)
+            })
+    }
+
     /// The declarations of the file you run, which are the program's.
     fn main(&self) -> impl Iterator<Item = &AllowDecl> {
         self.decls

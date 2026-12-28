@@ -22,11 +22,11 @@ use super::value::Value;
 use super::{Rt, Vm};
 use crate::ast::{AllowKind, Builtin};
 use crate::audit::Event;
-use crate::db::rows::{Kind, Plan};
+use crate::db::rows::{self, row_shape, Kind, Plan};
 use crate::db::wire::{Connection, Failure, Next, Session, MAX_MESSAGE, MAX_SENT};
 use crate::db::Database;
 use crate::diagnostics::ErrorId;
-use crate::json::{Codec, Shape, Tree};
+use crate::json::{Codec, Tree};
 use crate::span::Span;
 use crate::Interface;
 
@@ -330,9 +330,9 @@ impl<'a> Vm<'a> {
                 return Ok(trouble(
                     "columns",
                     if columns.is_some() {
-                        "the statement returns rows, and `db_execute` gives only their number: leave out `returning`, or read them with `db_query`".to_string()
+                        rows::RETURNS_ROWS.to_string()
                     } else {
-                        format!("the statement returns no rows for `{name}`: add `returning` and the columns, or run it with `db_execute`")
+                        rows::returns_none(name)
                     },
                 ));
             }
@@ -648,15 +648,5 @@ impl<'a> Vm<'a> {
         for (_, session) in std::mem::take(&mut self.db.open) {
             session.close();
         }
-    }
-}
-
-/// The shape of one row in the codec of a query's result.
-fn row_shape(codec: &Codec, which: Builtin) -> usize {
-    match (&codec.shapes[codec.root], which) {
-        (Shape::Array(row), Builtin::DbQuery) | (Shape::Option(row), Builtin::DbQueryOptional) => {
-            *row
-        }
-        _ => codec.root,
     }
 }

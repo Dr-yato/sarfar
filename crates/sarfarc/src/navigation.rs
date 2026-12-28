@@ -35,6 +35,7 @@ mod references;
 mod signature;
 mod symbols;
 
+pub(crate) use references::is_field_name;
 pub use references::{
     prepare_rename_at, prepare_rename_at_open, references_at, references_at_with, rename_at,
     TextEdit,

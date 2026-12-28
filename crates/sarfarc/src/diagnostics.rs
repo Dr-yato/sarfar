@@ -264,6 +264,19 @@ pub enum ErrorId {
     /// abnormally: a signal, a panic, an exit code no command gives, or it
     /// could not be started. Reported by the process that started it.
     WorkerEnded,
+    /// A database that does not take a statement of the program (v0.91): found
+    /// by `sarfar db check`, as are the four after it.
+    StatementRefused,
+    /// The rows of a statement are not what the program reads (v0.91).
+    RowsDoNotFit,
+    /// A column that may hold `NULL`, read into what cannot be missing
+    /// (v0.91). A warning.
+    MayBeNull,
+    /// A statement that changes a database, in a file that declares that it
+    /// only reads it (v0.91).
+    StatementWrites,
+    /// A database that could not be asked about a statement (v0.91).
+    DatabaseNotAsked,
 }
 
 impl ErrorId {
@@ -386,6 +399,11 @@ impl ErrorId {
         ErrorId::ApprovalDenied,
         ErrorId::ApprovalCall,
         ErrorId::Sandbox,
+        ErrorId::StatementRefused,
+        ErrorId::RowsDoNotFit,
+        ErrorId::MayBeNull,
+        ErrorId::StatementWrites,
+        ErrorId::DatabaseNotAsked,
     ];
 
     pub fn code(self) -> &'static str {
@@ -508,6 +526,11 @@ impl ErrorId {
             ErrorId::ApprovalDenied => "SFR-E0129",
             ErrorId::ApprovalCall => "SFR-E0130",
             ErrorId::Sandbox => "SFR-E0132",
+            ErrorId::StatementRefused => "SFR-E0133",
+            ErrorId::RowsDoNotFit => "SFR-E0134",
+            ErrorId::MayBeNull => "SFR-E0135",
+            ErrorId::StatementWrites => "SFR-E0136",
+            ErrorId::DatabaseNotAsked => "SFR-E0137",
         }
     }
 
@@ -631,6 +654,11 @@ impl ErrorId {
             ErrorId::ApprovalDenied => "sfr-e0129",
             ErrorId::ApprovalCall => "sfr-e0130",
             ErrorId::Sandbox => "sfr-e0132",
+            ErrorId::StatementRefused => "sfr-e0133",
+            ErrorId::RowsDoNotFit => "sfr-e0134",
+            ErrorId::MayBeNull => "sfr-e0135",
+            ErrorId::StatementWrites => "sfr-e0136",
+            ErrorId::DatabaseNotAsked => "sfr-e0137",
         }
     }
 
@@ -737,9 +765,14 @@ impl ErrorId {
             ErrorId::EntryMark => Category::Structure,
             ErrorId::NotAnEntry | ErrorId::EntryArguments => Category::Call,
             ErrorId::WorkerEnded => Category::Internal,
-            ErrorId::DatabaseCall | ErrorId::DatabaseType | ErrorId::NestedTransaction => {
-                Category::Database
-            }
+            ErrorId::DatabaseCall
+            | ErrorId::DatabaseType
+            | ErrorId::NestedTransaction
+            | ErrorId::StatementRefused
+            | ErrorId::RowsDoNotFit
+            | ErrorId::MayBeNull
+            | ErrorId::StatementWrites
+            | ErrorId::DatabaseNotAsked => Category::Database,
             ErrorId::DatabaseNotGranted | ErrorId::Sandbox => Category::Capability,
             ErrorId::ApprovalNeeded | ErrorId::ApprovalDenied | ErrorId::ApprovalCall => {
                 Category::Approval
@@ -752,7 +785,8 @@ impl ErrorId {
     }
 }
 
-/// Diagnostic severity. v0.1 emits errors only; the field exists for later warnings.
+/// Diagnostic severity. Every id is an error but for `SFR-E0135`, which
+/// `sarfar db check` gives as a warning (v0.91), as it can `SFR-E0137`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -1174,7 +1208,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 118);
+        assert_eq!(seen.len(), 123);
     }
 
     #[test]
