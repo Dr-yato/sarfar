@@ -31,6 +31,7 @@ mod compile;
 mod dates;
 mod db;
 mod decimals;
+mod flat;
 mod floats;
 mod format;
 mod hot;
@@ -271,6 +272,8 @@ struct Prepared {
     /// count, and the number of the one [`json::HOLDER`] is.
     var_names: Vec<Name>,
     holder_name: u32,
+    /// Where each function and each loop begins (v0.89).
+    heads: Vec<flat::Head>,
     /// The shapes of [`builtins::PRELUDE_VARIANTS`].
     variants: [Option<Rc<Shape>>; 4],
 }
@@ -392,10 +395,13 @@ impl Prepared {
                 Item::Main(body) => {
                     compiled.push(body.body.span);
                     main = Some(funcs.len());
+                    let (code, kinds) =
+                        compile_block(&body.body, types, checks, &user_fns, true, &lambdas);
                     funcs.push(CompiledFn {
                         name: "<main>".to_string(),
                         params: Vec::new(),
-                        code: compile_block(&body.body, types, checks, &user_fns, true, &lambdas),
+                        code,
+                        kinds,
                         ensures: None,
                         ..CompiledFn::default()
                     });
@@ -404,10 +410,13 @@ impl Prepared {
                 Item::Test(test) => {
                     compiled.push(test.body.span);
                     tests.push((test.name.clone(), funcs.len()));
+                    let (code, kinds) =
+                        compile_block(&test.body, types, checks, &user_fns, true, &lambdas);
                     funcs.push(CompiledFn {
                         name: format!("<test {}>", test.name),
                         params: Vec::new(),
-                        code: compile_block(&test.body, types, checks, &user_fns, true, &lambdas),
+                        code,
+                        kinds,
                         ensures: None,
                         ..CompiledFn::default()
                     });
@@ -490,14 +499,20 @@ impl Prepared {
                 Some((name.to_string(), Rc::new(reads::unwrap_of(&func.code)?)))
             })
             .collect();
+        let heads = std::cell::RefCell::new(
+            (0..funcs.len() as u32)
+                .map(|func| flat::Head { func, ip: 0 })
+                .collect(),
+        );
         let linked = hot::Program {
+            heads: &heads,
             funcs: &names,
             unwraps: &unwraps,
             shapes: &shapes,
             checked: &|name| invariants.contains_key(name),
         };
-        for func in &mut funcs {
-            func.fast = hot::link(&func.code, &linked);
+        for (at, func) in funcs.iter_mut().enumerate() {
+            func.fast = hot::link(at, &func.code, &linked);
             func.entry_bytes = hot::entry_bytes(&func.params, &var_names);
             func.simple_params = func
                 .params
@@ -506,6 +521,7 @@ impl Prepared {
                 .all(|(i, var)| var.at as usize == i);
         }
         Prepared {
+            heads: heads.into_inner(),
             var_names,
             holder_name,
             variants: builtins::PRELUDE_VARIANTS.map(|name| shapes.get(name).cloned()),
@@ -579,6 +595,9 @@ impl Prepared {
             var_names: &self.var_names,
             holder_name: self.holder_name,
             variants: &self.variants,
+            heads: &self.heads,
+            heat: flat::heat(self.heads.len()),
+            flat: Some(Box::new(flat::Flat::new(&self.funcs))),
             tuple_shapes: HashMap::new(),
             stack: Vec::new(),
             stdout: String::new(),
@@ -670,6 +689,10 @@ struct CompiledFn {
     name: String,
     params: Vec<Var>,
     code: Vec<Op>,
+    /// The kinds of the plain values that some of its ops leave, as the type
+    /// checker typed them, by position, and of what it returns (v0.89).
+    kinds: Vec<(u32, flat::Kind)>,
+    gives: Option<flat::Kind>,
     /// How its `ensures` clauses are checked when it returns (v0.74).
     ensures: Option<Ensures>,
     /// What the run may do in one go, for each op of `code` (v0.83).
@@ -750,6 +773,11 @@ struct Vm<'a> {
     var_names: &'a [Name],
     holder_name: u32,
     variants: &'a [Option<Rc<Shape>>; 4],
+    /// Where functions and loops begin, how soon each is compiled to work in
+    /// registers, and that code (v0.89, see `flat`).
+    heads: &'a [flat::Head],
+    heat: Vec<u32>,
+    flat: Option<Box<flat::Flat>>,
     /// The shape of a tuple of each size made so far (v0.79): every
     /// tuple of a size shares one.
     tuple_shapes: HashMap<usize, Rc<Shape>>,

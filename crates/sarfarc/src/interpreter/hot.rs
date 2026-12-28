@@ -29,12 +29,14 @@
 //! [`Vm::run_hot`] made without the counting. Its step total shows nowhere
 //! and is not kept.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::budget::{
     self, extra, least_extra, plain, text_held, BINDING_BYTES, SLOT_BYTES, VALUE_BYTES,
 };
+use super::flat;
 use super::ops::{Loop, Op, PathOp};
 use super::reads::{self, FieldAt, Reads};
 use super::record::{places, text_size};
@@ -77,6 +79,9 @@ pub(super) enum Hot {
     TestVarInt(BinOp, At, i64, At),
     TestVarVar(BinOp, At, At, At),
     Jump(At),
+    /// A jump back, to the start of the loop of that number (v0.89, see
+    /// `super::flat`). The other jumps back hold it too.
+    Again(At, u32),
     JumpIfFalse(At),
     JumpIfTrue(At),
     /// `&&` and `||` (3): keep the left side and jump, or drop it.
@@ -90,9 +95,9 @@ pub(super) enum Hot {
     Exit,
     /// The start (2) and the end (2) of a turn of a `for` loop.
     Turn,
-    NextTurn(At),
-    Next(At),
-    RepeatNext(At),
+    NextTurn(At, u32),
+    Next(At, u32),
+    RepeatNext(At, u32),
     /// Read a part of a variable: by the index on the stack, or by fields,
     /// at a position in [`Links::paths`], that many ops.
     Element(At),
@@ -175,13 +180,77 @@ pub(super) struct Program<'a> {
     pub(super) checked: &'a dyn Fn(&str) -> bool,
     /// The prelude's `unwrap_or`s, by name (v0.84).
     pub(super) unwraps: &'a HashMap<String, Rc<reads::Unwrap>>,
+    /// Where each loop begins that some function runs (v0.89), after an
+    /// entry for each function.
+    pub(super) heads: &'a RefCell<Vec<flat::Head>>,
+}
+
+impl Program<'_> {
+    /// The number of the loop of the function `func` that begins at `ip`.
+    fn head(&self, func: usize, ip: usize) -> u32 {
+        let mut heads = self.heads.borrow_mut();
+        let (func, ip) = (func as u32, ip as u32);
+        // Those of the function being linked are the last ones.
+        let known = heads
+            .iter()
+            .rev()
+            .take_while(|head| head.func == func)
+            .position(|head| head.ip == ip);
+        if let Some(back) = known {
+            return (heads.len() - 1 - back) as u32;
+        }
+        heads.push(flat::Head { func, ip });
+        heads.len() as u32 - 1
+    }
+}
+
+impl Fast {
+    /// How many ops the path at `ip` covers in a run that `counts`, or in one
+    /// that does not, or `None` when it has none that goes on in the same frame
+    /// (v0.89).
+    pub(super) fn covers(&self, code: &[Op], ip: usize, counts: bool) -> Option<usize> {
+        let links = &self.links;
+        let paths = if counts { &self.hot } else { &self.free };
+        Some(match *paths.get(ip)? {
+            Hot::Read(id) => links.reads.reads[id as usize].ops(),
+            Hot::Walk(id) => links.reads.walks[id as usize].ops(),
+            Hot::Lend(id) => links.reads.places[id as usize].ops,
+            Hot::Literal(_, ops) => ops as usize,
+            Hot::Part(_, path) | Hot::IsVariant(_, path) => links.paths[path as usize].ops as usize,
+            Hot::SetVarInt(..) | Hot::SetVarVar(..) => 4,
+            Hot::TestVarInt(..) | Hot::TestVarVar(..) => 4,
+            Hot::VarInt(..) | Hot::VarVar(..) | Hot::TestInt(..) => 3,
+            Hot::BinaryInt(..) | Hot::BinaryVar(..) | Hot::Test(..) => 2,
+            Hot::Text(_) | Hot::Show | Hot::Len(_) => 2,
+            Hot::And(_) | Hot::Or(_) | Hot::Turn | Hot::NextTurn(..) | Hot::Next(..) => {
+                return None
+            }
+            Hot::RepeatNext(..) | Hot::Jump(_) | Hot::Again(..) => return None,
+            Hot::Call(_) | Hot::CallValue(_) | Hot::Return | Hot::No => return None,
+            Hot::Enter | Hot::Exit | Hot::Bind(..) => return None,
+            _ => match code.get(ip)? {
+                Op::MakeArray(_) | Op::MakeTuple(_) => return None,
+                _ => 1,
+            },
+        })
+    }
+
+    /// The read at that position.
+    pub(super) fn read(&self, id: u32) -> &reads::Read {
+        &self.links.reads.reads[id as usize]
+    }
+
+    /// The walk of a `for` loop at that position.
+    pub(super) fn walk(&self, id: u32) -> &reads::Walk {
+        &self.links.reads.walks[id as usize]
+    }
 }
 
 /// Find the fast paths of `code`.
-pub(super) fn link(code: &[Op], program: &Program) -> Fast {
+pub(super) fn link(func: usize, code: &[Op], program: &Program) -> Fast {
     let mut links = Links::default();
     let hot: Vec<Hot> = (0..code.len())
-        .map(|ip| at(&code[ip..], program, &mut links))
+        .map(|ip| at(&code[ip..], (func, ip), program, &mut links))
         .collect();
     let mut free = hot.clone();
     for found in reads::find(code, program, &mut links.reads) {
@@ -198,8 +267,10 @@ pub(super) fn link(code: &[Op], program: &Program) -> Fast {
     Fast { hot, free, links }
 }
 
-/// The fast path at the first of `ops`: the one that covers the most.
-fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
+/// The fast path at the first of `ops`, which is at `here` in the program:
+/// the one that covers the most.
+fn at(ops: &[Op], here: (usize, usize), program: &Program, links: &mut Links) -> Hot {
+    let head = |to: usize| program.head(here.0, to);
     let load = |i: usize| match ops.get(i) {
         Some(Op::Load {
             var, take: false, ..
@@ -318,6 +389,7 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
             Some(to) => Hot::Test(*op, to),
             None => Hot::Binary(*op),
         },
+        Op::Jump(to) if *to <= here.1 => Hot::Again(*to as At, head(*to)),
         Op::Jump(to) => Hot::Jump(*to as At),
         Op::JumpIfFalse { target, .. } => Hot::JumpIfFalse(*target as At),
         Op::JumpIfTrue { target, .. } => Hot::JumpIfTrue(*target as At),
@@ -334,11 +406,11 @@ fn at(ops: &[Op], program: &Program, links: &mut Links) -> Hot {
             _ => Hot::Enter,
         },
         Op::Exit => match ops.get(1) {
-            Some(Op::ForNext { body }) => Hot::NextTurn(*body as At),
+            Some(Op::ForNext { body }) => Hot::NextTurn(*body as At, head(*body)),
             _ => Hot::Exit,
         },
-        Op::ForNext { body } => Hot::Next(*body as At),
-        Op::RepeatNext { body, .. } => Hot::RepeatNext(*body as At),
+        Op::ForNext { body } => Hot::Next(*body as At, head(*body)),
+        Op::RepeatNext { body, .. } => Hot::RepeatNext(*body as At, head(*body)),
         Op::MakeStruct {
             name,
             fields,
@@ -526,7 +598,24 @@ impl<'a> Vm<'a> {
 
     /// Run until the program ends or an op that has no fast path here must
     /// run: then its position is where the running frame's `ip` is.
+    #[inline(always)]
     pub(super) fn run_hot<const COUNTS: bool>(&mut self) {
+        self.run_ops::<COUNTS, false>(0, 0);
+    }
+
+    /// Run the ops of the running frame from `from` to `until`, which have
+    /// fast paths, for a region (`super::flat`), and answer where it goes on:
+    /// at `until`, where the last one jumped, or at an op that must run.
+    #[inline(never)]
+    pub(super) fn run_part<const COUNTS: bool>(&mut self, from: usize, until: usize) -> usize {
+        let depth = self.frames.len() - 1;
+        self.frames[depth].ip = from;
+        self.run_ops::<COUNTS, true>(from, until);
+        self.frames[depth].ip
+    }
+
+    /// [`Vm::run_hot`], or with `PART` [`Vm::run_part`].
+    fn run_ops<const COUNTS: bool, const PART: bool>(&mut self, from: usize, until: usize) {
         let funcs: &'a [CompiledFn] = self.funcs;
         'frame: loop {
             let depth = self.frames.len() - 1;
@@ -561,9 +650,24 @@ impl<'a> Vm<'a> {
                     }
                 };
             }
+            // A loop goes on at `ip`, where the head `head` is: in registers,
+            // when it is often run (v0.89).
+            macro_rules! region {
+                ($head:expr) => {
+                    if !PART && self.warm($head) {
+                        self.frames[depth].ip = ip;
+                        if self.run_flat($head) {
+                            continue 'frame;
+                        }
+                    }
+                };
+            }
             loop {
                 #[cfg(debug_assertions)]
                 self.verify_estimate();
+                if PART && !(from..until).contains(&ip) {
+                    leave!();
+                }
                 let Some(op) = hot.get(ip) else { leave!() };
                 match *op {
                     Hot::No => leave!(),
@@ -770,6 +874,12 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(1, 0);
                         ip = to as usize;
                     }
+                    Hot::Again(to, head) => {
+                        check!(self.spare::<COUNTS>(1, 0));
+                        self.spend::<COUNTS>(1, 0);
+                        ip = to as usize;
+                        region!(head);
+                    }
                     Hot::JumpIfFalse(to) | Hot::JumpIfTrue(to) => {
                         let Some(&Value::Bool(b)) = self.stack.last() else {
                             leave!()
@@ -915,8 +1025,8 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(steps, bytes);
                         ip += 2;
                     }
-                    Hot::NextTurn(body) | Hot::Next(body) => {
-                        let ops = if matches!(*op, Hot::Next(_)) { 1 } else { 2 };
+                    Hot::NextTurn(body, head) | Hot::Next(body, head) => {
+                        let ops = if matches!(*op, Hot::Next(..)) { 1 } else { 2 };
                         check!(self.spare::<COUNTS>(ops, 0));
                         let again = match self.loops.last_mut() {
                             Some(Loop::Range {
@@ -948,12 +1058,13 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(ops, 0);
                         if again {
                             ip = body as usize;
+                            region!(head);
                         } else {
                             self.pop_loop();
                             ip += ops as usize;
                         }
                     }
-                    Hot::RepeatNext(body) => {
+                    Hot::RepeatNext(body, head) => {
                         check!(self.spare::<COUNTS>(1, 0));
                         let Some(Loop::Repeat { left }) = self.loops.last_mut() else {
                             leave!()
@@ -962,10 +1073,12 @@ impl<'a> Vm<'a> {
                         if *left == 0 {
                             self.pop_loop();
                             ip += 1;
+                            self.spend::<COUNTS>(1, 0);
                         } else {
                             ip = body as usize;
+                            self.spend::<COUNTS>(1, 0);
+                            region!(head);
                         }
-                        self.spend::<COUNTS>(1, 0);
                     }
                     Hot::Element(at) => {
                         let Some(&Value::Int(index)) = self.stack.last() else {
@@ -1282,6 +1395,9 @@ impl<'a> Vm<'a> {
                         let base = self.slots.len();
                         self.enter(callee as usize, base, argc, span);
                         self.spend::<COUNTS>(1, target.entry_bytes);
+                        if self.warm(callee) {
+                            self.run_flat(callee);
+                        }
                         continue 'frame;
                     }
                     Hot::CallValue(argc) => {
@@ -1310,6 +1426,7 @@ impl<'a> Vm<'a> {
                         self.frames[depth].ip = ip + 1;
                         let base = self.slots.len();
                         let closure = Rc::clone(closure);
+                        let callee = closure.func as u32;
                         for (value, var) in closure.captured.iter().zip(&target.params) {
                             self.slots.push(Slot {
                                 value: Some(value.clone()),
@@ -1323,6 +1440,9 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(steps, bytes);
                         // The frame begins below the function value.
                         self.frames[depth + 1].stack_base = self.stack.len();
+                        if self.warm(callee) {
+                            self.run_flat(callee);
+                        }
                         continue 'frame;
                     }
                     Hot::Return => {
@@ -1567,23 +1687,39 @@ fn short(path: &[RefStep]) -> bool {
 
 /// Add the text of `n` to `text`, in one piece, as the ops do: the room a
 /// text grows to depends on the pieces, and room counts.
-fn push_int(text: &mut String, n: i64) {
-    let mut digits = [0u8; 20];
-    let mut at = digits.len();
+pub(super) fn push_int(text: &mut String, n: i64) {
+    // Two digits at a time, the last ones first.
+    let mut parts = [0u8; 10];
+    let mut count = 0;
     let mut left = n.unsigned_abs();
-    loop {
-        at -= 1;
-        digits[at] = b'0' + (left % 10) as u8;
-        left /= 10;
-        if left == 0 {
-            break;
-        }
+    while left >= 100 {
+        parts[count] = (left % 100) as u8;
+        count += 1;
+        left /= 100;
     }
+    let first = if left < 10 { 1 } else { 2 };
+    text.reserve(2 * count + first + usize::from(n < 0));
     if n < 0 {
-        at -= 1;
-        digits[at] = b'-';
+        text.push('-');
     }
-    text.push_str(std::str::from_utf8(&digits[at..]).unwrap_or_default());
+    if left < 10 {
+        text.push(char::from(b'0' + left as u8));
+    } else {
+        push_pair(text, left as u8);
+    }
+    for part in parts[..count].iter().rev() {
+        push_pair(text, *part);
+    }
+}
+
+#[inline(always)]
+fn push_pair(text: &mut String, pair: u8) {
+    const PAIRS: &str = "00010203040506070809101112131415161718192021222324\
+         25262728293031323334353637383940414243444546474849\
+         50515253545556575859606162636465666768697071727374\
+         75767778798081828384858687888990919293949596979899";
+    let at = 2 * usize::from(pair);
+    text.push_str(&PAIRS[at..at + 2]);
 }
 
 /// The part of `value` that `fields` lead to.
@@ -1619,7 +1755,20 @@ mod tests {
 
     #[test]
     fn a_number_is_added_to_a_text_as_its_own_text_is() {
-        for n in [0, 7, -7, 1234, -1234, i64::MAX, i64::MIN] {
+        for n in [
+            0,
+            7,
+            -7,
+            10,
+            99,
+            100,
+            901,
+            1234,
+            -1234,
+            -99999,
+            i64::MAX,
+            i64::MIN,
+        ] {
             for start in ["", "abc", "abcdefgh", "abcdefghijklmnopq"] {
                 let (mut added, mut whole) = (start.to_string(), start.to_string());
                 push_int(&mut added, n);
