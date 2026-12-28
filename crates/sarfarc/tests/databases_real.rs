@@ -8,7 +8,9 @@
 
 use sarfarc::db::wire::Connection;
 use sarfarc::db::Databases;
-use sarfarc::{render_human, run_source_with, AuditOptions, AuditTo, Report, RunOptions};
+use sarfarc::{
+    check_databases, render_human, run_source_with, AuditOptions, AuditTo, Report, RunOptions,
+};
 
 struct Real {
     dir: String,
@@ -614,4 +616,461 @@ fn why_the_server_ended_the_session_is_told() {
         "db_query_one(\"shop\", \"select pg_terminate_backend(pg_backend_pid())\")",
     )])));
     assert!(out.contains("SQLSTATE 57P01"), "{out}");
+}
+
+// `sarfar db check` (v0.91): the statements of a program, read and never run.
+
+impl Real {
+    /// A new database called `name`, with `statements` run in it, and options
+    /// that grant it for reading: the tests run beside each other.
+    fn database(&self, name: &str, statements: &[&str]) -> RunOptions {
+        let drop = format!("drop database if exists {name}");
+        self.admin(&[&drop, &format!("create database {name}")]);
+        let grant = format!(
+            "shop=postgres://postgres@:{}/{name}?host={}",
+            self.port, self.dir
+        );
+        let mut all = Databases::default();
+        all.grant("", &grant, true).unwrap();
+        let mut session = Connection::open(&all.granted[0], &all).unwrap();
+        for sql in statements {
+            session.allow(all.time());
+            session
+                .simple(sql)
+                .unwrap_or_else(|why| panic!("{sql}: {why:?}"));
+        }
+        session.close();
+        let mut options = granted(&grant, false);
+        options.audit = None;
+        options
+    }
+}
+
+const THINGS: &[&str] = &[
+    "create type order_status as enum ('open', 'paid')",
+    "create domain code as text not null check (value <> '')",
+    "create table things (id bigint primary key, name text not null, price_amount numeric(12, 2) not null, price_currency char(3) not null, stock int not null, since date not null, note text, status order_status not null, made timestamptz, key uuid, short code, body jsonb)",
+    "create view seen as select id, note from things",
+    "create table log (id bigint generated always as identity, what text)",
+    "create view inbox as select what from log",
+    "create rule into_log as on insert to inbox do instead insert into log (what) values (new.what)",
+];
+
+/// A program whose functions, which nothing calls, each send one of
+/// `calls`: the type of the result, and the call.
+fn unused(declares: &str, calls: &[(&str, &str)]) -> String {
+    let mut code = format!("@allow({declares}: \"shop\")\n\n");
+    for (at, (ty, call)) in calls.iter().enumerate() {
+        code.push_str(&format!(
+            "f{at}() -> Result[{ty}, string] {{\n    return {call}\n}}\n\n"
+        ));
+    }
+    code
+}
+
+/// The ids of what is found in each of the functions of [`unused`].
+fn found(report: &sarfarc::db::check::DatabaseReport) -> Vec<Vec<&str>> {
+    let line = |n: usize| 4 + 4 * n as u32;
+    (0..report.statements.len())
+        .map(|n| {
+            let here = report.diagnostics.iter();
+            let here = here.filter(|d| d.span.start.line == line(n));
+            here.map(|d| d.id.as_str()).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_check_executes_nothing_and_leaves_nothing() {
+    let Some(real) = real() else { return };
+    let options = real.database(
+        "check_nothing",
+        &[
+            "create table t (id int)",
+            "insert into t values (1)",
+            "create sequence ids",
+            "create function slow() returns int language plpgsql immutable as 'begin perform pg_sleep(20); return 1; end'",
+            "create function writes() returns int language plpgsql as 'begin delete from t; return 1; end'",
+        ],
+    );
+    let source = unused(
+        "db_write",
+        &[
+            (
+                "string",
+                "db_query_one(\"shop\", \"select pg_sleep(20)::text\")",
+            ),
+            // One the planner would run to know its value.
+            ("int", "db_query_one(\"shop\", \"select slow() + 1\")"),
+            ("int", "db_query_one(\"shop\", \"select nextval('ids')\")"),
+            ("int", "db_query_one(\"shop\", \"select writes()\")"),
+            ("int", "db_execute(\"shop\", \"delete from t\")"),
+            (
+                "int",
+                "db_query_one(\"shop\", \"select pg_advisory_lock(91)::text::int\")",
+            ),
+            (
+                "int",
+                "db_query_one(\"shop\", \"insert into t values (2) returning id\")",
+            ),
+        ],
+    );
+    let started = std::time::Instant::now();
+    let report = check_databases("t.sfr", &source, &options);
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    let changes: Vec<_> = report.statements.iter().map(|s| &s.changes[..]).collect();
+    assert_eq!(changes[4], ["public.t"]);
+    assert_eq!(changes[6], ["public.t"]);
+    // What a function does is not known.
+    assert!(changes[..4].iter().all(|tables| tables.is_empty()));
+    let left = "@allow(db_read: \"shop\")\n\nmain {\n    n: Result[int, string] := db_query_one(\"shop\", \"select (select count(*) from t) * 100 + (select last_value from ids) * 10 + (select count(*) from pg_locks where locktype = 'advisory' and objid = 91) + (case when (select is_called from ids) then 1 else 0 end)\")\n    echo(n)\n}\n";
+    let out = run_source_with("t.sfr", left, &options).stdout;
+    assert_eq!(out, "Result.Ok(value: 110)\n");
+}
+
+#[test]
+fn a_real_server_says_what_is_wrong_and_where() {
+    let Some(real) = real() else { return };
+    let options = real.database("check_wrong", THINGS);
+    let calls = [
+        // Names and syntax, with the word that is shown.
+        ("int", "db_query_one(\"shop\", \"select stok from things\")", "SFR-E0133", "stok"),
+        ("int", "db_query_one(\"shop\", \"select '\\\\', 'é',\\n\\tt.\\\"Stock\\\" from things t\")", "SFR-E0133", "t.\\\"Stock\\\""),
+        ("int", "db_query_one(\"shop\", \"select stock from thigns\")", "SFR-E0133", "thigns"),
+        ("int", "db_query_one(\"shop\", \"select stock form things\")", "SFR-E0133", "things"),
+        ("int", "db_query_one(\"shop\", \"select lenght(name) from things\")", "SFR-E0133", "lenght"),
+        ("int", "db_execute(\"shop\", \"insert into things (id, nam) values (1, 'a')\")", "SFR-E0133", "nam"),
+        ("int", "db_query_one(\"shop\", \"select stock from things where\")", "SFR-E0133", "\""),
+        // Values, shown at the value.
+        ("[int]", "db_query(\"shop\", \"select id from things where name = $1\", 7)", "SFR-E0133", "7"),
+        ("[int]", "db_query(\"shop\", \"select id from things where status = $1\", \"open\")", "SFR-E0133", "\"open\""),
+        ("[int]", "db_query(\"shop\", \"select id from things where key = $1\", \"open\")", "SFR-E0133", "\"open\""),
+        ("int", "db_execute(\"shop\", \"update things set since = $2 where id = $1\", 1, \"2026-01-01\")", "SFR-E0133", "\"2026-01-01\""),
+        ("[int]", "db_query(\"shop\", \"select id from things where substr(name, $1) = 'a'\", 1.5d)", "SFR-E0133", "1.5d"),
+        // An `int` against a `numeric` is no mistake beside one that is.
+        ("[int]", "db_query(\"shop\", \"select id from things where price_amount > $1 and since = $2 and stock < $1\", 7, \"2026-01-01\")", "SFR-E0133", "\"2026-01-01\""),
+        // Rows.
+        ("int", "db_query_one(\"shop\", \"select price_amount from things\")", "SFR-E0134", ""),
+        ("string", "db_query_one(\"shop\", \"select status from things\")", "SFR-E0134", ""),
+        ("string", "db_query_one(\"shop\", \"select key from things\")", "SFR-E0134", ""),
+        ("date", "db_query_one(\"shop\", \"select made from things\")", "SFR-E0134", ""),
+        ("int", "db_query_one(\"shop\", \"insert into log (what) values ('a')\")", "SFR-E0134", ""),
+        ("int", "db_execute(\"shop\", \"delete from log returning id\")", "SFR-E0134", ""),
+        // NULL.
+        ("string", "db_query_one(\"shop\", \"select note from things\")", "SFR-E0135", ""),
+    ];
+    let source = unused("db_write", &calls.map(|(ty, call, _, _)| (ty, call)));
+    let report = check_databases("t.sfr", &source, &options);
+    let shown = render_human(&report.diagnostics);
+    assert_eq!(report.diagnostics.len(), calls.len(), "{shown}");
+    for ((_, call, id, word), found) in calls.iter().zip(&report.diagnostics) {
+        assert_eq!(found.id, *id, "{call}\n{shown}");
+        let (from, to) = (found.span.start.column, found.span.end.column);
+        let at: String = found
+            .snippet
+            .chars()
+            .skip(from as usize - 1)
+            .take((to - from) as usize)
+            .collect();
+        if word.is_empty() {
+            assert!(at.starts_with("\"") && call.contains(&at), "{at}");
+        } else {
+            assert_eq!(at, *word, "{call}\n{shown}");
+        }
+    }
+    let fix = |n: usize| report.diagnostics[n].suggested_fix.as_deref().unwrap();
+    assert!(
+        fix(0).contains("Perhaps you meant to reference the column \"things.stock\""),
+        "{}",
+        fix(0)
+    );
+    assert_eq!(fix(8), "Write `$1::order_status` in the SQL: the database then reads the text as a value of that type.");
+    assert!(
+        fix(11)
+            .contains("Pass a value of the type `int`, or have the SQL convert it, `$1::integer`"),
+        "{}",
+        fix(11)
+    );
+    assert!(fix(15).contains("`key::text as key`"), "{}", fix(15));
+    assert!(fix(15).contains("may be NULL"), "{}", fix(15));
+}
+
+#[test]
+fn a_check_says_what_a_run_says_later() {
+    let Some(real) = real() else { return };
+    let options = real.database("check_agrees", THINGS);
+    let mut writing = options.clone();
+    writing.databases.granted[0].writes = true;
+    let queries = [
+        ("int", "select 1"),
+        ("int", "select 1::smallint"),
+        ("int", "select 1::numeric"),
+        ("int", "select 1::real"),
+        ("float", "select 1::real"),
+        ("float", "select 1::float8"),
+        ("decimal", "select 1.5"),
+        ("decimal", "select avg(stock) from things"),
+        ("decimal", "select 1"),
+        ("string", "select 'a'"),
+        ("string", "select 'a'::varchar(3)"),
+        ("string", "select 'a'::char"),
+        ("string", "select 'a'::name"),
+        ("string", "select '{}'::jsonb"),
+        ("string", "select 'open'::order_status"),
+        ("string", "select 'open'::order_status::text"),
+        ("string", "select 'x'::code"),
+        ("bool", "select true"),
+        ("date", "select now()"),
+        ("date", "select now()::date"),
+        ("string", "select 1, 2"),
+        ("string", "select array['a']"),
+        ("Pair", "select 1 as a, 'x' as b"),
+        ("Pair", "select 'x' as b, 1 as a"),
+        ("Pair", "select 1 as a, 'x' as b, 2 as c"),
+        ("Pair", "select 1 as a"),
+        ("Pair", "select 1 as a, 2 as a, 'x' as b"),
+        ("Paid", "select 1.5 as p_amount, 'EUR' as p_currency"),
+        ("Paid", "select 1 as p_amount, 'EUR' as p_currency"),
+        ("Paid", "select 1.5 as p, 'EUR' as p_currency"),
+        ("int", "insert into log (what) values ('a') returning id"),
+        ("int", "insert into log (what) values ('a')"),
+        ("int", "select nothing from nowhere"),
+    ];
+    let types =
+        "struct Pair {\n    a: int,\n    b: string\n}\n\nstruct Paid {\n    p: money[EUR]\n}\n\n";
+    let (mut fit, mut not) = (0, 0);
+    for (ty, sql) in queries {
+        let source = writes(&format!(
+            "{types}main {{\n    x: Result[{ty}, string] := db_query_one(\"shop\", \"{sql}\")\n    echo(x)\n}}\n"
+        ));
+        let report = check_databases("t.sfr", &source, &options);
+        let told = render_human(&report.diagnostics);
+        let ran = run_source_with("t.sfr", &source, &writing).stdout;
+        if report.ok {
+            fit += 1;
+            assert!(
+                ran.starts_with("Result.Ok")
+                    || ran.contains("found no row")
+                    || ran.contains("NULL"),
+                "{sql}: {ran}"
+            );
+        } else {
+            not += 1;
+            let message = ran
+                .trim_start_matches("Result.Err(error: \"")
+                .split(" (database `shop`)")
+                .next()
+                .unwrap()
+                .trim_end()
+                .trim_end_matches("\")")
+                .replace("\\\"", "\"");
+            // A type of the database's own has a name here, and a number there.
+            let same = message.split("a type of its own").next().unwrap();
+            assert!(told.contains(same), "{sql}: {told}\n{ran}");
+        }
+    }
+    assert_eq!((fit, not), (16, 17));
+}
+
+#[test]
+fn null_is_warned_of_where_the_table_allows_it() {
+    let Some(real) = real() else { return };
+    let options = real.database("check_null", THINGS);
+    let warned = ["SFR-E0135"].to_vec();
+    let calls = [
+        ("[string]", "select note from things", &warned),
+        (
+            "[string]",
+            "select note as other from things where note is not null",
+            &warned,
+        ),
+        ("[Option[string]]", "select note from things", &vec![]),
+        ("[string]", "select name from things", &vec![]),
+        ("[int]", "select id from things", &vec![]),
+        // A domain that is not null.
+        ("[string]", "select short from things", &vec![]),
+        // Not known: a view, a value, the far side of a join.
+        ("[string]", "select note from seen", &vec![]),
+        ("[int]", "select sum(stock) from things", &vec![]),
+        (
+            "[string]",
+            "select t.name from log l left join things t on t.id = l.id",
+            &vec![],
+        ),
+        (
+            "Money",
+            "select price_amount as m_amount, note as m_currency from things",
+            &warned,
+        ),
+    ];
+    let types = "struct Money {\n    m: money\n}\n";
+    let programs = calls.map(|(ty, sql, _)| match ty {
+        "Money" => (ty, format!("db_query_one(\"shop\", \"{sql}\")")),
+        _ => (ty, format!("db_query(\"shop\", \"{sql}\")")),
+    });
+    let calls_only: Vec<(&str, &str)> = programs.iter().map(|(ty, c)| (*ty, c.as_str())).collect();
+    let source = unused("db_read", &calls_only) + types;
+    let report = check_databases("t.sfr", &source, &options);
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    for ((_, sql, wanted), ids) in calls.iter().zip(found(&report)) {
+        assert_eq!(ids, **wanted, "{sql}");
+    }
+}
+
+#[test]
+fn what_a_statement_changes_is_said_by_its_locks() {
+    let Some(real) = real() else { return };
+    let options = real.database("check_writes", THINGS);
+    let calls = [
+        (
+            "with x as (insert into log (what) values ('a') returning id) select id from x",
+            &["public.log"][..],
+        ),
+        (
+            "with x as (insert into inbox values ('a') returning 1) select id from log",
+            &[],
+        ),
+        (
+            "with x as (delete from things where id = 1) select id from log",
+            &["public.things"],
+        ),
+        ("select id from log for update", &["public.log"]),
+        (
+            "select l.id from log l join things t on t.id = l.id for share of t",
+            &["public.things"],
+        ),
+        ("select id from log", &[]),
+        ("select 1 -- insert into log for update", &[]),
+    ];
+    for (sql, tables) in calls {
+        let call = format!("db_query(\"shop\", \"{sql}\")");
+        let reads = unused("db_read", &[("[int]", &call)]);
+        let report = check_databases("t.sfr", &reads, &options);
+        if sql.contains("inbox") {
+            // PostgreSQL has no such rule in a `with`, and says so.
+            assert_eq!(found(&report), [["SFR-E0133"]]);
+            continue;
+        }
+        assert_eq!(report.statements[0].changes, tables, "{sql}");
+        assert_eq!(report.ok, tables.is_empty(), "{sql}");
+        if !report.ok {
+            assert_eq!(found(&report), [["SFR-E0136"]]);
+            // And so it is.
+            let source = format!("@allow(db_read: \"shop\")\n\nmain {{\n    x: Result[[int], string] := {call}\n    echo(x)\n}}\n");
+            let ran = run_source_with("t.sfr", &source, &options).stdout;
+            assert!(ran.contains("SQLSTATE 25006"), "{sql}: {ran}");
+        }
+        let writes = unused("db_write", &[("[int]", &call)]);
+        assert!(check_databases("t.sfr", &writes, &options).ok);
+    }
+    // Through a rule of a view, both are named.
+    let rule = unused(
+        "db_write",
+        &[(
+            "int",
+            "db_execute(\"shop\", \"insert into inbox values ('a')\")",
+        )],
+    );
+    let report = check_databases("t.sfr", &rule, &options);
+    assert_eq!(report.statements[0].changes, ["public.inbox", "public.log"]);
+}
+
+#[test]
+fn a_table_that_is_locked_ends_the_check_and_a_standby_answers_it() {
+    let Some(real) = real() else { return };
+    let mut options = real.database("check_locked", &["create table t (id int not null)"]);
+    let source = unused(
+        "db_write",
+        &[
+            ("[int]", "db_query(\"shop\", \"select id from t\")"),
+            ("int", "db_execute(\"shop\", \"delete from t\")"),
+        ],
+    );
+    let mut all = Databases::default();
+    let grant = format!(
+        "shop=postgres://postgres@:{}/check_locked?host={}",
+        real.port, real.dir
+    );
+    all.grant("", &grant, true).unwrap();
+    let mut holder = Connection::open(&all.granted[0], &all).unwrap();
+    holder
+        .simple("begin; lock table t in access exclusive mode")
+        .unwrap();
+    options.databases.seconds = Some(1);
+    let started = std::time::Instant::now();
+    let report = check_databases("t.sfr", &source, &options);
+    assert!(started.elapsed().as_secs() < 5);
+    assert_eq!(report.exit_code(), 3);
+    assert_eq!(report.diagnostics.len(), 1);
+    assert!(
+        report.diagnostics[0].message.contains("SQLSTATE 57014"),
+        "{}",
+        report.diagnostics[0].message
+    );
+    holder.allow(all.time());
+    holder.simple("rollback").unwrap();
+    holder.close();
+    options.databases.seconds = Some(20);
+    assert!(check_databases("t.sfr", &source, &options).ok);
+
+    // A standby reads and describes a change too, which it would never make,
+    // so a check can keep away from the server that is written to. It has
+    // the tables every server has.
+    let source = source
+        .replace("select id from t", "select 1")
+        .replace("from t", "from pg_catalog.pg_description");
+    let options = granted(&real.socket("postgres", real.port + 1), false);
+    let report = check_databases("t.sfr", &source, &options);
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    assert_eq!(report.statements[1].changes, ["pg_catalog.pg_description"]);
+}
+
+#[test]
+fn the_example_and_the_card_of_the_docs_fit() {
+    let Some(real) = real() else { return };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let tables = read("examples/data/warehouse.sql");
+    let items = "create table items (id int not null, name text not null, price_amount numeric not null, price_currency text not null, due date)";
+    let options = real.database("check_docs", &[&tables, items]);
+    let docs = read("docs/databases.md");
+    let card = docs.split("## PostgreSQL: typed rows").nth(1).unwrap();
+    let card: String = card
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.starts_with("- "))
+        .map(|line| format!("{}\n", line.strip_prefix("    ").unwrap_or(line)))
+        .collect();
+    for (program, statements) in [(read("examples/warehouse.sfr"), 5), (card, 3)] {
+        let report = check_databases("t.sfr", &program, &options);
+        assert!(
+            report.diagnostics.is_empty(),
+            "{}",
+            render_human(&report.diagnostics)
+        );
+        assert_eq!(report.statements.len(), statements);
+        // The struct it proposes is the one the program has.
+        for statement in &report.statements {
+            if let Some(row) = &statement.row {
+                let first = row.lines().nth(1).unwrap();
+                assert!(program.contains(first), "{row}");
+            }
+        }
+    }
+    // Rights are not asked for: they are met when a statement runs.
+    real.admin(&[
+        "drop role if exists no_rights",
+        "create role no_rights login",
+    ]);
+    let grant = format!(
+        "shop=postgres://no_rights@:{}/check_docs?host={}",
+        real.port, real.dir
+    );
+    let report = check_databases(
+        "t.sfr",
+        &read("examples/warehouse.sfr"),
+        &granted(&grant, false),
+    );
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
 }

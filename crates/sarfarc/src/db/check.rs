@@ -33,6 +33,8 @@ use crate::span::{Pos, Span};
 
 /// The most problems told of the columns of one statement.
 const MAX_MISFITS: usize = 20;
+/// The most values of one statement that are asked about one by one.
+const MAX_VALUES: usize = 20;
 /// The most columns a report lists, all statements together: a server may
 /// send 65,535 for each of them. PostgreSQL has at most 1,664.
 const MAX_COLUMNS: usize = 20_000;
@@ -88,8 +90,8 @@ pub struct Statement {
     /// The type of the value of each of `$1`, `$2`, and so on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<String>,
-    /// The columns of its rows. `null` when it returns none, and when it was
-    /// not described.
+    /// The columns of its rows. `null` when it returns none, when it was not
+    /// described, and when the report has more than 20,000 already.
     pub columns: Option<Vec<ColumnFound>>,
     /// The tables it changes or locks rows of, as the server says. What a
     /// function does that it calls is not known.
@@ -542,7 +544,7 @@ impl Check<'_> {
                 ErrorId::DatabaseNotAsked,
                 at,
                 format!("this statement was not checked, because the database `{name}` cannot read it now: SQLSTATE {code}: {message}"),
-                "This says nothing about the program. A standby takes no statement that changes anything: check against the server that is written to.",
+                "This says nothing about the program. See to what the server says, and check again.",
             ));
             return;
         }
@@ -777,34 +779,61 @@ impl Asking {
         self.session.describe(sql, types)
     }
 
+    /// Whether the server takes `sql` with parameters of the types `types`,
+    /// in a transaction of its own, and what it says of it then.
+    fn described_alone(&mut self, sql: &str, types: &[u32]) -> Answer<Option<Description>> {
+        self.begin()?;
+        let described = self.describe(sql, types)?;
+        self.roll_back()?;
+        Ok(described.ok())
+    }
+
     /// The parameters that `sql` takes as something else than the type they
     /// are sent as, by asking for the types the server gives them itself.
     /// None when it does not take the statement then either: what is wrong
     /// is something else.
     fn values_it_takes(&mut self, sql: &str, sent: &[u32]) -> Answer<Vec<(usize, u32, String)>> {
-        self.begin()?;
-        let described = self.describe(sql, &vec![0; sent.len()])?;
-        let mut out = Vec::new();
-        if let Ok(description) = described {
-            let same = |a: u32, b: u32| a == b || Kind::reading(a).is_some_and(|k| k.id() == b);
-            let others = |ids: &[u32]| -> Vec<(usize, u32)> {
-                let pairs = ids.iter().copied().zip(sent).enumerate();
-                pairs
-                    .filter(|(_, (takes, sent))| *takes != 0 && !same(*takes, **sent))
-                    .map(|(at, (takes, _))| (at, takes))
-                    .collect()
-            };
-            let others = others(&description.parameters);
-            let mut facts = Facts::default();
-            self.types(others.iter().map(|(_, id)| *id), &mut facts)?;
-            out = others
-                .into_iter()
-                .take(MAX_MISFITS)
-                .map(|(at, id)| (at, id, facts.type_name(id)))
-                .collect();
+        let Some(description) = self.described_alone(sql, &vec![0; sent.len()])? else {
+            return Ok(Vec::new());
+        };
+        let same = |a: u32, b: u32| a == b || Kind::reading(a).is_some_and(|k| k.id() == b);
+        let mut others: Vec<(usize, u32)> = description
+            .parameters
+            .iter()
+            .zip(sent)
+            .enumerate()
+            .filter(|(_, (takes, sent))| **takes != 0 && !same(**takes, **sent))
+            .map(|(at, (takes, _))| (at, *takes))
+            .collect();
+        if others.len() > MAX_VALUES {
+            return Ok(Vec::new());
         }
-        self.roll_back()?;
-        Ok(out)
+        // An `int` is compared with a `numeric` as it is: another type than
+        // the server would have chosen is no mistake where it takes it. So
+        // each is put back alone, and is one only when that is refused.
+        if others.len() > 1 {
+            let mut right = sent.to_vec();
+            for (at, takes) in &others {
+                right[*at] = *takes;
+            }
+            for (at, takes) in &others {
+                right[*at] = sent[*at];
+                if self.described_alone(sql, &right)?.is_none() {
+                    right[*at] = *takes;
+                }
+            }
+            others.retain(|(at, _)| right[*at] != sent[*at]);
+        }
+        let mut facts = Facts::default();
+        if !others.is_empty() {
+            self.begin()?;
+            self.types(others.iter().map(|(_, id)| *id), &mut facts)?;
+            self.roll_back()?;
+        }
+        let named = others
+            .into_iter()
+            .map(|(at, id)| (at, id, facts.type_name(id)));
+        Ok(named.collect())
     }
 
     /// Ask the catalogue about a statement that was just described, whose
@@ -1234,8 +1263,8 @@ fn place(text: &str, literal: Span, sql: &str, position: u32) -> Option<Span> {
                 other => other,
             };
         }
-        // No text of the language has a line's end in it as v0.91 reads
-        // it; one that had would still be counted right.
+        // The lexer takes no text with a line's end in it; the end of a line
+        // is counted all the same, not trusted to be impossible.
         if raw && matches!(read, '\n' | '\r') {
             if read == '\r' && source.peek() == Some(&'\n') {
                 source.next();
@@ -1255,26 +1284,33 @@ fn place(text: &str, literal: Span, sql: &str, position: u32) -> Option<Span> {
     if first > wanted.len() {
         return None;
     }
-    let in_word = |c: &char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.');
-    let end = match wanted.get(first) {
-        None => {
-            // The end of the statement: the quote that closes it.
-            let after = Pos::new(at.line, at.column + 1);
-            return Some(Span::new(at, after));
+    if first == wanted.len() {
+        // The end of the statement: the quote that closes it.
+        return Some(Span::new(at, Pos::new(at.line, at.column + 1)));
+    }
+    Some(Span::new(starts[first], starts[word_end(&wanted, first)]))
+}
+
+/// The end of the word at `first`: a name, whole with its table (`t."Name"`),
+/// a number, a text, or one character of anything else.
+fn word_end(sql: &[char], first: usize) -> usize {
+    let mut at = first;
+    while let Some(&char) = sql.get(at) {
+        let before = (at > first).then(|| sql[at - 1]);
+        if matches!(char, '"' | '\'') && matches!(before, None | Some('.')) {
+            let end = sql[at + 1..].iter().position(|c| *c == char);
+            at = end.map_or(at + 1, |n| at + n + 2);
+            // `"t"."Name"` goes on.
+            if char != '"' || sql.get(at) != Some(&'.') {
+                break;
+            }
+        } else if char.is_alphanumeric() || matches!(char, '_' | '$' | '.') {
+            at += 1;
+        } else {
+            break;
         }
-        Some(quote @ ('"' | '\'')) => {
-            let rest = &wanted[first + 1..];
-            rest.iter()
-                .position(|c| c == quote)
-                .map_or(first + 1, |n| first + n + 2)
-        }
-        Some(char) if in_word(char) => {
-            let rest = &wanted[first..];
-            first + rest.iter().position(|c| !in_word(c)).unwrap_or(rest.len())
-        }
-        Some(_) => first + 1,
-    };
-    Some(Span::new(starts[first], starts[end]))
+    }
+    at.max(first + 1)
 }
 
 #[cfg(test)]
@@ -1312,6 +1348,19 @@ mod tests {
         assert_eq!(under(text, sql, end + 1), None);
         assert_eq!(under(text, sql, 0), None);
         assert_eq!(under(text, sql, u32::MAX), None);
+        for (sql, word) in [
+            ("t.prize,", "t.prize"),
+            ("t.\\\"Prize\\\" from", "t.\\\"Prize\\\""),
+            ("\\\"t\\\".\\\"a b\\\".c d", "\\\"t\\\".\\\"a b\\\".c"),
+            ("'a b'.c", "'a b'"),
+            ("\\\"open", "\\\""),
+            ("$1::x", "$1"),
+            ("= $1", "="),
+        ] {
+            let text = format!("\"{sql}\"");
+            let sql = sql.replace('\\', "");
+            assert_eq!(under(&text, &sql, 1).unwrap().1, word);
+        }
         // Not the literal it is said to be.
         assert_eq!(under(text, "select 1", 1), None);
         assert_eq!(under("\"select 1", "select 1", 1), None);

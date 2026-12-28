@@ -28,6 +28,8 @@ pub enum Reply {
     Done(&'static str),
     /// Refused when it runs: code, message, detail.
     Refuse(&'static str, &'static str, &'static str),
+    /// Refused when it is read: code, message, hint, and place.
+    Unread(&'static str, &'static str, &'static str, u32),
     /// These bytes in place of the answer to `Parse` and `Describe`.
     Described(Vec<u8>),
     /// These columns, and then these bytes in place of the rows, and nothing
@@ -168,11 +170,19 @@ pub fn refusal(code: &str, text: &str, detail: &str) -> Vec<u8> {
 }
 
 pub fn columns(columns: &[(&str, u32)]) -> Vec<u8> {
+    let none: Vec<_> = columns.iter().map(|(name, id)| (*name, *id, 0)).collect();
+    columns_from(0, &none)
+}
+
+/// Columns of the table with the object id `table`, each with its number
+/// there, or 0.
+pub fn columns_from(table: u32, columns: &[(&str, u32, u16)]) -> Vec<u8> {
     let mut body = (columns.len() as u16).to_be_bytes().to_vec();
-    for (name, id) in columns {
+    for (name, id, number) in columns {
         body.extend(name.as_bytes());
         body.push(0);
-        body.extend([0; 6]);
+        body.extend(if *number == 0 { 0 } else { table }.to_be_bytes());
+        body.extend(number.to_be_bytes());
         body.extend(id.to_be_bytes());
         body.extend([0; 2]);
         body.extend((-1i32).to_be_bytes());
@@ -282,6 +292,14 @@ fn session(
                 match &reply {
                     Reply::Described(bytes) => {
                         stream.write_all(bytes).ok()?;
+                        skip = true;
+                    }
+                    Reply::Unread(code, text, hint, place) => {
+                        let body = format!(
+                            "SERROR\0VERROR\0C{code}\0M{text}\0H{hint}\0P{place}\0Ffile.c\0\0"
+                        );
+                        out.extend(message(b'E', body.as_bytes()));
+                        state = b'E';
                         skip = true;
                     }
                     Reply::Silence => {
