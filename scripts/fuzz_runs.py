@@ -17,7 +17,9 @@ closures that copy, take, and change what is outside; loans of variables and
 of parts of them, lent on through calls; methods, `dyn` calls, constants,
 contracts, and the prelude's functions. One program in five may also stop
 with an error (an overflow, a division by zero, an index out of bounds, a
-broken contract).
+broken contract). Half of the programs also have loops that turn often and
+functions over plain values that are called often, which run in registers
+once they are warm (v0.89).
 
 A program runs on both binaries as in compare_runs.py, whose normalisation
 and comparison this script uses: plain, in JSON, with an audit log, under
@@ -1377,6 +1379,8 @@ class Gen:
                 body.append(Stmt("log = []"))
         for _ in range(rng.randint(3, 9)):
             body += self.statement(3)
+        if self.chance(0.5):
+            body += Busy(self).add(items)
         for var in self.visible():
             if var.ty[0] != "fn":
                 body.append(Stmt(f"echo({var.name})"))
@@ -1550,6 +1554,341 @@ class Gen:
             params = [("self", ty, ref), (other, extra, None)]
             self.funcs.append(Func(f"{name}.{method}", params, ret, method=method))
         return Stmt(f"impl {name} {{", out, "}")
+
+
+class Busy:
+    """Makes functions whose loops turn often and that are called often
+    (v0.89): over numbers, `bool`s, `float`s, and arrays, maps, and texts of
+    them, which run in registers once they are warm, and whatever makes them
+    leave: an overflow or an index out of bounds after some turns, a `return`
+    out of a loop, contracts, amounts, structs, and texts between them."""
+
+    def __init__(self, gen):
+        self.gen = gen
+        self.rng = gen.rng
+        self.quick = []  # (name, count of int parameters, "int", "bool", or "float")
+        self.names = 0
+        self.reset([])
+
+    def reset(self, ints):
+        self.ints = list(ints)  # readable
+        self.free = []  # those that may be written
+        self.closures = []
+        self.own = set()  # declared in the innermost scope
+        self.inside = False  # a quick function or a closure: no arrays there
+        self.loops = 0
+        self.depth = 0
+
+    def pick(self, options):
+        return self.rng.choice(options)
+
+    def chance(self, p):
+        return self.rng.random() < p
+
+    def name(self, stem):
+        self.names += 1
+        return f"{stem}{self.names}"
+
+    def int(self, depth=0):
+        """An expression for an `int`, which rarely overflows."""
+        roll = self.rng.random()
+        if depth > 2 or roll < 0.35:
+            return self.pick(self.ints) if self.ints and self.chance(0.75) else self.gen.number()
+        a, b = self.int(depth + 1), self.int(depth + 1)
+        if roll < 0.6:
+            return f"({a} {self.pick('+-+-*')} {b})"
+        if roll < 0.68:
+            return f"({a} {self.pick('%/%')} {self.pick(['2', '3', '8', '64', '1009', '(-3)', '(abs(' + b + ') + 1)'])})"
+        if roll < 0.74:
+            return self.pick([f"min({a}, {b})", f"max({a}, {b})", f"abs({a})", f"(-{a})"])
+        if roll < 0.82:
+            return f"(if {self.bool(depth + 1)} {{ {a} }} else {{ {b} }})"
+        if roll < 0.87 and self.quick:
+            return self.call("int", depth) or a
+        if roll < 0.9 and self.closures:
+            return f"{self.pick(self.closures)}({a})"
+        if self.inside:
+            return a
+        return self.pick(
+            [
+                f"xs[wrap({a}, 6)]",
+                f"xs[wrap({a}, 6)]",
+                f"grid[wrap({a}, 2)][wrap({b}, 3)]",
+                f"seen.get({a}).unwrap_or({self.plain()})",
+                f"seen.get({a}).unwrap_or(0)",
+                f'names.get("k{{{self.plain()}}}").unwrap_or(1)',
+                f"names.get(word).unwrap_or({self.pick(['0', self.plain()])})",
+                "(if names.has(word) { 1 } else { 0 })",
+                "len(text)",
+                "pair.0",
+                "spot.size",
+            ]
+        )
+
+    def plain(self):
+        """A number whose text has no braces."""
+        return self.pick(self.ints) if self.ints else "7"
+
+    def call(self, gives, depth):
+        found = [q for q in self.quick if q[2] == gives]
+        if not found:
+            return None
+        name, count, _ = self.pick(found)
+        args = [self.int(depth + 1) for _ in range(count)]
+        if name.startswith("deep"):
+            most = [3, 5, 8] if name.startswith("deeper") else [5, 30, 80]
+            args[0] = f"wrap({args[0]}, {self.pick(most)})"
+        return f"{name}({', '.join(args)})"
+
+    def bool(self, depth=0):
+        roll = self.rng.random()
+        a, b = self.int(depth + 1), self.int(depth + 1)
+        if roll < 0.6 or depth > 2:
+            return f"{a} {self.pick(['<', '<=', '>', '>=', '==', '!='])} {b}"
+        if roll < 0.75:
+            return f"({self.bool(depth + 1)} {self.pick(['&&', '||'])} {self.bool(depth + 1)})"
+        if roll < 0.8:
+            return f"!({self.bool(depth + 1)})"
+        if roll < 0.87:
+            return self.call("bool", depth) or "true"
+        if self.inside:
+            return f"{a} < 40"
+        return self.pick(
+            ["ok", "ok", f"some.has({a})", f"seen.has({a})", 'text < "m"', "f < 9.5", "g >= f"]
+        )
+
+    def float(self):
+        call = self.call("float", 1)
+        return self.pick(["f", "g", "1.5", "0.1", f"to_float({self.int(2)})", "f * 0.5", "g - f", call or "2.0"])
+
+    def bounded(self, text):
+        """A number that stays small, or in some programs one that does not."""
+        if self.gen.risky and self.chance(0.1):
+            return text
+        return f"({text}) % {self.pick(['97', '1009', '10007', '1000003'])}"
+
+    def body(self, size, own=(), least=1):
+        """Statements, in a scope of their own, where `own` are declared."""
+        ints, free, closures = list(self.ints), list(self.free), list(self.closures)
+        outer, self.own = self.own, set(own)
+        self.depth += 1
+        out = []
+        for _ in range(self.rng.randint(least, least + size - 1)):
+            out += self.statement(size)
+        self.depth -= 1
+        self.ints, self.free, self.closures, self.own = ints, free, closures, outer
+        return out
+
+    def let(self):
+        text = self.int()
+        # Some shadow another.
+        name = self.name("n")
+        old = [n for n in self.ints if n not in self.own and re.fullmatch(r"\w+", n)]
+        if old and self.chance(0.2):
+            name = self.pick(old)
+        self.own.add(name)
+        mut = self.chance(0.6)
+        self.ints.append(name)
+        if mut and name not in self.free:
+            self.free.append(name)
+        elif not mut:
+            self.free = [free for free in self.free if free != name]
+        return [Stmt(f"{'mut ' if mut else ''}{name} := {self.bounded(text)}")]
+
+    def loop(self, size):
+        i, x = self.name("i"), self.name("x")
+        self.loops += 1
+        turns = self.rng.randint(0, 5)
+        roll = self.rng.random()
+        ints, free = list(self.ints), list(self.free)
+        before, after = [], []
+        if roll < 0.35 or self.inside and roll < 0.7:
+            head = f"for {i} in {self.pick(['0', '(-2)', '1'])}{self.pick(['..', '..='])}{turns}"
+            self.ints.append(i)
+        elif roll < 0.5 or self.inside:
+            before = [Stmt(f"mut {i} := 0")]
+            head = f"while {i} < {turns}" + (f" && {self.bool(2)}" if self.chance(0.4) else "")
+            self.ints.append(i)
+            after = [Stmt(f"{i} = {i} + 1")]
+        elif roll < 0.6:
+            head = f"repeat {turns}"
+        elif roll < 0.8:
+            head = self.pick([f"for {x} in &xs", f"for {i}, {x} in &xs", f"for {x} in clone(xs)"])
+            self.ints += [x if x + " " not in head + " " or "&" not in head else f"clone({x})"]
+            self.ints += [i] if f"{i}," in head else []
+        elif roll < 0.9:
+            inner = Stmt(f"{x} = {self.bounded(f'{x} + 1')}")
+            self.loops -= 1
+            return [Stmt(f"for {x} in &mut xs {{", [inner], "}")]
+        else:
+            head = self.pick([f"for {i} in clone(some)", f"for {i}, _ in clone(seen)"])
+            self.ints.append(i)
+        held = self.free
+        # First, so that no `continue` passes the step of a `while`.
+        body = after + self.body(max(size - 1, 1), (i, x))
+        self.free = held
+        self.loops -= 1
+        self.ints, self.free = ints, free
+        return [*before, Stmt(head + " {", body, "}")]
+
+    def statement(self, size):
+        rng, roll = self.rng, self.rng.random()
+        if roll < 0.18 or not self.free:
+            return self.let()
+        n = self.pick(self.free)
+        if roll < 0.42:
+            return [Stmt(f"{n} = {self.bounded(self.int())}")]
+        if roll < 0.6 and size > 1:
+            parts = [f"if {self.bool()} {{", self.body(size - 1)]
+            if self.chance(0.5):
+                parts += ["} else {", self.body(size - 1)]
+            return [Stmt(*parts, "}")]
+        if roll < 0.7 and size > 1 and self.loops < 2:
+            return self.loop(size)
+        if roll < 0.75 and self.loops:
+            return [Stmt(f"if {self.bool(1)} {{", [Stmt(self.pick(["break", "continue"]))], "}")]
+        if roll < 0.77:
+            return [Stmt(f"if {self.bool(1)} {{", [Stmt(f"return {self.answer()}")], "}")]
+        if self.inside:
+            return [Stmt(f"{n} = {self.bounded(self.int())}")]
+        a, b = self.int(1), self.bounded(self.int(1))
+        if self.chance(0.12) and self.depth < 3:
+            name, taken = self.name("add"), self.name("y")
+            ints, free, inside = self.ints, self.free, self.inside
+            self.ints, self.free, self.inside = [*ints, taken], [], True
+            self.ints = [n for n in self.ints if not n.startswith("clone")]
+            text = self.pick([self.int(1), self.bounded(self.int(1))])
+            self.ints, self.free, self.inside = ints, free, inside
+            self.closures.append(name)
+            return [Stmt(f"{name} := fn({taken}: int) -> int {{ {tail(text)} }}")]
+        key = self.pick([f"wrap({a}, 30)", self.gen.number(), n, a])
+        words = [
+            [f"seen.insert({key}, {b})", f"seen.insert({key}, {n})"],
+            [f"some.insert({key})", "some.insert(n)"],
+            [f"names.insert(word, {b})", f"names.insert(word, names.get(word).unwrap_or(0) + 1)"],
+            ['word = "k{wrap(%s, 9)}"' % self.plain()],
+            [f'notes.insert(wrap({a}, 9), "n{{{n}}}")', f"notes.insert({key}, clone(word))"],
+            [f'echo(notes.get({n}).unwrap_or("none"))'],
+        ]
+        if self.chance(0.5):
+            return [Stmt(self.pick(self.pick(words)))]
+        others = [
+            [f"xs[wrap({a}, 6)] = {b}"],
+            [f"xs[wrap({a}, 6)] = {b}"],
+            [f"xs[wrap({a}, 6)] = xs[wrap({b}, 6)]"],
+            [f"grid[wrap({a}, 2)][wrap({b}, 3)] = {b}"],
+            [f"if len(xs) < 40 {{\n        push(&mut xs, {b})\n    }}"],
+            [f"if len(xs) > 6 {{\n        echo(pop(&mut xs))\n    }}"],
+            [f"seen.insert(wrap({a}, 30), {b})", f"seen.remove({a})"],
+            [f"some.insert(wrap({a}, 30))", f"some.remove({a})"],
+            [f'names.insert("k{{wrap({self.plain()}, 9)}}", {b})'],
+            [f'if len(text) < 200 {{\n        text = text + "{{{n}}},{{ok}}"\n    }}', 'text = "a{f}"'],
+            [f"f = {self.float()}", f"g = {self.float()} + 0.25"],
+            [f"ok = {self.bool()}"],
+            [f"pair.0 = {b}", f"spot.size = {b}"],
+            [f"cost = cost + cost", f'cost = money({self.pick(["1d", "2.50d"])}, "EUR") + cost'],
+            [f"loan := &mut xs\n    loan[wrap({a}, 6)] = {b}"],
+            [self.call("int", 1) or "abs(n)"],
+            [f"echo({a})", 'echo("{%s} {f}")' % n],
+            [f"spare: [int] := map(&xs, fn(e: int) -> int {{ e % 9 }})\n    {n} = fold(&spare, 0, fn(s: int, e: int) -> int {{ s + e }})"],
+            [f"sort_by(&mut xs, fn(a, b) {{ a {self.pick('<>')} b }})"],
+        ]
+        return [Stmt(self.pick(self.pick(others)))]
+
+    def answer(self):
+        if self.gives == "bool":
+            return self.bool(1)
+        if self.gives == "float":
+            return f"to_float({self.bounded(self.int(1))}) * 0.5"
+        return self.bounded(self.int(1))
+
+    def quick_function(self):
+        """A function over plain values, some of which call themselves."""
+        self.reset([])
+        deep = self.chance(0.4)
+        self.gives = "int" if deep else self.pick(["int", "int", "bool", "float"])
+        # One that calls itself once may go far down.
+        times = self.rng.randint(1, 2)
+        name = self.name(["", "deep", "deeper"][times] if deep else "quick")
+        params = [f"p{i}" for i in range(self.rng.randint(1, 3))]
+        self.reset(params)
+        self.inside = True
+        body = []
+        if deep:
+            body.append(Stmt("if p0 < 1 {", [Stmt(f"return {self.answer()}")], "}"))
+        body += self.body(3)
+        rest = ", ".join(["", *(self.int(1) for _ in params[1:])])
+        if deep:
+            calls = [f"{name}(p0 - {k}{rest})" for k in range(1, times + 1)]
+            body.append(Stmt(f"return ({' + '.join(calls)} + {self.int(1)}) % 10007"))
+        else:
+            body.append(Stmt(f"return {self.answer()}"))
+        self.quick.append((name, len(params), self.gives))
+        head = f"{name}({', '.join(p + ': int' for p in params)}) -> {self.gives}"
+        rule = self.pick(["", "", "", " requires p0 < 1000000000000", " ensures result == result"])
+        return Stmt(f"{head}{rule} {{", body, "}")
+
+    def function(self):
+        self.gives = "int"
+        self.reset(["k"])
+        name = self.name("busy")
+        numbers = ", ".join(self.gen.number() for _ in range(6))
+        body = [
+            Stmt(line)
+            for line in [
+                "mut n := k",
+                f"mut m := {self.gen.number()}",
+                "mut f := 0.5",
+                "mut g := 1.25",
+                "mut ok := k > 2",
+                f"mut own: [int] := [{numbers}]",
+                "mut grid: [[int]] := [[1, 2, 3], [4, 5, 6]]",
+                "mut seen: Map[int, int] := {1: 2, 5: 7}",
+                'mut names: Map[string, int] := {"k1": 3}',
+                'mut word := "k1"',
+                'mut notes: Map[int, string] := {1: "one"}',
+                "mut some: Set[int] := {1, 2, 3}",
+                'mut text := "t"',
+                "mut pair := (1, 2)",
+                "mut spot := Spot(size: 3)",
+                'mut cost := money(1.10d, "EUR")',
+            ]
+        ]
+        self.free = ["n", "m"]
+        self.ints = ["n", "m", "k"]
+        turns = self.pick([5, 45, 60, 130])
+        limit = None
+        if self.gen.risky and self.chance(0.6):
+            # An error after some turns.
+            limit = self.rng.randint(1, turns)
+            body.append(Stmt(f"mut near := {(1 << 63) - 1 - limit}"))
+        self.loops = 1
+        ints = list(self.ints)
+        self.ints.append("i")
+        inner = self.body(3, ("i",), 4)
+        if limit is not None:
+            line = self.pick(["near = near + 1", f"n = n + xs[i - {turns - limit}]", f"n = n / ({limit} - i)"])
+            inner.insert(self.rng.randint(0, len(inner)), Stmt(line))
+        self.loops = 0
+        self.ints = ints
+        body.append(Stmt(f"for i in 0..{turns} {{", inner, "}"))
+        for line in ["n + m", "f", "g", "ok", "own", "grid", "seen", "names", "some", "text", "notes", "pair", "cost"]:
+            body.append(Stmt(f"echo({line})"))
+        body.append(Stmt("return (n + spot.size) % 10007"))
+        return name, Stmt(f"{name}(xs: &mut [int], k: int) -> int {{", body, "}")
+
+    def add(self, items):
+        """Put functions into `items`, and give the statements that call them."""
+        items.append(Stmt("struct Spot {", [Stmt("size: int")], "}"))
+        for _ in range(self.rng.randint(1, 4)):
+            items.append(self.quick_function())
+        out = [Stmt("mut numbers: [int] := [3, 1, 2, 9, 5, 4, 7]")]
+        for _ in range(self.rng.randint(1, 2)):
+            name, function = self.function()
+            items.append(function)
+            out.append(Stmt(f"echo({name}(&mut numbers, {self.gen.number()}))"))
+        out.append(Stmt("echo(numbers)"))
+        return out
 
 
 def tail(text):
