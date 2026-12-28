@@ -5994,3 +5994,23 @@ Hello from SARFAR
 `--sandbox=required` runs nothing where the system does not have all of what the run needs (`SFR-E0132`), and only then does the audit log say that it had. `on`, the default under `--strict`, takes what there is, and says on standard error what is missing: an old kernel, or a container that does not allow it. On macOS and Windows there is nothing of it. A plain `sarfar run` has no sandbox unless `--sandbox=on` asks for one.
 
 What the kernel refuses, on which version, and what it does not (it knows a database's port and not its address, it is not around the check of the program, and it does not hide that a file exists) is in [docs/security.md](security.md#the-sandbox-v088).
+
+### Statements checked against the database
+
+New in v0.91. The checker knows no table, so a query for a column that is not there passes `sarfar check` and fails when it runs. `sarfar db check` asks the database before. It has PostgreSQL read and describe every statement of the program, also in functions that nothing calls, and compares the answer with the program's types. Nothing of the program runs, and no statement is executed.
+
+[`examples/errors/stale-columns.sfr`](../examples/errors/stale-columns.sfr) has mistakes about the tables of the warehouse. This is one of them:
+
+```text
+$ sarfar db check examples/errors/stale-columns.sfr --allow-db-read 'shop=postgres://clerk@localhost/shop?password_file=clerk.pw' 2>&1 | tail -9
+error[SFR-E0133]: the database `shop` does not take this statement: SQLSTATE 42703: column "stok" does not exist
+  --> examples/errors/stale-columns.sfr:27:46
+   |
+27 |     return db_query_optional("shop", "select stok from products where name = $1", name)
+   |                                              ^^^^
+   |
+   = suggested fix: The database says: Perhaps you meant to reference the column "products.stock".
+   = docs: docs/diagnostics.md#sfr-e0133
+```
+
+The others are a `decimal` field for a `bigint` column, a text sent where a date is compared, and a warning for a column that may be `NULL`. Each names the line to write, and `--structs` prints for every query the struct that takes its rows. The exit code is 0 when all fit, 1 when one does not, and 3 when the database could not be asked, which says nothing about the program. More in [docs/databases.md](databases.md#checking-the-statements-before-the-program-runs-v091).

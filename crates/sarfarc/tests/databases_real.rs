@@ -1058,6 +1058,14 @@ fn the_example_and_the_card_of_the_docs_fit() {
             }
         }
     }
+    // The broken example says what the docs say it does.
+    let file = "examples/errors/stale-columns.sfr";
+    let report = check_databases(file, &read(file), &options);
+    assert_eq!(report.exit_code(), 1);
+    let told = render_human(&report.diagnostics);
+    assert!(docs.contains(&told), "{told}");
+    let row = report.statements[0].row.as_deref().unwrap();
+    assert!(docs.contains(row), "{row}");
     // Rights are not asked for: they are met when a statement runs.
     real.admin(&[
         "drop role if exists no_rights",

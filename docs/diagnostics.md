@@ -24,7 +24,7 @@ error[SFR-E0006]: undefined name `nope`
 | 0 | Success. `run` produced program output. `check` found nothing. `fmt --check` was already canonical. |
 | 1 | One or more diagnostics, a failed test under `sarfar test`, or `fmt --check` would rewrite the file. |
 | 2 | Usage error, or a command that is not implemented in v0.24 (`build`). Since v0.80 also a `--hard-memory` below 128M, a `--hard-*` value that is not a size or a whole number of seconds above 0, and `__worker`, the argument `sarfar` starts its own worker processes with, given by hand with limits that are not the command's own. Since v0.47 also an argument that is not valid UTF-8 where no path is expected: a command, an option or its value (`--filter`, `--skip`, `--output`, `--timeout-steps`, and since v0.79 `--max-steps`, `--max-memory`, `--max-output`, `--audit`, `--audit-max-records`, and `--audit-max-bytes`), or a program argument after `--`. Since v0.59 also `run`, `check`, or `test` without a file outside a package, as before, and `sarfar lock` outside a package or with an argument. |
-| 3 | The CLI could not read or write a path (`SFR-E0024`), or could not write its standard output for another reason than a closed pipe, a full disk for example (v0.80), or `sarfar new` found an existing directory. Since v0.47 also a path argument that is not valid UTF-8. |
+| 3 | `sarfar db check` (v0.91): a statement was not checked because the database could not be asked (`SFR-E0137`), whatever else was found. Elsewhere: the CLI could not read or write a path (`SFR-E0024`), or could not write its standard output for another reason than a closed pipe, a full disk for example (v0.80), or `sarfar new` found an existing directory. Since v0.47 also a path argument that is not valid UTF-8. |
 | 4 | `sarfar call` (v0.78): the function returned the `Err` of its `Result`. The result is printed; it is an answer, not a fault. `sarfar audit verify` (v0.82): the log's hash chain holds, and the log is incomplete (`audit.md`). |
 | 5 | `sarfar call`: the call was refused for what the caller passed, `SFR-E0121` or `SFR-E0122`. Nothing of the function ran. |
 | 6 | The worker process that did the command's work was stopped by a hard limit (`SFR-E0112`) or ended abnormally (`SFR-E0113`), v0.80. Only a command that has a worker gives it: one with `--strict` or a `--hard-*` flag. Nothing the worker had found is reported. A command with a worker that ended by itself gives the worker's own code, 0 to 5, 7, or 8. |
@@ -66,7 +66,7 @@ error[SFR-E0006]: undefined name `nope`
 | `ok` | `true` only when `diagnostics` is empty. |
 | `stdout` | Program output. Empty for `check`, and empty for `run` when the program never started. On a runtime error, bytes already written by `echo` are kept. |
 | `id` | Stable code from the registry below. |
-| `severity` | `error` or `warning`. v0.1 emits `error` only. |
+| `severity` | `error` or `warning`. Only `sarfar db check` gives warnings (v0.91): `SFR-E0135`, and one case of `SFR-E0137`. A warning does not change `ok` or the exit code. |
 | `category` | `lex`, `parse`, `name`, `type`, `assignment`, `structure`, `runtime`, `io`, `ownership`, (v0.52) `capability`, (v0.59) `package`, (v0.74) `contract`, (v0.76) `secret`, (v0.78) `call`: a call of an entry refused for what the caller passed, (v0.79) `limit` and `audit`, (v0.80) `internal` (`SFR-E0113` only: the worker process ended abnormally), (v0.86) `database`, or (v0.87) `approval`. |
 | `message` | One sentence a person or an agent can show. |
 | `file` | Path as passed to the CLI, or the `path` argument of a `sarfar mcp` tool (`<source>` without one). An imported file's resolved path. |
@@ -915,7 +915,7 @@ Category `database`, v0.86, before the program runs. Either a value that goes to
 - a row is read into a struct whose fields are such types, `money`, or `money[EUR]`, plain, in an `Option`, or in a `secret`; or into one such value, which cannot be `money`, since an amount and its currency are two columns;
 - two fields would read one column: a field `price: money` reads `price_amount` and `price_currency`, so no other field has these names.
 
-A `secret` after the SQL is `SFR-E0117`. A result whose type nothing names is `SFR-E0048`. That the columns of the query match the fields is known only by the database: a mismatch is an `Err` when the program runs, and names the column, its type, and the type wanted.
+A `secret` after the SQL is `SFR-E0117`. A result whose type nothing names is `SFR-E0048`. That the columns of the query match the fields is known only by the database: `sarfar db check` asks it (`SFR-E0134`), and in a run a mismatch is an `Err` that names the column, its type, and the type wanted.
 
 <a id="sfr-e0126"></a>
 ### SFR-E0126 — a test reached a database that is not granted
@@ -961,6 +961,69 @@ While it runs: the text has more than 500 characters, or the whole request more 
 ### SFR-E0132 — the sandbox that is required is not there
 
 Category `capability`, v0.88, before the program starts. The command was given `--sandbox=required`, and this system cannot keep the program to its grants in every way this run would need: the message says what is missing. On macOS, Windows, and a processor other than x86-64 and ARM64 all of it is. On Linux it is a part the kernel is too old for, one that was switched off (Landlock has to be in the list `/sys/kernel/security/lsm`), or one that a container refuses. Nothing of the program ran, and no audit log was begun (but where the kernel said it had a part and then refused it: that log ends with this id); `sarfar serve` and `sarfar mcp` do not start. Run it where the kernel has it, or take what there is with `--sandbox=on`, which says what is missing and runs. What the sandbox keeps from a program is in `security.md`, "The sandbox".
+
+<a id="sfr-e0133"></a>
+### SFR-E0133 — the database does not take the statement
+
+Category `database`, v0.91, from `sarfar db check` ([databases.md](databases.md), "Checking the statements before the program runs"). The database was given the statement to read, not to run, and refused it. The message has the `SQLSTATE` and the server's words:
+
+- a name that is not there (`42703` a column, `42P01` a table, `42883` a function), or a syntax error (`42601`). The place is the word in the SQL, inside the literal, and the end of the literal where the statement stops too early. The fix is the server's own proposal where it has one, `Perhaps you meant to reference the column "products.stock".`;
+- a value of another type than the statement takes. The place is the value, `expected_type` is the type to pass, and the message names the type of the database. The fix is to pass that type or to convert in the SQL, `$1::date`. A type that no value of SARFAR is sent as, such as an enum of the database or `uuid`, takes a `string` and the conversion, `$1::order_status`. Only a value that is refused by itself is reported: an `int` that is compared with a `numeric` is none.
+
+When a value is wrong, the rows of the statement are checked as well, as they are once it is put right.
+
+<a id="sfr-e0134"></a>
+### SFR-E0134 — the rows of the statement do not fit
+
+Category `database`, v0.91, from `sarfar db check`. The database described the rows of the statement, and the program would get an `Err` for them, in the words of the message. One diagnostic for each problem, up to 20 for a statement, at the literal of the SQL:
+
+- a column is of a type its field does not read. `expected_type` is the field's, `actual_type` the column's. The fix is the field to declare, `stock: int`, with an `Option` where the table allows `NULL`, or the conversion in the query, `made_at::date as made_at`;
+- a field has no column, a column has no field, or two columns have one name;
+- the type is one value, and the query gives another number of columns: the fix is a struct for them;
+- a query returns no rows, such as an `insert` without `returning`, or `db_execute` gets a statement that returns some.
+
+<a id="sfr-e0135"></a>
+### SFR-E0135 — a column that may be NULL is read into no `Option`
+
+Category `database`, v0.91, from `sarfar db check`, and a **warning**: `ok` can be `true` with it. The column comes from a table that allows `NULL` in it, and the field, or the one value, is not an `Option`: one row with `NULL` would be an `Err` for the whole query. Whether the query can return such a row the catalogue does not say, so it may be nothing: a `where` can leave those rows out. Declare an `Option`, or leave them out. That there is no warning proves nothing: of a value the query computes, a column of a view, and the far side of an outer join the catalogue does not say it.
+
+<a id="sfr-e0136"></a>
+### SFR-E0136 — a statement writes in a file that only reads
+
+Category `database`, v0.91, from `sarfar db check`. The file declares `@allow(db_read: "shop")`, and the database, while it read the statement, locked a table to change it (`with x as (insert ...) select ...`), or to lock rows of it (`for update`). In a program that declares only `db_read` every transaction is `READ ONLY`, and the statement fails with `SQLSTATE 25006`. In an imported file, where the file you run declares `db_write`, it would run, and the declaration tells a reader something wrong. Declare `db_write`, or leave the change out. What a function changes that the statement calls is not known. A statement that begins with `insert`, `update`, `delete`, or `merge` is `SFR-E0075` without a database.
+
+<a id="sfr-e0137"></a>
+### SFR-E0137 — the database could not be asked
+
+Category `database`, v0.91, from `sarfar db check`, which then ends with exit code 3. There was no connection, the server refused the user, did not answer in time (`--db-seconds`), or does not speak the protocol; or it could not read one statement now, for want of memory for example. The message says how many statements were not checked; those before it were, and their findings hold. It says nothing about the program. Of what the server says when a session does not start only the `SQLSTATE` is shown: its text names the user and the database. As a warning: the statements were checked, and the catalogue refused to answer, so nothing is said of `NULL` and of what the statements change.
+
+## `sarfar db check` report
+
+`sarfar db check <file> --output json` prints one object: `ok`, `diagnostics` in the shape above, `capabilities` as `sarfar check` lists them, and `statements`, one entry for every statement of the program in the order of the source, empty when the program does not check. `status` is `fits`, `does_not_fit`, or `not_checked`. `values` has the SARFAR type of each value; `columns` is `null` for a statement without rows, and in a column `may_be_null` is there only when its table allows `NULL`; `changes` names the tables the statement changes or locks rows of; `row` is a struct that takes the rows. `values`, `changes`, and `row` are left out when there is nothing to say. A report lists at most 20,000 columns and 100 diagnostics.
+
+```json
+{
+  "ok": false,
+  "diagnostics": ["..."],
+  "statements": [
+    {
+      "database": "shop",
+      "builtin": "db_query",
+      "sql": "select id, stock, note from products where stock = 0",
+      "file": "examples/errors/stale-columns.sfr",
+      "span": { "start": { "line": 17, "column": 29 }, "end": { "line": 17, "column": 83 } },
+      "function": "empty_shelves",
+      "status": "does_not_fit",
+      "columns": [
+        { "name": "id", "type": "bigint" },
+        { "name": "stock", "type": "bigint" },
+        { "name": "note", "type": "text", "may_be_null": true }
+      ],
+      "row": "struct Shelf {\n    id: int,\n    stock: int,\n    note: Option[string]\n}"
+    }
+  ]
+}
+```
 
 ## `sarfar test` report
 

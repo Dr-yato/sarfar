@@ -1,0 +1,28 @@
+// `sarfar check` finds nothing here, and every one of these queries fails
+// when it runs: what is wrong is known only by the database, here with the
+// tables of examples/data/warehouse.sql. `sarfar db check` asks it:
+//
+//   sarfar db check examples/errors/stale-columns.sfr \
+//       --allow-db-read 'shop=postgres://USER@localhost/shop?password_file=FILE'
+@allow(db_read: "shop")
+
+struct Shelf {
+    id: int,
+    stock: decimal,
+    note: string
+}
+
+@entry
+empty_shelves() -> Result[[Shelf], string] {
+    return db_query("shop", "select id, stock, note from products where stock = 0")
+}
+
+@entry
+names_since(day: string) -> Result[[string], string] {
+    return db_query("shop", "select name from products where since >= $1", day)
+}
+
+@entry
+stock_of(name: string) -> Result[Option[int], string] {
+    return db_query_optional("shop", "select stok from products where name = $1", name)
+}

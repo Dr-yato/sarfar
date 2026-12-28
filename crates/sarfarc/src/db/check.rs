@@ -398,7 +398,7 @@ impl Check<'_> {
                         call.at,
                         format!(
                             "the database `{name}` cannot be asked any more, so {rest}: {}",
-                            described(failure)
+                            ended(failure)
                         ),
                         again,
                     ));
@@ -449,8 +449,8 @@ impl Check<'_> {
                     // The server gave up, as it was told to, after the time
                     // one statement has: the next would wait as long.
                     return Err(Failure::Lost(format!(
-                        "it did not read the statement within its time (`--db-seconds`), perhaps because somebody holds a lock on a table: SQLSTATE {}: {}",
-                        refusal.code, refusal.message
+                        "it did not read the statement within its time (`--db-seconds`), perhaps because somebody holds a lock on a table (SQLSTATE {})",
+                        refusal.code
                     )));
                 }
                 let blamed = if refusal.code.starts_with("42") && !ids.is_empty() {
@@ -992,7 +992,7 @@ fn described(failure: Failure) -> String {
 /// this prints: its code alone is told.
 fn not_opened(failure: Failure) -> String {
     let why = described(failure);
-    let Some(code) = why.strip_prefix("SQLSTATE ").and_then(|rest| rest.get(..5)) else {
+    let Some(code) = code_of(&why) else {
         return why;
     };
     let what = match code {
@@ -1004,6 +1004,22 @@ fn not_opened(failure: Failure) -> String {
         _ => "the server did not start a session; its log says why",
     };
     format!("SQLSTATE {code}: {what}")
+}
+
+/// Why a session ended that had started. Its server may be a pooler that
+/// logs in at the first statement, and says then whom it did not take.
+fn ended(failure: Failure) -> String {
+    let lost = matches!(failure, Failure::Lost(_));
+    let why = described(failure);
+    match code_of(&why).filter(|_| lost) {
+        Some(code) => format!("SQLSTATE {code}: the server ended the session; its log says why"),
+        None => why,
+    }
+}
+
+/// The code in the words of an error that ended a session.
+fn code_of(why: &str) -> Option<&str> {
+    why.strip_prefix("SQLSTATE ").and_then(|rest| rest.get(..5))
 }
 
 fn names_of(columns: &[Column]) -> String {

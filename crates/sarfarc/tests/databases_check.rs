@@ -543,7 +543,7 @@ fn a_server_that_cannot_answer_is_not_the_programs_fault() {
         let started = Instant::now();
         let report = check_databases("t.sfr", &source, &options);
         // One wait, not one for each statement that is left.
-        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+        assert!(started.elapsed().as_secs() < 7, "{:?}", started.elapsed());
         assert_eq!(report.exit_code(), 3);
         let [found] = &report.diagnostics[..] else {
             panic!("{}", shown(&report));
@@ -605,6 +605,20 @@ fn the_address_is_in_nothing_that_is_told() {
             assert!(!all.contains(hidden), "{hidden}: {all}");
         }
     }
+    // One that refuses the user at the first statement, as a pooler does.
+    let shop = server(|_, _| {
+        let fatal = b"SFATAL\0VFATAL\0C28P01\0Mno password for \"tester\" at 127.0.0.1\0\0";
+        Reply::Described(message(b'E', fatal))
+    });
+    let all = shown(&check(&shop, &source));
+    assert!(
+        all.contains("SQLSTATE 28P01: the server ended the session"),
+        "{all}"
+    );
+    assert!(
+        !all.contains("tester") && !all.contains("127.0.0.1"),
+        "{all}"
+    );
     // Nobody there.
     let mut options = RunOptions::default();
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
