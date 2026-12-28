@@ -464,3 +464,252 @@ fn mcp_gives_no_program_a_database() {
     assert!(of(4).contains("SFR-E0126"), "{}", of(4));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A server that has the table of [`SHOP`], where `amount` is a text and
+/// `since` may be `NULL`, and the answers of its catalogue.
+fn described_shop() -> Server {
+    server(|sql, _| {
+        if sql.contains("pg_locks") {
+            Reply::Rows(vec![("t", TEXT), ("w", TEXT)], vec![])
+        } else if sql.contains("pg_attribute") {
+            let null = cells(&["1", "items", "since"]);
+            Reply::Rows(vec![("at", TEXT), ("t", TEXT), ("c", TEXT)], vec![null])
+        } else if sql.starts_with("select") {
+            let columns = pg::columns_from(
+                16_400,
+                &[
+                    ("since", DATE, 4),
+                    ("id", INT4, 1),
+                    ("name", TEXT, 2),
+                    ("price_amount", TEXT, 0),
+                    ("price_currency", TEXT, 0),
+                ],
+            );
+            let parameters = [&[0, 1][..], &20u32.to_be_bytes()].concat();
+            Reply::Described(
+                [
+                    pg::message(b'1', b""),
+                    pg::message(b't', &parameters),
+                    columns,
+                ]
+                .concat(),
+            )
+        } else {
+            Reply::Done("UPDATE 0")
+        }
+    })
+}
+
+#[test]
+fn db_check_tells_people_and_programs_and_runs_nothing() {
+    let dir = temp_dir("check");
+    fs::write(dir.join("shop.sfr"), SHOP).unwrap();
+    let shop = described_shop();
+    let grant = shop.grant();
+    for more in [&[][..], &["--strict"], &["--hard-seconds", "30"]] {
+        let mut args = vec!["db", "check", "shop.sfr", "--allow-db-read", &grant];
+        args.extend(more);
+        let (code, stdout, stderr) = ended(&dir, &args);
+        assert_eq!(code, 1, "{more:?}: {stdout}{stderr}");
+        assert!(
+            stdout.contains("database shop: ") && stdout.contains("none executed: "),
+            "{stdout}"
+        );
+        assert!(stdout.ends_with("\n1 warning\n"), "{stdout}");
+        assert!(
+            stderr.contains("error[SFR-E0134]: the column `price_amount` is of the type text"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("= suggested fix: Have the query convert it, `price_amount::numeric as price_amount`."),
+            "{stderr}"
+        );
+        assert!(stderr.contains("warning[SFR-E0135]: the column `since` may be NULL"));
+
+        args.extend(["--output", "json"]);
+        let (code, stdout, stderr) = ended(&dir, &args);
+        assert_eq!((code, stderr.as_str()), (1, ""));
+        let report: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(report["ok"], false);
+        let first = &report["statements"][0];
+        assert_eq!(first["function"], "items");
+        assert_eq!(first["status"], "does_not_fit");
+        assert_eq!(first["values"], json!(["int"]));
+        assert_eq!(first["columns"][0]["may_be_null"], true);
+        for hidden in ["tester", "127.0.0.1", "shop_db", &shop.port.to_string()] {
+            assert!(!format!("{stdout}{stderr}").contains(hidden), "{hidden}");
+        }
+    }
+    let args = [
+        "db",
+        "check",
+        "shop.sfr",
+        "--structs",
+        "--allow-db-write",
+        &grant,
+    ];
+    let (_, stdout, _) = ended(&dir, &args);
+    assert!(
+        stdout.starts_with("// shop.sfr:12:29: `db_query` in `items`\nstruct Item {\n    since: Option[date],\n    id: int,\n"),
+        "{stdout}"
+    );
+    // Nothing of the program was bound, begun to write, or committed.
+    for line in shop.log() {
+        assert!(
+            !line.contains("from items") && !line.contains("update") && line != "commit",
+            "{line}"
+        );
+        assert!(!line.starts_with("begin") || line.contains(" read only;"));
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn db_check_says_why_it_was_not_made() {
+    let dir = temp_dir("unmade");
+    fs::write(dir.join("shop.sfr"), SHOP).unwrap();
+    fs::write(dir.join("none.sfr"), "main {\n}\n").unwrap();
+    let good = "shop=postgres://tester@localhost/shop";
+    for (args, says) in [
+        (&["db"][..], "missing `sarfar db` command"),
+        (
+            &["db", "shop=postgres://tester:hunter2-x@h/d"],
+            "unknown `sarfar db` command",
+        ),
+        (&["db", "check"], "missing file"),
+        (
+            &[
+                "db",
+                "check",
+                "shop.sfr",
+                "shop=postgres://tester:hunter2-x@h/d",
+            ],
+            "unexpected argument after the file",
+        ),
+        (
+            &[
+                "db",
+                "check",
+                "shop.sfr",
+                "--allow-db-read",
+                "shop=postgres://tester:hunter2-x@localhost/d",
+            ],
+            "holds a password",
+        ),
+        (
+            &[
+                "db",
+                "check",
+                "shop.sfr",
+                "--allow-db=shop=postgres://tester:hunter2-x@localhost/d",
+            ],
+            "unknown option `--allow-db`",
+        ),
+        (
+            &[
+                "db",
+                "check",
+                "shop.sfr",
+                "--allow-db-read",
+                good,
+                "--allow-db-write",
+                good,
+            ],
+            "twice",
+        ),
+        (
+            &[
+                "db",
+                "check",
+                "shop.sfr",
+                "--allow-db-read",
+                "shop=postgres://tester@db.example/shop",
+            ],
+            "--db-plain-host db.example",
+        ),
+        (
+            &["db", "check", "shop.sfr", "--audit", "x"],
+            "unknown option `--audit`",
+        ),
+    ] {
+        let (code, stdout, stderr) = ended(&dir, args);
+        assert_eq!((code, stdout.as_str()), (2, ""), "{args:?}: {stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+        assert!(!stderr.contains("hunter2"), "{stderr}");
+    }
+    let (code, _, stderr) = ended(&dir, &["db", "check", "shop.sfr"]);
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("SFR-E0076") && stderr.contains("--allow-db-read shop="),
+        "{stderr}"
+    );
+    let (code, stdout, _) = ended(&dir, &["db", "check", "none.sfr"]);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (0, "the program sends no statement to a database\n")
+    );
+    let (code, _, stderr) = ended(&dir, &["db", "check", "missing.sfr"]);
+    assert_eq!(code, 3);
+    assert!(stderr.contains("SFR-E0024"), "{stderr}");
+    let from = format!("{good}?password_file=missing");
+    let (code, _, stderr) = ended(&dir, &["db", "check", "shop.sfr", "--allow-db-read", &from]);
+    assert_eq!(code, 3);
+    assert!(stderr.contains("SFR-E0024"), "{stderr}");
+
+    // A server that says nothing: the end is the check's own, and before it
+    // the one of a worker.
+    let silent = server(|_, _| Reply::Silence);
+    let grant = silent.grant();
+    let args = [
+        "db",
+        "check",
+        "shop.sfr",
+        "--allow-db-read",
+        &grant,
+        "--db-seconds",
+        "1",
+        "--output",
+        "json",
+    ];
+    let (code, stdout, _) = ended(&dir, &args);
+    assert_eq!(code, 3, "{stdout}");
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["id"], "SFR-E0137");
+    assert_eq!(report["statements"][0]["status"], "not_checked");
+    let args = [
+        "db",
+        "check",
+        "shop.sfr",
+        "--allow-db-read",
+        &grant,
+        "--hard-wall-seconds",
+        "1",
+        "--output",
+        "json",
+    ];
+    let (code, stdout, _) = ended(&dir, &args);
+    assert_eq!(code, 6, "{stdout}");
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["id"], "SFR-E0112");
+    assert_eq!(report["statements"], json!([]));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn db_check_repeats_no_argument_that_is_not_text() {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = std::ffi::OsStr::from_bytes(b"shop=postgres://tester:hunter2-x@localhost/\xff");
+    let out = Command::new(env!("CARGO_BIN_EXE_sarfar"))
+        .args(["db", "check", "shop.sfr", "--allow-db-read"])
+        .arg(bad)
+        .output()
+        .unwrap();
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        said.contains("argument 4 of `sarfar db` is not valid UTF-8"),
+        "{said}"
+    );
+    assert!(!said.contains("tester"), "{said}");
+}
