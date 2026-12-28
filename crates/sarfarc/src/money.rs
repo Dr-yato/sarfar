@@ -73,8 +73,17 @@ pub const MAX_PARTS: i64 = 1_000_000;
 
 /// The currency with this exact code.
 pub fn find_currency(code: &str) -> Option<&'static Currency> {
+    // Three letters are one number, in the same order (v0.89).
+    let number = |code: &str| match *code.as_bytes() {
+        [a, b, c] => u32::from_be_bytes([0, a, b, c]),
+        _ => 0,
+    };
+    let wanted = number(code);
+    if wanted == 0 {
+        return None;
+    }
     CURRENCIES
-        .binary_search_by(|c| c.code.cmp(code))
+        .binary_search_by_key(&wanted, |c| number(c.code))
         .ok()
         .map(|i| &CURRENCIES[i])
 }
@@ -296,8 +305,15 @@ impl Money {
         })
     }
 
+    /// Whether it is an amount in the currency `code`.
+    pub fn is_in(self, code: &str) -> bool {
+        // Nearly always the same text of the table (v0.89).
+        let own = self.currency.code;
+        own.len() == code.len() && (own.as_ptr() == code.as_ptr() || own == code)
+    }
+
     fn same_currency(self, other: Money) -> MoneyResult<()> {
-        if self.currency == other.currency {
+        if std::ptr::eq(self.currency, other.currency) || self.currency == other.currency {
             Ok(())
         } else {
             Err(MoneyError::Mismatch(self.code(), other.code()))
