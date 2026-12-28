@@ -19,9 +19,10 @@
 //! the measured count is above the limit, exactly.
 
 use super::ops::Loop;
+use super::slots::{table_room, Var};
 use std::cell::Cell;
 
-use super::value::{MapKey, Value};
+use super::value::{MapKey, Name, Value};
 
 thread_local! {
     /// How many counts this thread has made: each numbers its marks.
@@ -57,6 +58,10 @@ pub(super) const ENTRY_BYTES: u64 = MAP_NODE_BYTES / PER_NODE;
 const _: () = assert!(
     std::mem::size_of::<super::value::Value>() as u64 <= VALUE_BYTES
         && std::mem::size_of::<super::value::Closure>() as u64 + 16 <= CLOSURE_BYTES
+        && std::mem::size_of::<super::slots::Slot>() as u64 <= SLOT_BYTES
+        && std::mem::size_of::<super::slots::Scope>() as u64 <= SCOPE_BYTES
+        && std::mem::size_of::<super::Frame>() as u64 <= FRAME_BYTES
+        && std::mem::size_of::<Loop>() as u64 <= LOOP_BYTES
 );
 /// The count is measured again once the estimate has grown past the last
 /// measurement by an eighth of it, or by this much if that is more. So the
@@ -121,10 +126,11 @@ impl Budget {
 /// What one running loop's state takes in its frame's list (limits:
 /// recursion with loops running in every frame took three times its
 /// limit when they were not counted).
-pub(super) const LOOP_BYTES: u64 = std::mem::size_of::<Loop>() as u64 + 16;
+/// Its size in v0.82, kept when the state became smaller (v0.83).
+pub(super) const LOOP_BYTES: u64 = 160;
 
 /// The names and the path a loop's state holds besides itself.
-fn loop_names(state: &Loop) -> u64 {
+fn loop_names(state: &Loop, names: &[Name]) -> u64 {
     let text = |name: &str| {
         if name.is_empty() {
             0
@@ -132,24 +138,27 @@ fn loop_names(state: &Loop) -> u64 {
             name.len() as u64 + BLOCK_BYTES
         }
     };
+    let var = |var: &Var| text(&names[var.name as usize]);
     match state {
         Loop::Repeat { .. } => 0,
         Loop::ForLoan {
             owner,
             path,
-            name,
-            index_name,
+            var: item,
+            index_var,
             ..
         } => {
             text(owner)
-                + text(name)
-                + index_name.as_deref().map_or(0, text)
+                + var(item)
+                + index_var.as_ref().map_or(0, var)
                 + (path.capacity() * std::mem::size_of::<super::value::RefStep>()) as u64
         }
         Loop::For {
-            name, index_name, ..
-        } => text(name) + index_name.as_deref().map_or(0, text),
-        Loop::Range { name, .. } => text(name),
+            var: item,
+            index_var,
+            ..
+        } => var(item) + index_var.as_ref().map_or(0, var),
+        Loop::Range { var: item, .. } => var(item),
     }
 }
 
@@ -214,6 +223,9 @@ pub(super) fn size(value: &Value) -> (u64, u64) {
 /// [`size`], counting the captured values of each closure not yet
 /// counted by the count numbered `count`.
 fn walk(value: &Value, count: Option<u64>) -> (u64, u64) {
+    if let Value::Int(_) | Value::Bool(_) | Value::Float(_) = value {
+        return (VALUE_BYTES, 1);
+    }
     let mut total = 0u64;
     let mut visited = 0u64;
     let mut pending = vec![value];
@@ -309,12 +321,13 @@ impl Vm<'_> {
             visited += seen;
         };
         for scope in &self.scopes {
-            add((SCOPE_BYTES + scope.capacity() as u64 * SLOT_BYTES, 1));
-            for (name, slot) in scope {
-                add((BINDING_BYTES + name.len() as u64, 1));
-                if let Some(value) = &slot.value {
-                    add(size(value));
-                }
+            add((SCOPE_BYTES + table_room(scope.bound) as u64 * SLOT_BYTES, 1));
+        }
+        for slot in self.slots.iter().filter(|slot| slot.bound) {
+            let name = &self.var_names[slot.name as usize];
+            add((BINDING_BYTES + name.len() as u64, 1));
+            if let Some(value) = &slot.value {
+                add(size(value));
             }
         }
         for value in &self.stack {
@@ -341,7 +354,7 @@ impl Vm<'_> {
             // Each running loop's state, its names, and a loan's path.
             add((frame.loops.capacity() as u64 * LOOP_BYTES, 0));
             for state in &frame.loops {
-                add((loop_names(state), 0));
+                add((loop_names(state, self.var_names), 0));
                 match state {
                     Loop::For { items, keys, .. } => {
                         for item in items.iter().chain(keys.iter().flatten()) {

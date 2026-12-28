@@ -65,7 +65,7 @@ impl Vm<'_> {
     ) -> Rt<R> {
         match receiver {
             Value::Map(mut map) => Ok(work(&mut map)),
-            Value::Ref { scope, name, path } => match self.value_at_mut(scope, &name, &path) {
+            Value::Ref { slot, name, path } => match self.value_at_mut(slot, &path) {
                 Some(Value::Map(map)) => Ok(work(map)),
                 _ => Err(self.internal(span, &format!("loan of `{name}` is not a live map"))),
             },

@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.82.
+//! Interpreter for SARFAR v0.83.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -31,6 +31,7 @@ mod dates;
 mod decimals;
 mod floats;
 mod format;
+mod hot;
 mod io;
 pub use io::output_lost;
 mod json;
@@ -42,16 +43,20 @@ mod ranges;
 mod record;
 mod secrets;
 mod sets;
+mod slots;
 mod text;
 mod value;
 
-use compile::{compile_block, compile_constants, compile_function, compile_invariants};
+use compile::{
+    compile_block, compile_constants, compile_function, compile_invariants, constant_order,
+};
 use ops::{Clause, Loop, Op};
 use ranges::RangeVal;
 use record::Alloc;
+use slots::{Names, Scope, Slot, Var};
 use value::{
-    debug_short, display_short, keys_weight, values_equal, weight, Closure, Fields, MapKey,
-    RefStep, Shape, Unequal, Value,
+    debug_short, display_short, keys_weight, values_equal, weight, Closure, Fields, MapKey, Name,
+    RefStep, Shape, Steps, Unequal, Value,
 };
 
 /// Default number of nested SARFAR calls the interpreter will run.
@@ -255,22 +260,31 @@ struct Prepared {
     /// A run-time currency check (v0.75) that belongs to code that was
     /// compiled and is in none of it: the program does not start.
     unchecked: Option<Span>,
+    /// The names of the variables (v0.83), for messages and for the memory
+    /// count, and the number of the one [`json::HOLDER`] is.
+    var_names: Vec<Name>,
+    holder_name: u32,
+    /// The shapes of [`builtins::PRELUDE_VARIANTS`].
+    variants: [Option<Rc<Shape>>; 4],
 }
 
 /// How the invariants of a struct are checked (v0.74): the hidden function
-/// at `func`, with each of `fields`, the fields its clauses name, bound to
-/// a loan of that field of the value checked.
+/// at `func`, with `this` bound to the value checked, or to nothing when
+/// the value lives elsewhere, and each of `fields`, the fields its clauses
+/// name, to a loan of that field of the value.
 struct Invariant {
     func: usize,
-    fields: Vec<String>,
+    this: Var,
+    fields: Vec<(String, Var)>,
 }
 
 /// How the `ensures` clauses of a function are checked (v0.74): when it
 /// returns, the hidden function at `checker` gets the returned value as
-/// `result` and the copy of each parameter in `kept` made on entry.
+/// `result` and the copy of each parameter made on entry, which `kept`
+/// says where to find.
 struct Ensures {
     checker: usize,
-    kept: Vec<String>,
+    kept: Vec<Var>,
     /// The function returns a `Result`: only the value inside `Ok` is
     /// checked, and an `Err` is returned as it is.
     of_result: bool,
@@ -303,11 +317,6 @@ impl Prepared {
         checks: &crate::currency::CurrencyChecks,
         json: &crate::json::Codecs,
     ) -> Prepared {
-        let checks = &compile::Checks {
-            all: checks,
-            json,
-            emitted: std::cell::RefCell::new(std::collections::HashSet::new()),
-        };
         // Where the code that is compiled stands in the source.
         let mut compiled: Vec<Span> = Vec::new();
         let mut funcs: Vec<CompiledFn> = Vec::new();
@@ -324,6 +333,20 @@ impl Prepared {
                 _ => None,
             })
             .collect();
+        // What the invariants checked while a constant is built read.
+        let needs = crate::contracts::constant_needs(program);
+        let consts = constant_order(&consts, &needs);
+        let checks = &compile::Checks {
+            all: checks,
+            json,
+            emitted: std::cell::RefCell::new(std::collections::HashSet::new()),
+            names: std::cell::RefCell::new(Names::default()),
+            consts: consts
+                .iter()
+                .enumerate()
+                .map(|(at, decl)| (const_slot(&decl.name), at as u32))
+                .collect(),
+        };
         for item in &program.items {
             match item {
                 Item::Function(func) => {
@@ -333,27 +356,29 @@ impl Prepared {
                     compiled.extend(func.contracts.iter().map(|clause| clause.cond.span()));
                     // The hidden function that checks the `ensures`
                     // clauses (v0.74) follows the function it belongs to.
-                    if let Some(checker) = &checker {
+                    let checker = checker.map(|(checker, kept)| {
                         body.ensures = Some(Ensures {
                             checker: funcs.len() + 1,
-                            kept: checker.params[1..].to_vec(),
+                            kept,
                             of_result: matches!(
                                 &func.ret,
                                 Type::Named(name, args) | Type::Enum(name, args)
                                     if name == "Result" && args.len() == 2
                             ),
                         });
-                    }
+                        checker
+                    });
                     funcs.push(body);
                     funcs.extend(checker);
                 }
                 // A struct's invariants (v0.74) are one hidden function.
                 Item::Struct(decl) if !decl.invariants.is_empty() => {
-                    let (code, fields) =
+                    let (code, this, fields) =
                         compile_invariants(decl, types, checks, &user_fns, &lambdas);
                     compiled.extend(decl.invariants.iter().map(|clause| clause.cond.span()));
                     invariants.entry(decl.name.clone()).or_insert(Invariant {
                         func: funcs.len(),
+                        this,
                         fields,
                     });
                     funcs.push(code);
@@ -366,6 +391,7 @@ impl Prepared {
                         params: Vec::new(),
                         code: compile_block(&body.body, types, checks, &user_fns, true, &lambdas),
                         ensures: None,
+                        ..CompiledFn::default()
                     });
                 }
                 // A test runs like `main`: `?` stops it, `return` is not allowed.
@@ -377,6 +403,7 @@ impl Prepared {
                         params: Vec::new(),
                         code: compile_block(&test.body, types, checks, &user_fns, true, &lambdas),
                         ensures: None,
+                        ..CompiledFn::default()
                     });
                 }
                 // `impl` blocks were rewritten into functions by the type checker.
@@ -389,20 +416,19 @@ impl Prepared {
                 | Item::Allow(_) => {}
             }
         }
-        // What the invariants checked while a constant is built read.
-        let needs = crate::contracts::constant_needs(program);
         let constants = (!consts.is_empty()).then(|| {
             funcs.push(CompiledFn {
                 name: "<constants>".to_string(),
                 params: Vec::new(),
-                code: compile_constants(&consts, &needs, types, checks, &user_fns, &lambdas),
+                code: compile_constants(&consts, types, checks, &user_fns, &lambdas),
                 ensures: None,
+                ..CompiledFn::default()
             });
             funcs.len() - 1
         });
         let displays = shape_displays(program);
         let owners = shape_owners(program);
-        let shapes = struct_fields(program)
+        let shapes: HashMap<String, Rc<Shape>> = struct_fields(program)
             .into_iter()
             .map(|(name, fields)| {
                 let display = displays.get(&name).cloned().unwrap_or_else(|| name.clone());
@@ -448,7 +474,27 @@ impl Prepared {
             .collect();
         missed.sort_by_key(|span| (span.start.line, span.start.column));
         let unchecked = missed.first().copied();
+        let holder_name = checks.names.borrow_mut().id(json::HOLDER);
+        let var_names = checks.names.take().into_list();
+        // The fast paths (v0.83), once every function has its position.
+        let linked = hot::Program {
+            funcs: &names,
+            shapes: &shapes,
+            checked: &|name| invariants.contains_key(name),
+        };
+        for func in &mut funcs {
+            func.fast = hot::link(&func.code, &linked);
+            func.entry_bytes = hot::entry_bytes(&func.params, &var_names);
+            func.simple_params = func
+                .params
+                .iter()
+                .enumerate()
+                .all(|(i, var)| var.at as usize == i);
+        }
         Prepared {
+            var_names,
+            holder_name,
+            variants: builtins::PRELUDE_VARIANTS.map(|name| shapes.get(name).cloned()),
             unchecked,
             funcs,
             names,
@@ -505,15 +551,19 @@ impl Prepared {
                 func: entry,
                 ip: 0,
                 scope_base: 0,
+                base: 0,
                 stack_base: 0,
                 loops: Vec::new(),
                 call_span: None,
                 kind: FrameKind::Code,
             }],
             scopes: Vec::new(),
-            bound: HashMap::new(),
+            slots: Vec::new(),
+            base: 0,
+            var_names: &self.var_names,
+            holder_name: self.holder_name,
+            variants: &self.variants,
             tuple_shapes: HashMap::new(),
-            globals: 0,
             stack: Vec::new(),
             stdout: String::new(),
             limit: recursion_limit(),
@@ -533,7 +583,6 @@ impl Prepared {
         // stays for the whole run (v0.36).
         if let Some(init) = self.constants {
             vm.push_scope();
-            vm.globals = 1;
             vm.frames[0].func = init;
             if let Err(diag) = vm.run() {
                 let diag = vm.in_contract(*diag);
@@ -547,10 +596,12 @@ impl Prepared {
                     result: None,
                 };
             }
+            vm.base = vm.slots.len();
             vm.frames = vec![Frame {
                 func: entry,
                 ip: 0,
                 scope_base: vm.scopes.len(),
+                base: vm.base,
                 stack_base: 0,
                 loops: Vec::new(),
                 call_span: None,
@@ -590,18 +641,28 @@ impl Prepared {
     }
 }
 
+#[derive(Default)]
 struct CompiledFn {
     name: String,
-    params: Vec<String>,
+    params: Vec<Var>,
     code: Vec<Op>,
     /// How its `ensures` clauses are checked when it returns (v0.74).
     ensures: Option<Ensures>,
+    /// What the run may do in one go, for each op of `code` (v0.83).
+    fast: hot::Fast,
+    /// What a call adds to the memory estimate.
+    entry_bytes: u64,
+    /// Whether each parameter is the variable of its own position, as it
+    /// is unless two have one name.
+    simple_params: bool,
 }
 
 struct Frame {
     func: usize,
     ip: usize,
     scope_base: usize,
+    /// Where its variables begin in `Vm::slots` (v0.83).
+    base: usize,
     /// Operand-stack height when the frame began. `return` cuts the stack back
     /// to it, because `?` (v0.17) can return from the middle of an expression
     /// with partial operands still on the stack.
@@ -613,11 +674,6 @@ struct Frame {
     /// the `return`, the struct literal, or the assignment.
     call_span: Option<Span>,
     kind: FrameKind,
-}
-
-struct Slot {
-    value: Option<Value>,
-    mutable: bool,
 }
 
 type Rt<T> = Result<T, Box<Diagnostic>>;
@@ -638,18 +694,19 @@ struct Vm<'a> {
     steps: u64,
     max_steps: u64,
     frames: Vec<Frame>,
-    scopes: Vec<HashMap<String, Slot>>,
-    /// For each name bound in a live scope, the scopes that bind it,
-    /// innermost last (v0.79): a name is found without looking through
-    /// every scope of every frame, so reading a constant costs the same
-    /// at any depth of recursion.
-    bound: HashMap<String, Vec<usize>>,
+    /// The blocks that are running, in every frame, and the variables they
+    /// have bound (v0.83): a variable is found by its position, which the
+    /// op that names it holds, at any depth of blocks and of recursion.
+    scopes: Vec<Scope>,
+    slots: Vec<Slot>,
+    /// Where the running frame's variables begin in `slots`.
+    base: usize,
+    var_names: &'a [Name],
+    holder_name: u32,
+    variants: &'a [Option<Rc<Shape>>; 4],
     /// The shape of a tuple of each size made so far (v0.79): every
     /// tuple of a size shares one.
     tuple_shapes: HashMap<usize, Rc<Shape>>,
-    /// How many scopes at the bottom are the constants' (v0.79): one when
-    /// the program has constants. Every frame sees them.
-    globals: usize,
     stack: Vec<Value>,
     stdout: String,
     limit: u32,
@@ -689,38 +746,48 @@ impl<'a> Vm<'a> {
             self.budget.measured(now);
         }
         loop {
-            let frame_idx = self.frames.len() - 1;
-            let func = self.frames[frame_idx].func;
-            let ip = self.frames[frame_idx].ip;
-            if ip >= self.funcs[func].code.len() {
-                if self.frames.len() == 1 {
-                    return Ok(());
-                }
-                let span = Span::point(1, 1);
-                return Err(self.internal(span, "function finished without returning"));
-            }
-            // The op is read where it is, never copied (v0.79): copying a
-            // literal of eight megabytes on every run of it was work no
-            // step paid for.
-            let funcs: &'a [CompiledFn] = self.funcs;
-            let op: &'a Op = &funcs[func].code[ip];
-            self.frames[frame_idx].ip = ip + 1;
-            if self.budget.on {
-                let alloc = Alloc::of(op);
-                let (frames, scopes) = (self.frames.len(), self.scopes.len());
-                self.step(op)?;
-                self.account(alloc, frames, scopes, func, ip)?;
-            } else {
-                self.step(op)?;
-            }
-            self.steps += 1;
-            // Checked after every op (v0.79): once `N` steps are spent no
-            // further op runs, loop or not. A program that ends at the
-            // `N`th step ends.
-            if self.steps >= self.max_steps && !self.finished() {
-                self.check_steps(frame_idx, ip)?;
+            // As far as the fast paths go, then one op (v0.83).
+            self.run_hot();
+            if self.run_op()? {
+                return Ok(());
             }
         }
+    }
+
+    /// Run the next op, and count it. `true` when the program has ended.
+    fn run_op(&mut self) -> Rt<bool> {
+        let frame_idx = self.frames.len() - 1;
+        let func = self.frames[frame_idx].func;
+        let ip = self.frames[frame_idx].ip;
+        if ip >= self.funcs[func].code.len() {
+            if self.frames.len() == 1 {
+                return Ok(true);
+            }
+            let span = Span::point(1, 1);
+            return Err(self.internal(span, "function finished without returning"));
+        }
+        // The op is read where it is, never copied (v0.79): copying a
+        // literal of eight megabytes on every run of it was work no
+        // step paid for.
+        let funcs: &'a [CompiledFn] = self.funcs;
+        let op: &'a Op = &funcs[func].code[ip];
+        self.frames[frame_idx].ip = ip + 1;
+        if self.budget.on {
+            let alloc = Alloc::of(op);
+            let (frames, scopes) = (self.frames.len(), self.scopes.len());
+            self.step(op)?;
+            self.account(alloc, frames, scopes, func, ip)?;
+        } else {
+            self.step(op)?;
+        }
+        self.steps += 1;
+        // Checked after every op (v0.79): once `N` steps are spent no
+        // further op runs, loop or not. A program that ends at the
+        // `N`th step ends.
+        if self.steps >= self.max_steps && !self.finished() {
+            self.check_steps(frame_idx, ip)?;
+        }
+        Ok(false)
     }
 
     /// Where the running code stopped at the step limit, when the op that
@@ -887,17 +954,13 @@ impl<'a> Vm<'a> {
                 self.charge_steps(weight(&value));
                 self.stack.push(value);
             }
-            Op::Load {
-                ref name,
-                span,
-                take,
-            } => {
-                let value = self.lookup(name, span, take)?;
+            Op::Load { var, span, take } => {
+                let value = self.lookup(var, span, take)?;
                 self.stack.push(value);
             }
-            Op::Bind { ref name, mutable } => {
+            Op::Bind { var, mutable } => {
                 let value = self.pop(Span::point(1, 1))?;
-                self.bind(name, value, mutable);
+                self.bind(var, value, mutable);
             }
             Op::Builtin { which, argc, span } => {
                 // What a built-in may build from little is counted before
@@ -947,8 +1010,8 @@ impl<'a> Vm<'a> {
             Op::CheckCurrency { ref check, span } => self.check_currency(check, span)?,
             Op::AssertCurrency { code, each, span } => self.assert_currency(code, each, span)?,
             Op::Deref { span } => match self.pop(span)? {
-                Value::Ref { scope, name, path } => {
-                    let value = self.value_at(scope, &name, &path).cloned().ok_or_else(|| {
+                Value::Ref { slot, name, path } => {
+                    let value = self.value_at(slot, &path).cloned().ok_or_else(|| {
                         self.internal(span, &format!("loan of `{name}` outlived its owner"))
                     })?;
                     self.charge(&value);
@@ -957,57 +1020,51 @@ impl<'a> Vm<'a> {
                 other => self.stack.push(other),
             },
             Op::Borrow {
-                ref name,
+                var,
                 ref path,
                 span,
             } => {
                 let indexes = self.pop_indexes(path, span)?;
-                let Some(scope) = self.find_slot(name) else {
-                    return Err(self.internal(span, &format!("borrow of unknown name `{name}`")));
-                };
                 // Lending a loan passes on the original owner.
-                let (scope, owner, mut resolved) = self.owner(scope, name);
-                self.resolve_path(scope, &owner, &mut resolved, path, &indexes, span)?;
+                let (slot, owner, mut resolved) = self.owner(var);
+                self.resolve_path(slot, &owner, &mut resolved, path, &indexes, span)?;
                 self.stack.push(Value::Ref {
-                    scope,
+                    slot,
                     name: owner,
                     path: resolved,
                 });
             }
             Op::ReadPlace {
-                ref name,
+                var,
                 ref path,
                 span,
             } => {
                 let indexes = self.pop_indexes(path, span)?;
-                let Some(scope) = self.find_slot(name) else {
-                    return Err(self.internal(span, &format!("read of unknown name `{name}`")));
-                };
-                let (scope, owner, mut resolved) = self.owner(scope, name);
-                self.resolve_path(scope, &owner, &mut resolved, path, &indexes, span)?;
+                let (slot, owner, mut resolved) = self.owner(var);
+                self.resolve_path(slot, &owner, &mut resolved, path, &indexes, span)?;
                 let value = self
-                    .value_at(scope, &owner, &resolved)
+                    .value_at(slot, &resolved)
                     .cloned()
                     .ok_or_else(|| self.internal(span, &format!("use of moved value `{owner}`")))?;
                 self.charge(&value);
                 self.stack.push(value);
             }
-            Op::Assign { ref name, span } => {
+            Op::Assign { var, span } => {
                 let value = self.pop(span)?;
-                self.assign(name, value, span)?;
+                self.assign(var, value, span)?;
             }
             Op::PlaceAssign {
-                ref name,
+                var,
                 ref path,
                 span,
             } => {
                 let value = self.pop(span)?;
                 let indexes = self.pop_indexes(path, span)?;
-                let (scope, owner, resolved, own) =
-                    self.place_assign(name, path, &indexes, value, span)?;
+                let (slot, owner, resolved, own) =
+                    self.place_assign(var, path, &indexes, value, span)?;
                 // The invariants of every struct the place is inside (v0.74).
                 if !self.invariants.is_empty() {
-                    self.check_assigned(name, scope, &owner, &resolved, own, span)?;
+                    self.check_assigned(var, slot, &owner, &resolved, own, span)?;
                 }
             }
             Op::Field { ref name, span } => match self.pop(span)? {
@@ -1307,7 +1364,7 @@ impl<'a> Vm<'a> {
                 }
             }
             Op::ForRange {
-                ref name,
+                var,
                 inclusive,
                 after,
                 span,
@@ -1332,7 +1389,7 @@ impl<'a> Vm<'a> {
                             current: start,
                             last,
                             step: 1,
-                            name: name.clone(),
+                            var,
                         }),
                 }
             }
@@ -1341,20 +1398,20 @@ impl<'a> Vm<'a> {
                 let end = self.pop_int(span)?;
                 let start = self.pop_int(span)?;
                 self.stack
-                    .push(Value::Range(RangeVal::new(start, end, inclusive)));
+                    .push(Value::Range(Box::new(RangeVal::new(start, end, inclusive))));
             }
             Op::For {
-                ref name,
-                index: ref index_name,
+                var,
+                index: index_var,
                 after,
                 span,
             } => match self.pop(span)? {
                 Value::Ref {
-                    scope,
+                    slot,
                     name: owner,
                     path,
                 } => {
-                    let (len, keys) = match self.value_at(scope, &owner, &path) {
+                    let (len, keys) = match self.value_at(slot, &path) {
                         Some(Value::Array(items)) => (items.len(), None),
                         // `for key, value in &mut m` (v0.51): the body cannot
                         // name the map, so the keys taken here stay its keys.
@@ -1379,13 +1436,13 @@ impl<'a> Vm<'a> {
                             .expect("frame")
                             .loops
                             .push(Loop::ForLoan {
-                                scope,
+                                slot,
                                 owner,
                                 path,
                                 len,
                                 index: 0,
-                                name: name.clone(),
-                                index_name: index_name.clone(),
+                                var,
+                                index_var,
                                 keys,
                             });
                     }
@@ -1401,8 +1458,8 @@ impl<'a> Vm<'a> {
                             .push(Loop::For {
                                 items,
                                 index: 0,
-                                name: name.clone(),
-                                index_name: index_name.clone(),
+                                var,
+                                index_var,
                                 keys: None,
                             });
                     }
@@ -1413,7 +1470,7 @@ impl<'a> Vm<'a> {
                     if map.is_empty() {
                         self.set_ip(after);
                     } else {
-                        let (items, keys) = if index_name.is_some() {
+                        let (items, keys) = if index_var.is_some() {
                             let keys: Vec<Value> = map.keys().map(MapKey::to_value).collect();
                             (map.into_values().collect(), Some(keys))
                         } else {
@@ -1435,8 +1492,8 @@ impl<'a> Vm<'a> {
                             .push(Loop::For {
                                 items,
                                 index: 0,
-                                name: name.clone(),
-                                index_name: index_name.clone(),
+                                var,
+                                index_var,
                                 keys,
                             });
                     }
@@ -1454,8 +1511,8 @@ impl<'a> Vm<'a> {
                             .push(Loop::For {
                                 items,
                                 index: 0,
-                                name: name.clone(),
-                                index_name: index_name.clone(),
+                                var,
+                                index_var,
                                 keys: None,
                             });
                     }
@@ -1472,7 +1529,7 @@ impl<'a> Vm<'a> {
                             current: range.start,
                             last,
                             step: range.step,
-                            name: name.clone(),
+                            var,
                         }),
                 },
                 _ => return Err(self.internal(span, "for loop value was not an array")),
@@ -1514,32 +1571,32 @@ impl<'a> Vm<'a> {
                 }
             }
             Op::BindIter { span } => {
-                let (name, item, position) =
+                let (var, item, position) =
                     match self.frames.last().and_then(|frame| frame.loops.last()) {
                         Some(Loop::For {
                             items,
                             index,
-                            name,
-                            index_name,
+                            var,
+                            index_var,
                             keys,
                         }) => (
-                            name.clone(),
+                            *var,
                             items[*index].clone(),
-                            index_name.clone().map(|n| {
+                            index_var.map(|var| {
                                 let position = match keys {
                                     Some(keys) => keys[*index].clone(),
                                     None => Value::Int(*index as i64),
                                 };
-                                (n, position)
+                                (var, position)
                             }),
                         ),
                         Some(Loop::ForLoan {
-                            scope,
+                            slot,
                             owner,
                             path,
                             index,
-                            name,
-                            index_name,
+                            var,
+                            index_var,
                             keys,
                             ..
                         }) => {
@@ -1557,27 +1614,27 @@ impl<'a> Vm<'a> {
                                 }
                             };
                             (
-                                name.clone(),
+                                *var,
                                 Value::Ref {
-                                    scope: *scope,
-                                    name: owner.clone(),
+                                    slot: *slot,
+                                    name: Rc::clone(owner),
                                     path,
                                 },
-                                index_name.clone().map(|n| (n, position)),
+                                index_var.map(|var| (var, position)),
                             )
                         }
-                        Some(Loop::Range { current, name, .. }) => {
-                            (name.clone(), Value::Int(*current), None)
+                        Some(Loop::Range { current, var, .. }) => {
+                            (*var, Value::Int(*current), None)
                         }
                         _ => return Err(self.internal(span, "missing for binding")),
                     };
                 self.charge(&item);
                 // `for i, x in xs` (v0.28): the position first.
-                if let Some((index_name, position)) = position {
+                if let Some((index_var, position)) = position {
                     self.charge(&position);
-                    self.bind(&index_name, position, false);
+                    self.bind(index_var, position, false);
                 }
-                self.bind(&name, item, false);
+                self.bind(var, item, false);
             }
             Op::Assert { eq, ref text, span } => self.assert(eq, text, span)?,
             Op::FuncRef { ref name, span } => {
@@ -1614,8 +1671,9 @@ impl<'a> Vm<'a> {
                     self.charge(value);
                 }
                 values.extend(args);
-                let label = closure.name.clone().unwrap_or_else(|| "a closure".into());
-                self.enter_function(closure.func, values, &label, span)?;
+                self.enter_function(closure.func, values, span, || {
+                    closure.name.clone().unwrap_or_else(|| "a closure".into())
+                })?;
             }
             Op::Fail { span, message } => return Err(self.internal(span, message)),
             Op::ContractBegin(ref clause) => self.checking.push(Rc::clone(clause)),
@@ -1640,15 +1698,10 @@ impl<'a> Vm<'a> {
                     audit.passed(clause.span, clause.kind.word(), &clause.owner, &clause.text);
                 }
             }
-            Op::Snapshot { ref name, ref into } => {
+            Op::Snapshot { var, into } => {
                 let at = Span::point(1, 1);
-                let Some(scope) = self.find_slot(name) else {
-                    return Err(self.internal(at, "a contract kept an unknown parameter"));
-                };
-                let Some(value) = self.scopes[scope]
-                    .get(name)
-                    .and_then(|slot| slot.value.clone())
-                else {
+                let kept = self.slots.get(self.slot_of(var));
+                let Some(value) = kept.and_then(|slot| slot.value.clone()) else {
                     return Err(self.internal(at, "a contract kept a moved parameter"));
                 };
                 self.charge(&value);
@@ -1668,7 +1721,7 @@ impl<'a> Vm<'a> {
             args.push(self.pop(span)?);
         }
         args.reverse();
-        self.enter_function(func_index, args, &format!("`{name}`"), span)
+        self.enter_function(func_index, args, span, || format!("`{name}`"))
     }
 
     /// A method of a `dyn` value (v0.56): `Type.method` for the type of the
@@ -1678,7 +1731,7 @@ impl<'a> Vm<'a> {
     fn call_dyn(&mut self, method: &str, argc: usize, span: Span) -> Rt<()> {
         let at = self.stack.len().checked_sub(argc);
         let receiver = match at.and_then(|i| self.stack.get(i)) {
-            Some(Value::Ref { scope, name, path }) => self.value_at(*scope, name, path),
+            Some(Value::Ref { slot, path, .. }) => self.value_at(*slot, path),
             other => other,
         };
         let owner = match receiver {
@@ -1701,8 +1754,8 @@ impl<'a> Vm<'a> {
         &mut self,
         func_index: usize,
         args: Vec<Value>,
-        label: &str,
         span: Span,
+        label: impl FnOnce() -> String,
     ) -> Rt<()> {
         let call_depth = self.frames.len() - 1;
         if call_depth >= self.limit as usize {
@@ -1710,35 +1763,51 @@ impl<'a> Vm<'a> {
                 ErrorId::RecursionLimit,
                 span,
                 format!(
-                    "recursion limit of {} calls exceeded while calling {label}",
-                    self.limit
+                    "recursion limit of {} calls exceeded while calling {}",
+                    self.limit,
+                    label()
                 ),
                 Some(
                     "Reduce recursion, or rewrite the function with `repeat`. This limit is a heap-frame cap on the interpreter, not a language rule. Set SARFAR_RECURSION_LIMIT to change it.".into(),
                 ),
             ));
         }
-        let Some(func) = self.funcs.get(func_index) else {
+        let funcs: &'a [CompiledFn] = self.funcs;
+        let Some(func) = funcs.get(func_index) else {
             return Err(self.internal(span, "call to an unknown function"));
         };
         if func.params.len() != args.len() {
             return Err(self.internal(span, "call arity did not match the function"));
         }
-        let params = func.params.clone();
-        self.frames.push(Frame {
+        self.push_frame(Frame {
             func: func_index,
             ip: 0,
             scope_base: self.scopes.len(),
+            base: self.slots.len(),
             stack_base: self.stack.len(),
             loops: Vec::new(),
             call_span: Some(span),
             kind: FrameKind::Code,
         });
         self.push_scope();
-        for (param, value) in params.into_iter().zip(args) {
-            self.bind(&param, value, false);
+        for (param, value) in func.params.iter().zip(args) {
+            self.bind(*param, value, false);
         }
         Ok(())
+    }
+
+    /// Which `return` a broken `ensures` points at, when the one at `span`
+    /// runs (v0.74). The method the compiler writes for a default method an
+    /// `impl` leaves out (v0.29) only passes on what the default returned:
+    /// then it is that one's.
+    #[inline(always)]
+    fn note_return(&mut self, span: Span) -> Span {
+        let span = match self.returned {
+            Some(real) if crate::prelude::in_prelude(span.start.line) => real,
+            _ => span,
+        };
+        self.returned = Some(span);
+        span
     }
 
     fn ret(&mut self, span: Span) -> Rt<()> {
@@ -1751,18 +1820,12 @@ impl<'a> Vm<'a> {
             ));
         }
         let value = self.pop(span)?;
-        let frame = self.frames.pop().expect("frame");
-        // The method the compiler writes for a default method an `impl`
-        // leaves out (v0.29) only passes on what the default returned:
-        // that `return` is the one a broken `ensures` points at (v0.74).
-        let span = match self.returned {
-            Some(real) if crate::prelude::in_prelude(span.start.line) => real,
-            _ => span,
-        };
-        self.returned = Some(span);
+        let frame = self.pop_frame().expect("frame");
+        let span = self.note_return(span);
         // The function's `ensures` clauses (v0.74) take the frame's place:
         // the value goes back to the caller once they hold.
-        if let Some(ensures) = &self.funcs[frame.func].ensures {
+        let funcs: &'a [CompiledFn] = self.funcs;
+        if let Some(ensures) = &funcs[frame.func].ensures {
             let (checked, wrap) = match value {
                 Value::Struct { shape, mut fields }
                     if ensures.of_result && shape.name == "Result.Ok" =>
@@ -1783,34 +1846,34 @@ impl<'a> Vm<'a> {
             };
             let mut bound = Vec::with_capacity(ensures.kept.len() + 1);
             if let Some(checked) = checked {
-                bound.push((RESULT.to_string(), checked));
+                bound.push(checked);
             }
-            for name in &ensures.kept {
+            for var in &ensures.kept {
                 let kept = self
-                    .scopes
-                    .get_mut(frame.scope_base)
-                    .and_then(|scope| scope.get_mut(&crate::contracts::old_slot(name)))
+                    .slots
+                    .get_mut(var.slot(frame.base))
                     .and_then(|slot| slot.value.take());
                 let Some(kept) = kept else {
                     return Err(self.internal(span, "a contract lost a parameter it kept"));
                 };
-                bound.push((name.clone(), kept));
+                bound.push(kept);
             }
             let checker = ensures.checker;
             self.truncate_scopes(frame.scope_base);
             self.stack.truncate(frame.stack_base);
-            self.frames.push(Frame {
+            self.push_frame(Frame {
                 func: checker,
                 ip: 0,
                 scope_base: self.scopes.len(),
+                base: self.slots.len(),
                 stack_base: self.stack.len(),
                 loops: Vec::new(),
                 call_span: Some(span),
                 kind: FrameKind::Ensures(wrap),
             });
             self.push_scope();
-            for (name, value) in bound {
-                self.bind(&name, value, false);
+            for (param, value) in funcs[checker].params.iter().zip(bound) {
+                self.bind(*param, value, false);
             }
             return Ok(());
         }
@@ -1825,19 +1888,19 @@ impl<'a> Vm<'a> {
     /// clauses name to a loan of that field, and hands the value back.
     fn check_built(&mut self, invariant: &Invariant, built: Value, span: Span) -> Rt<()> {
         self.contract_frame(invariant.func, FrameKind::Built, span)?;
-        let scope = self.scopes.len() - 1;
-        self.bind(crate::contracts::SELF_SLOT, built, false);
-        self.bind_fields(invariant, scope, crate::contracts::SELF_SLOT, &[], span)
+        self.bind(invariant.this, built, false);
+        let slot = self.slot_of(invariant.this);
+        self.bind_fields(invariant, slot, crate::contracts::SELF_SLOT, &[], span)
     }
 
     /// After an assignment to the place `resolved` inside `owner`: check
     /// the invariants of every struct the place is inside, the innermost
     /// first (v0.74). `own` is how many steps of `resolved` the statement
-    /// wrote itself, after the steps of the loan `name` holds, if it is one.
+    /// wrote itself, after the steps of the loan `var` holds, if it is one.
     fn check_assigned(
         &mut self,
-        name: &str,
-        scope: usize,
+        var: Var,
+        slot: usize,
         owner: &str,
         resolved: &[RefStep],
         own: usize,
@@ -1846,26 +1909,27 @@ impl<'a> Vm<'a> {
         let base = resolved.len() - own;
         let mut inside = Vec::new();
         for at in 0..resolved.len() {
-            if let Some(Value::Struct { shape, .. }) = self.value_at(scope, owner, &resolved[..at])
-            {
+            if let Some(Value::Struct { shape, .. }) = self.value_at(slot, &resolved[..at]) {
                 if let Some(invariant) = self.invariants.get(&shape.name) {
                     inside.push((at, invariant));
                 }
             }
         }
+        let itself = self.slot_of(var) == slot;
         // The frame pushed last runs first.
         for (at, invariant) in inside {
             // What to write instead, when the struct is the variable itself.
             let whole = (at == base).then(|| {
-                if base == 0 && self.find_slot(name) == Some(scope) && name == owner {
+                let name = self.name_of(var);
+                if base == 0 && itself {
                     name.to_string()
                 } else {
                     format!("clone({name})")
                 }
             });
             self.contract_frame(invariant.func, FrameKind::Assigned(whole), span)?;
-            self.bind(crate::contracts::SELF_SLOT, Value::Bool(true), false);
-            self.bind_fields(invariant, scope, owner, &resolved[..at], span)?;
+            self.bind(invariant.this, Value::Bool(true), false);
+            self.bind_fields(invariant, slot, owner, &resolved[..at], span)?;
         }
         Ok(())
     }
@@ -1884,10 +1948,11 @@ impl<'a> Vm<'a> {
                 Some("An invariant that builds a value of its own struct checks itself without end. Compare the fields without building one. Set SARFAR_RECURSION_LIMIT to change the limit.".into()),
             ));
         }
-        self.frames.push(Frame {
+        self.push_frame(Frame {
             func,
             ip: 0,
             scope_base: self.scopes.len(),
+            base: self.slots.len(),
             stack_base: self.stack.len(),
             loops: Vec::new(),
             call_span: Some(span),
@@ -1902,27 +1967,28 @@ impl<'a> Vm<'a> {
     fn bind_fields(
         &mut self,
         invariant: &Invariant,
-        scope: usize,
+        slot: usize,
         owner: &str,
         path: &[RefStep],
         span: Span,
     ) -> Rt<()> {
-        let Some(Value::Struct { shape, .. }) = self.value_at(scope, owner, path) else {
+        let Some(Value::Struct { shape, .. }) = self.value_at(slot, path) else {
             return Err(self.internal(
                 span,
                 "an invariant was checked on a value that is not a struct",
             ));
         };
         let shape = shape.clone();
-        for field in &invariant.fields {
+        let owner: Name = Rc::new(owner.to_string());
+        for (field, var) in &invariant.fields {
             let at = self.field_slot(&shape, field, span)?;
-            let mut path = path.to_vec();
+            let mut path = Steps::from(path);
             path.push(RefStep::At(at));
             self.bind(
-                field,
+                *var,
                 Value::Ref {
-                    scope,
-                    name: owner.to_string(),
+                    slot,
+                    name: Rc::clone(&owner),
                     path,
                 },
                 false,
@@ -1933,13 +1999,12 @@ impl<'a> Vm<'a> {
 
     /// The end of a frame that checked a contract (v0.74): every clause
     /// held, so the value in `slot` goes where the frame's kind says.
-    fn contract_done(&mut self, slot: &str) -> Rt<()> {
+    fn contract_done(&mut self, slot: Var) -> Rt<()> {
         let at = Span::point(1, 1);
-        let frame = self.frames.pop().expect("frame");
+        let frame = self.pop_frame().expect("frame");
         let value = self
-            .scopes
-            .get_mut(frame.scope_base)
-            .and_then(|scope| scope.get_mut(slot))
+            .slots
+            .get_mut(slot.slot(frame.base))
             .and_then(|found| found.value.take());
         self.truncate_scopes(frame.scope_base);
         self.stack.truncate(frame.stack_base);
@@ -2013,7 +2078,7 @@ impl<'a> Vm<'a> {
         };
         let mut values = Vec::new();
         for name in &clause.names {
-            if let Ok(value) = self.lookup(name, clause.span, false) {
+            if let Ok(value) = self.lookup_named(name, clause.span) {
                 values.push(format!("{name} = {}", debug_short(&value)));
             }
         }
@@ -2037,7 +2102,7 @@ impl<'a> Vm<'a> {
     /// function without a result returns (v0.72).
     fn returned_nothing(&mut self, span: Span) -> bool {
         matches!(
-            self.lookup(RESULT, span, false),
+            self.lookup_named(RESULT, span),
             Ok(Value::Struct { shape, fields }) if shape.name.is_empty() && fields.0.is_empty()
         )
     }

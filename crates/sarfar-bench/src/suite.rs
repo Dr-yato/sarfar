@@ -13,8 +13,9 @@ pub struct Suite {
     pub programs: Vec<Program>,
 }
 
-/// One program: `bench/<name>.sfr` and `bench/rust/<name>.rs`. Both take the
-/// size as their only argument and print one line, the checksum.
+/// One program: `bench/<name>.sfr`, `bench/rust/<name>.rs`, and
+/// `bench/python/<name>.py`. Each takes the size as its only argument and prints
+/// one line, the checksum.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Program {
@@ -23,11 +24,11 @@ pub struct Program {
     pub exercises: String,
     /// The size that is timed.
     pub size: u64,
-    /// What both implementations print at `size`.
+    /// What every implementation prints at `size`.
     pub checksum: String,
     /// A tiny size, checked before timing and by the smoke test.
     pub smoke_size: u64,
-    /// What both implementations print at `smoke_size`.
+    /// What every implementation prints at `smoke_size`.
     pub smoke_checksum: String,
 }
 

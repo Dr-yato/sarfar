@@ -1174,13 +1174,19 @@ fn processes_naming(marker: &str) -> Vec<u32> {
     found
 }
 
-/// Wait until `parent` has a worker, and return its process id.
+/// Wait until `parent` has a worker, and return its process id. A child
+/// that was forked and has not yet become the worker is a copy of its
+/// parent, command line included, and is waited for.
 #[cfg(target_os = "linux")]
 fn worker_of(parent: u32) -> u32 {
+    let line = |pid: u32| fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     let started = Instant::now();
     loop {
         if let Some(pid) = children_of(parent).first() {
-            return *pid;
+            let own = line(*pid);
+            if !own.is_empty() && own != line(parent) {
+                return *pid;
+            }
         }
         assert!(started.elapsed() < PATIENCE, "no worker was started");
         std::thread::sleep(Duration::from_millis(5));

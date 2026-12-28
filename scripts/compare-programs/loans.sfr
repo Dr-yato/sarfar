@@ -1,0 +1,184 @@
+// Loans: `&mut` parameters, loans of fields and elements lent on through
+// several calls, returned loans, borrow locals, loops that lend each
+// element, and callers whose variables have the callee's names.
+
+struct Item {
+    name: string,
+    counts: [int]
+}
+
+struct Shelf {
+    label: string,
+    items: [Item],
+    index: Map[string, int]
+}
+
+add(n: &mut int, by: int) -> int {
+    before := n
+    n = n + by
+    return before
+}
+
+// Two levels down: the loan of an element of a field of what was lent.
+add_at(counts: &mut [int], i: int, by: int) -> int {
+    n := i
+    old := add(&mut counts[n], by)
+    counts[i] = counts[i] * 2
+    return old
+}
+
+add_item(item: &mut Item, by: int) -> int {
+    counts := len(item.counts)
+    mut sum := 0
+    for i in 0..counts {
+        sum = sum + add_at(&mut item.counts, i, by + i)
+    }
+    add(&mut item.counts[0], 1000)
+    item.name = "{item.name}+{sum}"
+    return sum
+}
+
+add_shelf(shelf: &mut Shelf, by: int) -> int {
+    mut n := 0
+    for item in &mut shelf.items {
+        n = n + add_item(&mut item, by)
+        for c in &mut item.counts {
+            add(&mut c, 1)
+        }
+    }
+    for key, n in &mut shelf.index {
+        add(&mut n, len(key))
+    }
+    shelf.index.insert("sum", n)
+    last := len(shelf.items) - 1
+    shelf.items[last].counts[0] = -1
+    return n
+}
+
+// The same loan at every depth of a recursion, and a new local at each.
+deep(xs: &mut [int], depth: int) -> int {
+    if depth == 0 {
+        push(&mut xs, 100)
+        return len(xs)
+    }
+    here := depth * 10
+    push(&mut xs, here)
+    found := deep(&mut xs, depth - 1)
+    xs[depth] = xs[depth] + found
+    return found + here
+}
+
+largest(xs: &mut [int]) -> &mut int {
+    mut at := 0
+    for i, x in &xs {
+        if x > xs[at] {
+            at = i
+        }
+    }
+    return &mut xs[at]
+}
+
+row_of(grid: &mut [[int]], i: int) -> &mut [int] {
+    return &mut grid[i]
+}
+
+longer(a: &string, b: &string) -> &string {
+    if len(a) >= len(b) {
+        return &a
+    }
+    return &b
+}
+
+swap_in(a: &mut string, b: &mut string) -> int {
+    t := clone(a)
+    a = clone(b)
+    b = t
+    return len(a) - len(b)
+}
+
+read(shelf: &Shelf, i: int) -> string {
+    item := &shelf.items[i]
+    first := item.counts[0]
+    return "{shelf.label}/{item.name}: {first} of {item.counts}"
+}
+
+impl Shelf {
+    put(self: &mut Shelf, name: string) -> int {
+        self.index.insert(clone(name), 0)
+        self.items.push(Item(name: name, counts: [0]))
+        return self.fill(3)
+    }
+
+    fill(self: &mut Shelf, n: int) -> int {
+        last := len(self.items) - 1
+        for i in 1..=n {
+            self.items[last].counts.push(i)
+        }
+        return add_item(&mut self.items[last], n)
+    }
+}
+
+main {
+    mut n := 5
+    by := 2
+    echo(add(&mut n, by))
+    echo(add(&mut n, n))
+    echo(n)
+    mut shelf := Shelf(label: "top", items: [Item(name: "tea", counts: [1, 2]), Item(name: "cup", counts: [7])], index: {"tea": 0, "cup": 1})
+    echo(add_shelf(&mut shelf, 10))
+    echo(shelf)
+    echo(shelf.put("pot"))
+    echo(read(&shelf, 2))
+    mut xs := [1]
+    echo(deep(&mut xs, 6))
+    echo(xs)
+    {
+        big := largest(&mut xs)
+        big = big + 1
+        add(&mut big, 5000)
+    }
+    add(largest(&mut xs), 1)
+    echo(xs)
+    mut grid := [[1, 2], [3, 4], [5]]
+    add(largest(row_of(&mut grid, 1)), 40)
+    {
+        row := &mut grid[2]
+        push(&mut row, 6)
+        cell := &mut row[0]
+        cell = cell * 9
+    }
+    for i, row in &mut grid {
+        if i == 0 {
+            continue
+        }
+        for x in &mut row {
+            if x > 40 {
+                x = 0
+                break
+            }
+            x = -x
+        }
+    }
+    echo(grid)
+    // Two steps into what is owned, read, written, and lent.
+    i := 1
+    grid[i][0] = grid[i][0] + grid[0][i]
+    add(&mut grid[i][1], 7)
+    shelf.items[i].name = shelf.items[0].name
+    shelf.items[0].counts[i] = shelf.items[i].counts[0]
+    add(&mut shelf.items[i].counts[0], shelf.items[0].counts[0])
+    echo("{grid} {shelf.items[i]} {shelf.items[0].counts}")
+    mut a := "short"
+    mut b := "much longer"
+    echo(longer(&a, &b))
+    echo(swap_in(&mut a, &mut b))
+    echo("{a}, {b}")
+    {
+        // The borrowed name is shadowed while the loan is out.
+        mut n := [n]
+        add(&mut n[0], 1)
+        view := &n
+        echo(view)
+    }
+    echo(n)
+}

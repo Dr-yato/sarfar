@@ -4,9 +4,9 @@
 
 **SARFAR is a programming language for business software that AI agents write and people have to trust: SaaS back ends, ERP and finance, automation, and agent tools. A wrong program stops, with an error an agent can fix, instead of quietly returning a wrong answer.**
 
-> **Status: v0.82 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no sandbox: a worker process bounds a program's memory and time, and nothing isolates its files or the network beyond the capability checks. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
+> **Status: v0.83 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no sandbox: a worker process bounds a program's memory and time, and nothing isolates its files or the network beyond the capability checks. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2555 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2626 tests passing
 
 ## What SARFAR is built to be
 
@@ -16,7 +16,7 @@ More and more business code is written by AI agents and reviewed by people who c
 | --- | --- | --- |
 | **Secure** | A person writes the rules, and code an agent writes cannot get around them. A program reaches only what it was granted, secrets do not end up in logs, and no program takes the machine down | Built: contracts, ownership, capabilities, secret values, strict typed JSON, an audit log, and a worker process with hard limits. Not a sandbox yet |
 | **Made for agents** | An agent can find out what a program offers, call it with typed data, and repair its own mistakes | Built: errors with stable ids and a fix to paste, JSON output, an MCP server, a language server, and `@entry` functions a host calls with JSON |
-| **Fast** | Business services and data jobs run at native speed | **Not reached.** Programs run in an interpreter that is slower than Python at calls and loops ([measured](docs/benchmarks.md#against-python)). Making it fast is the next main work: a quicker virtual machine first, then native code |
+| **Fast** | Business services and data jobs run at native speed | **Not reached.** Programs run in an interpreter. Since v0.83 it is 4 to 14 times as fast as v0.82 on the eight programs of the benchmark suite: faster than Python on two of them, up to 4.6 times slower on the others, and 6 to 68 times slower than optimized Rust ([measured](docs/benchmarks.md#results), from `bench/results/2026-12-25-8c7f6fc.json`). Native code comes after |
 
 What a business needs is part of the language, not an afterthought: exact decimals, money with its currency, dates with named conventions, typed documents, and rules written next to the code. What a SaaS back end also needs, an HTTP server and databases, is planned and not built.
 
@@ -184,7 +184,7 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 
 ## Not there yet
 
-- **No native compiler.** `sarfar build` exits with code 2. Programs run in a tree-walking interpreter.
+- **No native compiler.** `sarfar build` exits with code 2. Programs run in an interpreter.
 - **Slow.** On eight small programs the interpreter took 25 to 569 times as long as optimized Rust (v0.46.0, one run, one shared machine). See [docs/benchmarks.md](docs/benchmarks.md).
 - **No sandbox.** Since v0.80 a worker process is a resource boundary and a crash boundary around a program (memory, CPU time, elapsed time, output). It is not a sandbox: there is no filesystem or network isolation beyond the capability checks, which live inside the interpreter, and a worker has the rights of the process that started it. Run code that is not trusted in a container as well ([docs/security.md](docs/security.md)).
 - **The hard limits are not the same everywhere, and not always on.** The kernel enforces the memory limit on Linux only; on macOS and Windows the worker's own allocator does, which does not count the allocator's overhead. They are on under `--strict`, with a `--hard-*` flag, for every MCP request, and in the language server; a plain `sarfar run` has no worker. A stop by a hard limit is not reproducible and loses the worker's results.
@@ -271,12 +271,12 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 
 SARFAR aims to be the best language for one thing: business software that agents write and people have to trust. In order:
 
-1. **Speed.** A virtual machine that no longer looks variables up by name, measured against Python and Rust on the same programs, then native code.
+1. **Speed.** The first step is in v0.83: variables have fixed places instead of being looked up by name, and common groups of operations run in one go, measured against Python and Rust on the same programs. Next, more of the same where a measurement shows it is worth it, then native code.
 2. **Services.** Serve `@entry` functions over HTTP, with the same typed arguments, rules, limits, and audit log as a call.
 3. **Data.** Databases with typed rows and transactions, behind a capability.
 4. **Trust.** Approval by a person before an action that matters, and an operating-system sandbox.
 
-None of the four is built yet, and none has a date. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
+Speed has begun, the other three have not, and none has a date. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
 
 ## Contributing
 

@@ -1,0 +1,156 @@
+// Shadowing (v0.83 numbers the variables of a function): the same name bound
+// again in nested blocks, arms, loops, closures, and parameters, with other
+// types, and the outer one read and changed after each inner one ends.
+
+const SIZE := 3
+
+struct Pair {
+    a: int,
+    b: int
+}
+
+param(x: int) -> string {
+    before := x
+    mut x := "text {x}"
+    x = x + "!"
+    {
+        x := before * 2
+        if x > 4 {
+            x := [x, x]
+            return "{x} {before}"
+        }
+    }
+    return x
+}
+
+arms(o: Option[int], x: int) -> int {
+    mut sum := x
+    sum = sum + (match o {
+        Some(value: x) if x > 10 {
+            y := x
+            {
+                x := y + 1
+                sum = sum + x
+            }
+            x
+        }
+        Some(value) {
+            x := value * 100
+            x
+        }
+        None { x }
+    })
+    return sum * 1000 + x
+}
+
+const_shadow(n: int) -> int {
+    before := SIZE
+    if n > 0 {
+        SIZE := n * 10
+        return SIZE + before
+    }
+    return SIZE
+}
+
+main {
+    x := 1
+    echo(x)
+    {
+        x := "inner"
+        echo(x)
+        {
+            mut x := 2.5
+            x = x + 1.0
+            echo(x)
+        }
+        echo(x)
+    }
+    echo(x)
+    if x == 1 {
+        x := x + 10
+        echo(x)
+    } else {
+        x := false
+        echo(x)
+    }
+    echo(param(1))
+    echo(param(5))
+    echo(arms(Option.Some(value: 20), 7))
+    echo(arms(Option.Some(value: 2), 7))
+    echo(arms(Option.None, 7))
+    echo(const_shadow(4))
+    echo(const_shadow(0))
+
+    // The loop's name is the outer one's, and the range reads the outer one.
+    mut i := 3
+    for i in 0..i {
+        {
+            i := i * i
+            echo("in {i}")
+        }
+        echo(i)
+    }
+    i = i + 1
+    echo(i)
+    xs := [[1, 2], [3]]
+    for xs in xs {
+        for i, xs in xs {
+            echo("{i}: {xs}")
+        }
+    }
+    mut n := 0
+    while n < 3 {
+        m := n
+        n = n + 1
+        n := "round {m}"
+        echo(n)
+    }
+    echo(n)
+
+    // One that is bound only on some paths, then a new one with its name.
+    for k in 0..3 {
+        if k == 1 {
+            t := Pair(a: k, b: k)
+            echo(t)
+        }
+        t := k * 5
+        echo(t)
+    }
+
+    // Patterns bind over what they take apart.
+    p := (1, (2, "three"))
+    {
+        (x, p) := clone(p)
+        {
+            (p, x) := clone(p)
+            echo("{x} {p}")
+        }
+        echo("{x} {p}")
+    }
+    echo(p)
+    q := Pair(a: 4, b: 5)
+    {
+        Pair(a: q, b: x) := clone(q)
+        echo(q * x)
+    }
+    echo(q)
+
+    // Closures: a parameter over a capture, and a local over both.
+    factor := 3
+    scale := fn(x: int) -> int {
+        y := x * factor
+        factor := y + 1
+        {
+            x := factor * 2
+            factor := x + y
+            if factor > 40 {
+                return factor
+            }
+        }
+        x + factor
+    }
+    ones := [1, 2, 5]
+    echo(map(&ones, scale))
+    echo(map(&ones, fn(factor: int) -> int { factor + x }))
+    echo(factor)
+}

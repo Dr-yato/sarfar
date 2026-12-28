@@ -1,0 +1,60 @@
+// `from_json` with default values that are computed (only when a document
+// needs them), invariants on every struct it builds, enums, maps, options,
+// and documents that are refused; then `to_json` of what was read.
+
+const FIRST := "y"
+
+enum Kind {
+    Plain,
+    Timed(hours: int, days: [int]),
+    Nested(inner: Option[Line])
+}
+
+struct Line {
+    name: string,
+    count: int := 1,
+    price: Option[money[EUR]] := Option.None,
+    kind: Kind := Kind.Plain,
+    tags: [string] := [FIRST + "-x", "{2 + 3}"]
+    invariant count > 0
+    invariant len(name) > 0
+}
+
+struct Order {
+    id: int,
+    due: Option[date],
+    lines: [Line],
+    extra: Map[string, (int, bool)] := {"none": (0, false)},
+    limit: int := 2 * 3 + 1
+    invariant len(lines) <= limit
+}
+
+read(text: string) -> Result[int, string] {
+    order := Order.from_json(text)?
+    mut n := order.id
+    for line in &order.lines {
+        n = n + line.count
+    }
+    echo(to_json(order))
+    echo(to_json_numbers(order))
+    return Result.Ok(value: n)
+}
+
+main {
+    q := "\""
+    documents := ["\{'id': 1, 'due': null, 'lines': []\}", "\{'id': 2, 'due': '2026-02-28', 'lines': [\{'name': 'tea'\}, \{'name': 'cup', 'count': 3, 'tags': [], 'price': \{'amount': 1.05, 'currency': 'EUR'\}\}], 'limit': 2\}", "\{'id': 3, 'lines': [\{'name': 'a', 'kind': \{'Timed': \{'hours': 4, 'days': [1, 2]\}\}\}, \{'name': 'b', 'kind': \{'Nested': \{'inner': \{'name': 'c', 'kind': 'Plain'\}\}\}\}], 'due': null, 'extra': \{'k': [1, true], 'j': [2, false]\}\}", "\{'id': 4, 'due': null, 'lines': [\{'name': 'a', 'count': 0\}]\}", "\{'id': 5, 'due': null, 'lines': [\{'name': 'a'\}, \{'name': 'b'\}], 'limit': 1\}", "\{'id': 6, 'due': '2026-02-30', 'lines': []\}", "\{'id': 7, 'due': null, 'lines': [\{'name': 'a', 'cuont': 2\}]\}", "\{'id': 8"]
+    for i, document in documents {
+        text := replace(document, "'", q)
+        echo("{i}: {read(text)}")
+    }
+    nested: Result[Map[string, [Option[(int, decimal)]]], string] := from_json(replace("\{'a': [null, [1, '0.10']], 'b': []\}", "'", q))
+    echo(nested)
+    match nested {
+        Ok(value) {
+            echo(to_json(value))
+        }
+        Err(error) {
+            echo(error)
+        }
+    }
+}

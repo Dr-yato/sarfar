@@ -1,0 +1,138 @@
+// Contracts whose clauses read parameters the body shadows, moves, or
+// changes, nested calls inside clauses, invariants checked through loans and
+// `..base`, and contracts inherited from a trait.
+
+struct Range {
+    low: int,
+    high: int,
+    tags: [string] := []
+    invariant low <= high
+    invariant all(&tags, fn(t) { len(t) > 0 })
+}
+
+struct Box {
+    inside: Range,
+    all: [Range]
+    invariant width(&inside) < 100
+}
+
+struct Account {
+    owner: string,
+    balance: int,
+    log: [int]
+    invariant balance >= 0
+    invariant len(log) < 6
+}
+
+trait Sized {
+    size(self: &Self, scale: int) -> int
+        requires scale > 0
+        ensures result % scale == 0
+
+    twice(self: &Self) -> int
+        ensures result >= 0
+    {
+        size := self.size(2)
+        return size * 2
+    }
+}
+
+impl Sized for Range {
+    size(self: &Range, scale: int) -> int
+        ensures result <= self.high * scale
+    {
+        scale := scale * (self.high - self.low)
+        return scale
+    }
+}
+
+impl Sized for Account {
+    size(self: &Account, scale: int) -> int {
+        return self.balance * scale
+    }
+}
+
+width(r: &Range) -> int
+    ensures result >= 0
+{
+    return r.high - r.low
+}
+
+// The clause sees the caller's `n` and `xs`, whatever the body did to them.
+shadowed(n: int, xs: [int]) -> int
+    requires n > 0 && len(xs) > 0
+    ensures result == n * 10 + len(xs)
+{
+    result := xs
+    n := n * 10
+    {
+        xs := len(result)
+        n := n + xs
+        return n
+    }
+}
+
+// Checked at every level of the recursion.
+count_down(n: int) -> int
+    requires n >= 0
+    ensures result == n
+{
+    if n == 0 {
+        return 0
+    }
+    return 1 + count_down(n - 1)
+}
+
+withdraw(account: &mut Account, amount: int) -> int
+    requires amount > 0 && amount <= account.balance
+    ensures result == account.balance
+    ensures account.log[len(account.log) - 1] == amount
+{
+    mut log := clone(account.log)
+    push(&mut log, amount)
+    account.log = log
+    account.balance = account.balance - amount
+    return account.balance
+}
+
+widen(ranges: &mut [Range], by: int) -> int
+    ensures len(ranges) == result
+{
+    for r in &mut ranges {
+        r.high = r.high + by
+        r.low = r.low - by
+    }
+    return len(ranges)
+}
+
+total_size(things: &[dyn Sized]) -> int {
+    mut total := 0
+    for t in &things {
+        total = total + t.size(3) + t.twice()
+    }
+    return total
+}
+
+main {
+    base := Range(low: 1, high: 5, tags: ["a", "b"])
+    wide := Range(high: 50, ..clone(base))
+    echo(wide)
+    mut box := Box(inside: clone(base), all: [clone(base), wide])
+    box.inside.high = 60
+    box.all[1].low = 49
+    mut all := clone(box.all)
+    echo(widen(&mut all, 2))
+    box.all = all
+    echo(box)
+    echo(shadowed(4, [1, 2, 3]))
+    echo(count_down(12))
+    mut account := Account(owner: "ada", balance: 100, log: [])
+    for amount in [10, 20, 30] {
+        echo(withdraw(&mut account, amount))
+    }
+    things: [dyn Sized] := [clone(base), clone(account), clone(box.inside)]
+    echo(total_size(&things))
+    for amount in [15, 25] {
+        echo(withdraw(&mut account, amount))
+    }
+}

@@ -1,16 +1,18 @@
 //! `sarfar-bench`: build the release `sarfar` binary and the optimized Rust
-//! programs, check every checksum, time the suite, and write
+//! programs, check every checksum, time the suite (with an earlier `sarfar`
+//! binary and Python too, when asked), and write
 //! `bench/results/<date>-<commit>.json` and `.md`. See `docs/benchmarks.md`.
 
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sarfar_bench::{
-    describe_machine, git_info, markdown, parse_args, read_loadavg, result_stem, run_suite,
-    utc_timestamp, verify_suite, Options, ProcessExec, Results, Suite, Toolchain, FORMAT, USAGE,
+    describe_machine, git_info, markdown, parse_args, python_is_new_enough, read_loadavg,
+    result_stem, run_suite, utc_timestamp, verify_suite, Lineup, Options, ProcessExec, Results,
+    Suite, Toolchain, FORMAT, USAGE,
 };
 
 /// How each Rust program is compiled: what `cargo build --release` does for
@@ -56,6 +58,14 @@ fn run(options: &Options) -> Result<(), String> {
         return Ok(());
     }
 
+    // Refused before anything is built.
+    let baseline = options.baseline.as_deref().map(baseline).transpose()?;
+    let python = options.python.as_deref().map(python).transpose()?;
+    let lineup = Lineup {
+        baseline: baseline.is_some(),
+        python: python.is_some(),
+    };
+
     let load_start = read_loadavg();
     let root = workspace_root()?;
     // The source as it is built, before anything can change during the run.
@@ -86,19 +96,26 @@ fn run(options: &Options) -> Result<(), String> {
     let mut exec = ProcessExec {
         root: root.clone(),
         sarfar: sarfar.clone(),
+        baseline: baseline.as_ref().map(|(path, _)| path.clone()),
+        python: python.as_ref().map(|(path, _)| path.clone()),
         rust_bin,
     };
     let mut log = |line: &str| eprintln!("sarfar-bench: {line}");
     if options.check_only {
-        verify_suite(&mut exec, &suite, &mut log).map_err(|err| err.to_string())?;
+        verify_suite(&mut exec, &suite, lineup, &mut log).map_err(|err| err.to_string())?;
+        let languages = if lineup == Lineup::default() {
+            "both languages".to_string()
+        } else {
+            format!("{} implementations", lineup.implementations().len())
+        };
         eprintln!(
-            "sarfar-bench: every checksum matches, at two sizes, for {} programs in both languages",
+            "sarfar-bench: every checksum matches, at two sizes, for {} programs in {languages}",
             suite.programs.len()
         );
         return Ok(());
     }
-    let programs =
-        run_suite(&mut exec, &suite, &options.settings, &mut log).map_err(|err| err.to_string())?;
+    let programs = run_suite(&mut exec, &suite, lineup, &options.settings, &mut log)
+        .map_err(|err| err.to_string())?;
     let load_end = read_loadavg();
 
     let now = SystemTime::now()
@@ -117,6 +134,12 @@ fn run(options: &Options) -> Result<(), String> {
             sarfar: version(Command::new(&sarfar).arg("--version")),
             sarfar_build,
             rust_flags: RUST_FLAGS.iter().map(|s| s.to_string()).collect(),
+            baseline_build: baseline
+                .as_ref()
+                .map(|(path, _)| format!("given as {}", path.display())),
+            baseline: baseline.map(|(_, version)| version),
+            python_command: python.as_ref().map(|(path, _)| path.display().to_string()),
+            python: python.map(|(_, version)| version),
         },
         settings: options.settings,
         programs,
@@ -194,17 +217,53 @@ fn compile_rust(root: &Path, rustc: &str, suite: &Suite, out: &Path) -> Result<(
     Ok(())
 }
 
+/// The baseline binary and its version. The programs run in the repository
+/// root, so a relative path is resolved here, where it was typed.
+fn baseline(path: &Path) -> Result<(PathBuf, String), String> {
+    let path = path::absolute(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    match version(Command::new(&path).arg("--version")) {
+        version if version.starts_with("sarfar ") => Ok((path, version)),
+        _ => Err(format!(
+            "`--baseline`: {} is not a sarfar binary",
+            path.display()
+        )),
+    }
+}
+
+/// The Python interpreter and its version, at least 3.10, which
+/// `bench/python/match.py` needs. A bare name is looked up in `PATH`; a
+/// relative path is resolved as [`baseline`] does.
+fn python(path: &Path) -> Result<(PathBuf, String), String> {
+    let path = if path.components().count() > 1 {
+        path::absolute(path).map_err(|err| format!("{}: {err}", path.display()))?
+    } else {
+        path.to_path_buf()
+    };
+    // One line for CPython. PyPy names itself on a second one, which belongs
+    // in the results.
+    let version = version_text(Command::new(&path).arg("--version"));
+    let version = version.lines().collect::<Vec<_>>().join(" ");
+    if !python_is_new_enough(&version) {
+        return Err(format!(
+            "`--python`: {} is not Python 3.10 or later (`--version` printed `{version}`)",
+            path.display()
+        ));
+    }
+    Ok((path, version))
+}
+
 /// The first line a `--version` command prints, or `unknown`.
 fn version(command: &mut Command) -> String {
+    let text = version_text(command);
+    text.lines().next().unwrap_or("unknown").trim().to_string()
+}
+
+/// Everything a `--version` command prints; empty when it fails.
+fn version_text(command: &mut Command) -> String {
     command
         .output()
         .ok()
         .filter(|out| out.status.success())
-        .and_then(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .next()
-                .map(|line| line.trim().to_string())
-        })
-        .unwrap_or_else(|| "unknown".into())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_default()
 }

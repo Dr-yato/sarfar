@@ -327,11 +327,17 @@ fn a_log_that_cannot_be_written_on_is_still_one_chain() {
     let (mut cut, mut ended) = (0, 0);
     for width in (1..240).step_by(12) {
         let name = "f".repeat(width);
+        // Two calls, or eight: the logs reach past the limit of either
+        // shell. Until v0.83 the longest had 2,070 bytes, which a shell that
+        // counts in units of 1,024, as macOS's does, let through whole.
+        let calls: String = (0..if width % 24 == 1 { 2 } else { 8 })
+            .map(|i| format!("    echo({name}(money({i}0.50d, \"EUR\")))\n"))
+            .collect();
         write(
             &dir,
             &[(
                 "p.sfr",
-                &format!("{name}(n: money[EUR]) -> money[EUR]\n    requires n > money(0d, \"EUR\")\n{{\n    return mul(n, 0.19d, Rounding.HalfUp)\n}}\n\nmain {{\n    echo({name}(money(10.50d, \"EUR\")))\n    echo({name}(money(20.50d, \"EUR\")))\n}}\n"),
+                &format!("{name}(n: money[EUR]) -> money[EUR]\n    requires n > money(0d, \"EUR\")\n{{\n    return mul(n, 0.19d, Rounding.HalfUp)\n}}\n\nmain {{\n{calls}}}\n"),
             )],
         );
         // 1.5 or 3 KiB, as the shell counts: some of the records.

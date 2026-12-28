@@ -112,7 +112,7 @@ impl Vm<'_> {
                 let rounded = d
                     .round_to_with(places as u32, rounding)
                     .map_err(|e| self.decimal_error(e, "round_to", false, span))?;
-                self.decimal_rounded(span, "round_to", rounding, argc == 3, exact(d), rounded)?;
+                self.decimal_rounded(span, "round_to", rounding, argc == 3, || exact(d), rounded)?;
                 Value::Decimal(rounded)
             }
             Builtin::ParseDecimal => {
@@ -152,10 +152,12 @@ impl Vm<'_> {
                 let result =
                     result.map_err(|e| self.decimal_error(e, which.name(), false, span))?;
                 if self.audited() {
-                    let unrounded = if which == Builtin::Mul {
-                        exact(a).mul(&exact(b))
-                    } else {
-                        exact(a).div(&exact(b))
+                    let unrounded = || {
+                        if which == Builtin::Mul {
+                            exact(a).mul(&exact(b))
+                        } else {
+                            exact(a).div(&exact(b))
+                        }
                     };
                     self.decimal_rounded(span, which.name(), rounding, true, unrounded, result)?;
                 }
@@ -195,7 +197,7 @@ impl Vm<'_> {
                             "to_int",
                             rule,
                             rounding.is_some(),
-                            exact(given),
+                            || exact(given),
                             whole,
                         )?;
                         Value::Int(n)
@@ -216,14 +218,15 @@ impl Vm<'_> {
     }
 
     /// Record that `builtin` rounded `unrounded` to the decimal `result`
-    /// (v0.79); `named` is whether the call named its rule.
+    /// (v0.79); `named` is whether the call named its rule. Without an
+    /// audit log the exact value is not worked out (v0.83).
     pub(super) fn decimal_rounded(
         &mut self,
         span: Span,
         builtin: &'static str,
         rule: Rounding,
         named: bool,
-        unrounded: Ratio,
+        unrounded: impl FnOnce() -> Ratio,
         result: Dec,
     ) -> Rt<()> {
         if !self.audited() {
@@ -235,7 +238,7 @@ impl Vm<'_> {
             rule,
             named,
             None,
-            unrounded,
+            unrounded(),
             exact(result),
             result.to_text(),
         )

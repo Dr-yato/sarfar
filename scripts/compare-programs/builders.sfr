@@ -1,0 +1,91 @@
+// Values that grow and shrink inside nested scopes, for where a memory
+// limit stops: strings built in loops, arrays of arrays, maps of structs,
+// moves out of and into variables, and values that die at each kind of exit.
+
+struct Row {
+    id: int,
+    cells: [string]
+}
+
+wide(n: int) -> Row {
+    mut cells: [string] := []
+    for i in 0..n {
+        cell := "cell {i} of {n}"
+        if i % 3 == 2 {
+            continue
+        }
+        cells.push(cell)
+    }
+    return Row(id: n, cells: cells)
+}
+
+joined(rows: [Row]) -> string {
+    mut text := ""
+    for row in rows {
+        line := join(row.cells, ";")
+        if len(line) > 60 {
+            short := "{row.id}: many"
+            text = "{text}{short}\n"
+            continue
+        }
+        text = "{text}{row.id}: {line}\n"
+    }
+    return text
+}
+
+main {
+    mut rows: [Row] := []
+    for n in 1..=8 {
+        row := wide(n)
+        if n % 2 == 0 {
+            kept := clone(row)
+            rows.push(kept)
+        } else {
+            rows.push(row)
+        }
+    }
+    echo(len(joined(clone(rows))))
+    mut by_id := {0: Row(id: 0, cells: [])}
+    while true {
+        if len(rows) == 0 {
+            break
+        }
+        value := rows.pop()
+        key := value.id
+        by_id.insert(key, value)
+    }
+    mut few := 0
+    for id, row in &mut by_id {
+        mut big := repeat_text(join(row.cells, ""), 4)
+        if len(big) < 100 {
+            row.cells = [big]
+            few = few + 1
+            continue
+        }
+        big = ""
+        row.cells = [big]
+    }
+    echo("{few} {by_id}")
+    for id in [0, 3, 8] {
+        gone := by_id.remove(id)
+        echo(gone)
+    }
+    echo(by_id.len())
+    mut a := [1, 2, 3]
+    mut b := [a, [4]]
+    {
+        a := clone(b)
+        b = [clone(a[1]), clone(a[0]), clone(a[1])]
+    }
+    a = clone(b[1])
+    b = []
+    echo("{a} {b}")
+}
+
+repeat_text(s: string, n: int) -> string {
+    mut out := s
+    repeat n {
+        out = out + s
+    }
+    return out
+}

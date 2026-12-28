@@ -54,12 +54,20 @@ fn program(kind: &str) -> String {
         "emptied maps" => "mut a: [Map[int, int]] := []\nmut i := 0\nwhile true {\n    mut m: Map[int, int] := {}\n    m.insert(i, i)\n    m.remove(i)\n    push(&mut a, m)\n    i = i + 1\n}".to_string(),
         "loops in recursion" => "echo(looped(0))".to_string(),
         "loans down a recursion" => "a := chain(100000)\necho(follow(&a, 0))".to_string(),
+        // v0.83: a range is kept in a block of its own.
+        "ranges" => "mut a := [0..1]\nwhile true {\n    push(&mut a, 0..5)\n}".to_string(),
+        // v0.83: the variables of every frame are in one list, whose room
+        // is not counted as such.
+        "wide frames" => "echo(wide(0, 1, 2, 3, 4, 5, 6))".to_string(),
+        "frames left behind" => "echo(back(0, 12000, 2, 3, 4, 5, 6))\nmut a := [\"\"]\nwhile true {\n    push(&mut a, repeated(\"x\", 60000))\n}".to_string(),
         other => panic!("no program for {other}"),
     };
     let header = match kind {
         "functions" => format!("{}(x: int) -> int {{\n    return x\n}}\n\n", long_name()),
         "structs" => "struct P {\n    x: int,\n    y: int\n}\n\n".to_string(),
         "call frames" => "deep(n: int) -> int {\n    a := n\n    b := n + 1\n    return deep(n + 1) + a + b\n}\n\n".to_string(),
+        "wide frames" => "wide(n: int, a: int, b: int, c: int, d: int, e: int, f: int) -> int {\n    return wide(n + 1, a, b, c, d, e, f) + a\n}\n\n".to_string(),
+        "frames left behind" => "back(n: int, last: int, a: int, b: int, c: int, d: int, e: int) -> int {\n    if n == last {\n        return a\n    }\n    return back(n + 1, last, a, b, c, d, e) + a\n}\n\n".to_string(),
         "loops in recursion" => "looped(n: int) -> int {\n    mut t := 0\n    repeat 1 {\n        repeat 1 {\n            repeat 1 {\n                repeat 1 {\n                    t = looped(n + 1)\n                }\n            }\n        }\n    }\n    return t\n}\n\n".to_string(),
         // Each level lends on a part one step deeper than the last, so the
         // paths of the loans held grow with the square of the depth.
@@ -70,7 +78,7 @@ fn program(kind: &str) -> String {
     format!("{header}main {{\n{body}}}\n")
 }
 
-const KINDS: [&str; 19] = [
+const KINDS: [&str; 22] = [
     "ints",
     "strings",
     "functions",
@@ -90,6 +98,9 @@ const KINDS: [&str; 19] = [
     "emptied maps",
     "loops in recursion",
     "loans down a recursion",
+    "ranges",
+    "wide frames",
+    "frames left behind",
 ];
 
 fn status_kb(field: &str) -> u64 {

@@ -151,7 +151,7 @@ impl Vm<'_> {
                         Some(crate::types::ZERO_STEP_FIX.into()),
                     ));
                 }
-                Ok(Value::Range(RangeVal { step, ..range }))
+                Ok(Value::Range(Box::new(RangeVal { step, ..range })))
             }
             Builtin::ToArray => {
                 let range = self.pop_range(span)?;
@@ -191,7 +191,7 @@ impl Vm<'_> {
 
     fn pop_range(&mut self, span: Span) -> Rt<RangeVal> {
         match self.pop(span)? {
-            Value::Range(range) => Ok(range),
+            Value::Range(range) => Ok(*range),
             _ => Err(self.internal(span, "expected a range")),
         }
     }

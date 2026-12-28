@@ -1,0 +1,192 @@
+// `break`, `continue`, and `return` out of nested blocks, `if`s, and `match`
+// arms, inside every kind of loop, with names bound at each level: each jump
+// must leave exactly the scopes and the loops it is inside.
+
+enum Step {
+    Skip,
+    Stop,
+    Add(n: int),
+    Twice(inner: [int])
+}
+
+walk(steps: &[Step]) -> string {
+    mut log := ""
+    mut total := 0
+    for i, s in &steps {
+        a := i * 10
+        match s {
+            Skip {
+                b := a + 1
+                {
+                    c := b
+                    if c > 0 {
+                        d := c
+                        log = log + "s{d}"
+                        continue
+                    }
+                }
+                log = log + "never"
+            }
+            Stop {
+                b := a + 2
+                if b % 2 == 0 {
+                    {
+                        c := b
+                        log = log + "x{c}"
+                        break
+                    }
+                }
+            }
+            Add(n) if n < 0 {
+                for j in 0..5 {
+                    k := j + n
+                    match k {
+                        0 {
+                            z := j
+                            log = log + "[{z}]"
+                            break
+                        }
+                        ..-2 {
+                            continue
+                        }
+                        else {
+                            log = log + "({k})"
+                        }
+                    }
+                    total = total + 1
+                }
+            }
+            Add(n) {
+                total = total + n
+            }
+            Twice(inner) {
+                for x in inner {
+                    if x == 0 {
+                        continue
+                    }
+                    y := x * 2
+                    if y > 10 {
+                        break
+                    }
+                    total = total + y
+                }
+            }
+        }
+        e := total
+        log = log + ".{e}"
+    }
+    return "{log}={total}"
+}
+
+// Leaves two loops and three blocks at once, with loop bookkeeping of each
+// kind behind it.
+look_for(grid: &[[int]], wanted: int) -> Option[(int, int)] {
+    repeat 2 {
+        for i, row in &grid {
+            mut j := 0
+            while true {
+                if j >= len(row) {
+                    break
+                }
+                cell := row[j]
+                if cell == wanted {
+                    found := (i, j)
+                    match found {
+                        (0, _) {
+                            echo("in the first row")
+                            return Option.Some(value: found)
+                        }
+                        (r, c) if r == c {
+                            return Option.Some(value: (r, c))
+                        }
+                        _ {
+                            j = j + 1
+                            continue
+                        }
+                    }
+                }
+                j = j + 1
+            }
+        }
+    }
+    return Option.None
+}
+
+parse_all(words: &[string]) -> Result[int, string] {
+    mut sum := 0
+    for w in &words {
+        for part in split(w, ",") {
+            if part == "" {
+                continue
+            }
+            n := parse_int(part)?
+            {
+                sum := sum + n
+                if sum > 100 {
+                    return Result.Err(error: "too much at {part}: {sum}")
+                }
+            }
+            sum = sum + n
+        }
+    }
+    return Result.Ok(value: sum)
+}
+
+main {
+    steps := [Step.Add(n: 1), Step.Skip, Step.Add(n: -2), Step.Twice(inner: [1, 0, 3, 9, 1]), Step.Skip, Step.Stop, Step.Add(n: 99)]
+    echo(walk(&steps))
+    grid := [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+    echo(look_for(&grid, 3))
+    echo(look_for(&grid, 5))
+    echo(look_for(&grid, 7))
+    echo(look_for(&grid, 10))
+    for words in [["1,2", "", ",3"], ["50,", "49", "2,3"], ["1", "x"]] {
+        echo(parse_all(&words))
+    }
+
+    // Loops of each kind inside each other, left at each depth.
+    mut trail: [int] := []
+    repeat 3 {
+        for i in 1..=4 {
+            if i == 2 {
+                continue
+            }
+            for k, v in {"a": 1, "b": 2, "c": 3} {
+                if v == i {
+                    break
+                }
+                repeat 2 {
+                    push(&mut trail, v * 10 + i)
+                    if len(trail) % 3 == 0 {
+                        break
+                    }
+                }
+                if len(trail) > 9 {
+                    break
+                }
+            }
+            if len(trail) > 9 {
+                break
+            }
+        }
+        push(&mut trail, 0)
+    }
+    echo(trail)
+    mut n := 27
+    mut seen := 0
+    while n != 1 {
+        seen = seen + 1
+        if n % 2 == 0 {
+            half := n / 2
+            n = half
+            continue
+        }
+        n = 3 * n + 1
+        if seen > 30 {
+            last := n
+            echo("gave up at {last}")
+            break
+        }
+    }
+    echo(seen)
+}

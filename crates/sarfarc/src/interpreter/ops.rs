@@ -2,7 +2,8 @@
 
 use std::rc::Rc;
 
-use super::value::{MapKey, RefStep, Value};
+use super::slots::Var;
+use super::value::{MapKey, Name, Steps, Value};
 use crate::ast::*;
 use crate::span::Span;
 
@@ -14,13 +15,13 @@ pub(super) enum Op {
     Bool(bool),
     Str(String),
     Load {
-        name: String,
+        var: Var,
         span: Span,
         /// Take a non-copy slot. A copy or a read leaves the slot filled.
         take: bool,
     },
     Bind {
-        name: String,
+        var: Var,
         mutable: bool,
     },
     /// `*` or `/` of two decimals (v0.71), with the operands as written,
@@ -47,26 +48,26 @@ pub(super) enum Op {
     /// Push a loan of a binding, or of a part of it, for a call argument or a
     /// `&mut` loop. Pops one value per `PathOp::Index`, pushed before it.
     Borrow {
-        name: String,
+        var: Var,
         path: Vec<PathOp>,
         span: Span,
     },
     Assign {
-        name: String,
+        var: Var,
         span: Span,
     },
     /// Pop one value per `PathOp::Index` and push a copy of the element or
     /// field at `name` followed by `path`, without copying the rest of the
     /// value (v0.33). Bounds are checked as for `Index`.
     ReadPlace {
-        name: String,
+        var: Var,
         path: Vec<PathOp>,
         span: Span,
     },
     /// Pops the value, then one index per `PathOp::Index`, and writes the
     /// place `name` followed by `path`.
     PlaceAssign {
-        name: String,
+        var: Var,
         path: Vec<PathOp>,
         span: Span,
     },
@@ -184,9 +185,9 @@ pub(super) enum Op {
         span: Span,
     },
     For {
-        name: String,
-        /// `for i, x in xs` (v0.28): the name that gets the position.
-        index: Option<String>,
+        var: Var,
+        /// `for i, x in xs` (v0.28): the variable that gets the position.
+        index: Option<Var>,
         after: usize,
         span: Span,
     },
@@ -197,7 +198,7 @@ pub(super) enum Op {
     },
     /// `for i in a..b` (v0.28): pop the end, then the start.
     ForRange {
-        name: String,
+        var: Var,
         inclusive: bool,
         after: usize,
         span: Span,
@@ -242,18 +243,18 @@ pub(super) enum Op {
     /// between says which clause was being checked.
     ContractBegin(Rc<Clause>),
     ContractCheck(Rc<Clause>),
-    /// Copy the parameter `name` into the hidden slot `into` when the
+    /// Copy the parameter `var` into the hidden slot `into` when the
     /// function is entered, for its `ensures` clauses: a deep copy of a
     /// value, the loan itself of a borrow.
     Snapshot {
-        name: String,
-        into: String,
+        var: Var,
+        into: Var,
     },
     /// The end of the hidden function that checks `ensures` clauses or
     /// invariants: leave its frame and hand back the value in `slot`, as
     /// the frame's kind says.
     ContractDone {
-        slot: &'static str,
+        slot: Var,
     },
     /// A JSON built-in (v0.77), with what the call reads or writes.
     /// `to_json` and `to_json_numbers` take their value from the stack.
@@ -407,13 +408,13 @@ pub(super) enum Loop {
     },
     /// `for v in &mut xs`: iterate the owner in place, lending each element.
     ForLoan {
-        scope: usize,
-        owner: String,
-        path: Vec<RefStep>,
+        slot: usize,
+        owner: Name,
+        path: Steps,
         len: usize,
         index: usize,
-        name: String,
-        index_name: Option<String>,
+        var: Var,
+        index_var: Option<Var>,
         /// For `for key, value in &mut m` (v0.51): the map's keys, fixed
         /// when the loop starts, since the map cannot change while it runs.
         /// Each value is lent by its key, and the first name gets the key.
@@ -422,9 +423,9 @@ pub(super) enum Loop {
     For {
         items: Vec<Value>,
         index: usize,
-        name: String,
-        index_name: Option<String>,
-        /// For a map (v0.33): the keys, which the first name gets instead
+        var: Var,
+        index_var: Option<Var>,
+        /// For a map (v0.33): the keys, which the first variable gets instead
         /// of a position.
         keys: Option<Vec<Value>>,
     },
@@ -436,6 +437,6 @@ pub(super) enum Loop {
         current: i64,
         last: i64,
         step: i64,
-        name: String,
+        var: Var,
     },
 }

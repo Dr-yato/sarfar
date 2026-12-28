@@ -1,0 +1,105 @@
+// One list grows by a number a round, while each loop makes and drops one
+// kind of value. The interpreter measures its memory when its estimate has
+// grown by an eighth, and the list makes each measure a new peak: over some
+// hundred rounds, a value or a scope counted one byte off moves the peak.
+
+struct Part {
+    id: int,
+    name: string
+}
+
+enum Shape {
+    Dot,
+    Line(from: int, to: int)
+}
+
+called(n: int, xs: &[int]) -> int {
+    a := n
+    {
+        b := a
+        return b + len(xs)
+    }
+}
+
+lent(xs: &mut [int], n: int) -> int {
+    push(&mut xs, n)
+    return n
+}
+
+main {
+    rounds := 0..600
+    mut xs: [int] := []
+    echo("scopes")
+    for i in rounds {
+        a := i
+        {
+            b := a
+            xs.push(b)
+        }
+    }
+    echo("calls")
+    for i in rounds {
+        xs.push(called(i, &xs))
+    }
+    echo("loans")
+    for i in rounds {
+        lent(&mut xs, i)
+    }
+    echo("closures")
+    for i in rounds {
+        f := fn(n: int) -> int { n + i }
+        xs.push(f(i))
+    }
+    echo("strings")
+    for i in rounds {
+        s := "{i} and {i + 1}"
+        xs.push(len(s + "!"))
+    }
+    echo("arrays")
+    for i in rounds {
+        ys := [i, i, i]
+        xs.push(ys[1])
+    }
+    echo("tuples")
+    for i in rounds {
+        (a, _) := (i, [i])
+        xs.push(a)
+    }
+    echo("structs")
+    for i in rounds {
+        p := Part(id: i, name: "p")
+        q := Part(id: i + 1, ..p)
+        xs.push(q.id)
+    }
+    echo("variants")
+    for i in rounds {
+        s := if i % 2 == 0 { Shape.Dot } else { Shape.Line(from: i, to: i) }
+        xs.push(match s {
+            Dot { 0 }
+            Line(from, to) { from + to }
+        })
+    }
+    echo("maps and sets")
+    for i in rounds {
+        m := {i: i, i + 1: i}
+        s := {i}
+        xs.push(m.len() + s.len())
+    }
+    echo("loops")
+    for i in rounds {
+        for j in [i] {
+            xs.push(j)
+        }
+        repeat 1 {
+            k := i
+            xs[k] = k
+        }
+    }
+    echo("amounts")
+    for i in rounds {
+        m := money(1.05d, "EUR") * i
+        o := Option.Some(value: m)
+        xs.push(if o.is_some() { 1 } else { 0 })
+    }
+    echo("{len(xs)} {sum(xs)}")
+}
