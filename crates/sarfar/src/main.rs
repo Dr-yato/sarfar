@@ -14,6 +14,7 @@ mod http;
 mod lsp;
 mod mcp;
 mod os;
+mod protocol;
 mod sandbox;
 mod scan;
 mod serve;
