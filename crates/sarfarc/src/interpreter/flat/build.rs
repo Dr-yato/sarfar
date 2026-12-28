@@ -33,6 +33,10 @@ const SMALL: usize = 20;
 /// The most ops that are compiled at once.
 const LARGEST: usize = 4000;
 
+/// How many leaves may be compiled at once, each for a call in the one before:
+/// each takes some of this thread's stack.
+const DEEPEST: usize = 64;
+
 /// Compile the region whose head is `head`, where the running frame is.
 /// `None` when it is not one that can be.
 pub(super) fn region(vm: &Vm, flat: &mut Flat, head: Head) -> Option<u32> {
@@ -143,6 +147,9 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
         let gives = flat.units[unit as usize].gives?;
         return Some((unit, gives));
     }
+    if flat.making >= DEEPEST {
+        return None;
+    }
     let compiled = vm.funcs.get(func as usize)?;
     let id = flat.units.len() as u32;
     let mut state = State {
@@ -181,6 +188,7 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
         state: state.clone(),
     });
     flat.leaves.insert(key.clone(), Some(id));
+    flat.making += 1;
     let made = (compiled.simple_params
         && compiled.params.len() == kinds.len()
         && compiled.ensures.is_none()
@@ -198,6 +206,7 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
             code.iter().all(plain).then_some(unit)
         })
         .flatten();
+    flat.making -= 1;
     let Some((unit, gives)) = made.and_then(|unit| Some((unit.gives?, unit)).map(|(g, u)| (u, g)))
     else {
         flat.leaves.insert(key, None);

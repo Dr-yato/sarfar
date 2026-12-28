@@ -475,6 +475,8 @@ pub(super) struct Flat {
     /// [`OP_ROOM`] for each op of the program. With none left nothing more is
     /// compiled.
     room: usize,
+    /// How many leaves are being compiled, each for a call in the one before.
+    making: usize,
     /// The regions of each head.
     regions: HashMap<u32, Vec<u32>>,
     /// The leaves by function and the kinds of their arguments. `None` for

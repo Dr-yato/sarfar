@@ -955,6 +955,24 @@ fn loops_in_very_many_loops() {
     println!("{status}");
 }
 
+/// A function is compiled with the one it calls, and that with the next, but
+/// not all of a long row: this program ended in a stack overflow.
+#[test]
+fn a_very_long_row_of_functions() {
+    let count = 16_000;
+    let mut src = String::new();
+    for i in 0..count {
+        let next = i + 1;
+        src += &format!("f{i}(x: int) -> int {{\nif x > {i} {{ return x }}\n");
+        src += &format!("return x * (x + (x - x * (f{next}(x + 1) + 1))) % 7\n}}\n");
+    }
+    src += &format!("f{count}(x: int) -> int {{ return x }}\n");
+    src += "main {\nmut n := 0\nfor i in 0..60 { n = n + f0(i) }\necho(n)\n}\n";
+    let report = run(&src, None, None, false);
+    assert!(report.ok, "{}", render_human(&report.diagnostics));
+    assert_eq!(report.stdout, "1770\n");
+}
+
 /// The rounding records of a division in a loop: one for each turn, in
 /// order, with its exact result.
 #[test]
