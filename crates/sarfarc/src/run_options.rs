@@ -84,6 +84,12 @@ pub struct RunOptions {
     pub max_source: Option<u64>,
     /// Write an audit log of the run (v0.79). `None`: none.
     pub audit: Option<AuditOptions>,
+    /// The host's key for the log's hash chain ([`crate::chain`]). `None`:
+    /// the chain has no key. Never the program's to see.
+    pub audit_key: Option<crate::chain::AuditKey>,
+    /// The hard limits of the worker process the run is done in, for the
+    /// log's header: whoever starts the worker sets them.
+    pub audit_hard: Option<crate::audit::AuditHardLimits>,
 }
 
 /// Where the audit log of a run goes, and how many event records it may

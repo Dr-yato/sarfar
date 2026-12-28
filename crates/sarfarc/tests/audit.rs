@@ -32,6 +32,14 @@ fn records(report: &Report) -> Vec<Value> {
         .collect()
 }
 
+/// `record` without its hash, which `chain.rs` is about.
+fn bare(record: &Value) -> Value {
+    let mut record = record.clone();
+    let hash = record.as_object_mut().unwrap().remove("hash");
+    assert_eq!(hash.unwrap().as_str().unwrap().len(), 64);
+    record
+}
+
 fn of_kind<'a>(records: &'a [Value], kind: &str) -> Vec<&'a Value> {
     records.iter().filter(|r| r["record"] == kind).collect()
 }
@@ -227,7 +235,7 @@ fn every_rounding_is_recorded_with_its_exact_value_and_difference() {
     for (i, (record, expected)) in roundings.iter().zip(ROUNDINGS).enumerate() {
         let (call, builtin, rule, named, currency, exact, result, difference) = expected;
         assert_eq!(
-            **record,
+            bare(record),
             json!({
                 "record": "rounding",
                 "seq": i as u64 + 2,
@@ -256,7 +264,7 @@ fn conversions_splits_and_allocations_are_recorded() {
     let all = records(&report);
     let conversions = of_kind(&all, "conversion");
     assert_eq!(
-        *conversions[0],
+        bare(conversions[0]),
         json!({
             "record": "conversion", "seq": 2, "file": "fx.sfr", "line": 3, "function": "main",
             "builtin": "convert", "rule": "HalfUp", "from": "USD", "to": "JPY",
@@ -271,7 +279,7 @@ fn conversions_splits_and_allocations_are_recorded() {
     assert_eq!(conversions[1]["builtin"], "convert_div");
     let split = of_kind(&all, "split")[0];
     assert_eq!(
-        *split,
+        bare(split),
         json!({
             "record": "split", "seq": 4, "file": "fx.sfr", "line": 5, "function": "main",
             "currency": "EUR", "amount": "100.00", "parts": 3, "rule": "Last",
@@ -280,7 +288,7 @@ fn conversions_splits_and_allocations_are_recorded() {
     );
     let allocate = of_kind(&all, "allocate")[0];
     assert_eq!(
-        *allocate,
+        bare(allocate),
         json!({
             "record": "allocate", "seq": 5, "file": "fx.sfr", "line": 6, "function": "main",
             "currency": "EUR", "amount": "10.00", "weights": ["1", "2"],

@@ -22,11 +22,15 @@ const H0: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 
-/// A SHA-256 computation fed in pieces.
+/// A SHA-256 computation fed in pieces. Cloning one keeps what was fed so
+/// far, which a keyed hash uses to start from its key each time.
+#[derive(Clone)]
 pub(crate) struct Sha256 {
     state: [u32; 8],
-    /// Bytes not yet making a whole 64-byte block.
-    pending: Vec<u8>,
+    /// Bytes not yet making a whole 64-byte block: the first `held` of
+    /// these.
+    pending: [u8; 64],
+    held: usize,
     /// Bytes fed so far.
     length: u64,
 }
@@ -35,47 +39,57 @@ impl Sha256 {
     pub fn new() -> Sha256 {
         Sha256 {
             state: H0,
-            pending: Vec::with_capacity(64),
+            pending: [0; 64],
+            held: 0,
             length: 0,
         }
     }
 
     pub fn update(&mut self, mut bytes: &[u8]) {
         self.length = self.length.wrapping_add(bytes.len() as u64);
-        if !self.pending.is_empty() {
-            let take = (64 - self.pending.len()).min(bytes.len());
-            self.pending.extend_from_slice(&bytes[..take]);
+        if self.held > 0 {
+            let take = (64 - self.held).min(bytes.len());
+            self.pending[self.held..self.held + take].copy_from_slice(&bytes[..take]);
+            self.held += take;
             bytes = &bytes[take..];
-            if self.pending.len() < 64 {
+            if self.held < 64 {
                 return;
             }
-            let block: [u8; 64] = self.pending[..].try_into().expect("64 bytes");
+            let block = self.pending;
             self.compress(&block);
-            self.pending.clear();
+            self.held = 0;
         }
         let mut blocks = bytes.chunks_exact(64);
         for block in &mut blocks {
             self.compress(block.try_into().expect("64 bytes"));
         }
-        self.pending.extend_from_slice(blocks.remainder());
+        let rest = blocks.remainder();
+        self.pending[..rest.len()].copy_from_slice(rest);
+        self.held = rest.len();
+    }
+
+    /// The digest, as its 32 bytes.
+    pub fn bytes(mut self) -> [u8; 32] {
+        let bits = self.length.wrapping_mul(8);
+        // A one bit, zeros up to 56 bytes of a block, the length in bits.
+        let mut tail = [0u8; 128];
+        tail[..self.held].copy_from_slice(&self.pending[..self.held]);
+        tail[self.held] = 0x80;
+        let end = if self.held < 56 { 64 } else { 128 };
+        tail[end - 8..end].copy_from_slice(&bits.to_be_bytes());
+        for block in tail[..end].chunks_exact(64) {
+            self.compress(block.try_into().expect("64 bytes"));
+        }
+        let mut out = [0; 32];
+        for (four, word) in out.chunks_exact_mut(4).zip(self.state) {
+            four.copy_from_slice(&word.to_be_bytes());
+        }
+        out
     }
 
     /// The digest, as 64 lowercase hexadecimal digits.
-    pub fn hex(mut self) -> String {
-        let bits = self.length.wrapping_mul(8);
-        let mut tail = std::mem::take(&mut self.pending);
-        tail.push(0x80);
-        while tail.len() % 64 != 56 {
-            tail.push(0);
-        }
-        tail.extend_from_slice(&bits.to_be_bytes());
-        for block in tail.chunks_exact(64) {
-            self.compress(block.try_into().expect("64 bytes"));
-        }
-        self.state
-            .iter()
-            .map(|word| format!("{word:08x}"))
-            .collect()
+    pub fn hex(self) -> String {
+        hex(&self.bytes())
     }
 
     fn compress(&mut self, block: &[u8; 64]) {
@@ -116,6 +130,17 @@ impl Sha256 {
             *word = word.wrapping_add(add);
         }
     }
+}
+
+/// Bytes as lowercase hexadecimal digits.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(DIGITS[usize::from(byte >> 4)] as char);
+        out.push(DIGITS[usize::from(byte & 15)] as char);
+    }
+    out
 }
 
 #[cfg(test)]

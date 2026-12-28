@@ -36,6 +36,8 @@ use sarfarc::{
     VERSION,
 };
 
+use sarfarc::chain::{AuditKey, ChainStatus};
+
 use hard::{Hard, Role};
 
 /// The address-space limit of this process, when it is below what sarfar
@@ -173,6 +175,8 @@ fn not_utf8(args: &[String], bad: usize) -> Result<i32, String> {
         "--audit",
         "--audit-max-records",
         "--audit-max-bytes",
+        "--audit-key-file",
+        "--seal",
         "--hard-memory",
         "--hard-seconds",
         "--hard-wall-seconds",
@@ -254,7 +258,8 @@ COMMANDS:
         --max-output BYTES               Stop before output and files written pass BYTES (SFR-E0110)
         --strict                         Every capability, args() and read_line() too, must be
                                          declared with @allow; limits default to 100000000 steps,
-                                         256M memory, 16M output, 1M of source (docs/security.md)
+                                         256M memory, 16M output, 1M of source (docs/security.md);
+                                         a package's dependencies must match its sarfar.lock
         --max-source BYTES               Refuse more source than BYTES, imports included, before
                                          reading it (SFR-E0046; 16M by default, 1M with --strict)
         --audit FILE                     Write an audit log of every rounding, split, conversion,
@@ -262,6 +267,10 @@ COMMANDS:
                                          docs/audit.md)
         --audit-max-records N            Cap on its event records (default 100000)
         --audit-max-bytes BYTES          Cap on their bytes (default 64M)
+        --audit-key-file FILE            Chain the log with the key in FILE (32 to 4096 bytes), which
+                                         the program can never read. With or without it, the log's
+                                         last hash, its seal, is the last line of standard error
+                                         (`audit_seal` in JSON): store it away from the log
         --hard-memory BYTES              Do the work in a worker process that may take BYTES of
                                          memory, enforced outside the interpreter (SFR-E0112); at
                                          least 512M. Under --strict: 512M plus 4 times --max-memory
@@ -308,7 +317,7 @@ COMMANDS:
         --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...]
                                          As for run
         --max-steps, --max-memory, --max-output, --max-source, --strict,
-        --audit FILE, --audit-max-records, --audit-max-bytes
+        --audit FILE, --audit-max-records, --audit-max-bytes, --audit-key-file
                                          As for run; the arguments' decode and
                                          the result's encode count (a limit hit
                                          there is exit 1, not 5)
@@ -321,6 +330,12 @@ COMMANDS:
                                          rounding differences per currency, the largest one
         --strict                         Read the log in a worker process under the default hard
                                          limits
+        --audit-key-file FILE            The key the log was chained with, if it had one
+    audit verify <file> [--seal HASH] [--output human|json]
+                                         Check a log's hash chain, and that it ends in HASH: exit 0
+                                         intact and complete, 4 intact but incomplete, 1 altered,
+                                         not chained, or not checked. Takes --audit-key-file and
+                                         --strict as summarize does
     lock                                 Write the package's sarfar.lock again, after a dependency
                                          changed (check, run, and test write a missing one when
                                          they succeed)
@@ -336,7 +351,7 @@ COMMANDS:
         --hard-seconds N                 Its CPU seconds (default 60; elapsed time: twice that)
         --max-request BYTES              The longest request line read (default 8M)
         --max-result BYTES               The largest tool result returned (default 16M)
-    build                                Not implemented in v0.81
+    build                                Not implemented in v0.82
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -345,9 +360,9 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.81
+    2    usage error, or a command that is not implemented in v0.82
     3    input/output error (missing file, unreadable path, scaffold conflict)
-    4    call: the function returned the Err of its Result
+    4    call: the function returned the Err of its Result; audit verify: the log is incomplete
     5    call: refused for what the caller passed (not an entry, or arguments refused)
     6    the worker process of the command was stopped by a hard limit (SFR-E0112) or ended
          abnormally (SFR-E0113); what it had found is not reported
@@ -358,9 +373,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.81");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.82");
     eprintln!(
-        "note: v0.81 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.82 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }
@@ -397,6 +412,10 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     }
     let (file, output) = parse_file_output(&own)?;
     let audit = limits.audit_options()?;
+    let audit_key = match limits.audit_key() {
+        Ok(key) => key,
+        Err(diagnostic) => return Ok(emit(&Report::failure("", vec![*diagnostic]), output)),
+    };
     // With hard limits the work is a worker's, and this process only
     // watches it: nothing of the program is read here.
     if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Run, None))? {
@@ -409,6 +428,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
             shape: Shape::Report,
             file: file.as_deref().unwrap_or("."),
             audit: limits.audit.as_deref(),
+            audit_key: audit_key.as_ref(),
         }));
     }
     // Without a file, inside a package: its main file (v0.59).
@@ -422,7 +442,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
             };
             let main = here.file(&graph.root().main);
             if !main.is_file() {
-                let lock = here.lock(&graph, false, RUN_PASSES);
+                let lock = here.lock(&graph, false, RUN_PASSES, limits.strict);
                 if output == Output::Human {
                     print_lock_note(lock.as_ref());
                 }
@@ -443,8 +463,9 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     let lock = |ok: bool| {
         let lock = package
             .as_ref()
-            .and_then(|(here, graph)| here.lock(graph, ok, RUN_PASSES));
-        if output == Output::Human {
+            .and_then(|(here, graph)| here.lock(graph, ok, RUN_PASSES, limits.strict));
+        // Under `--strict` a lock that is not current is the error itself.
+        if output == Output::Human && !limits.strict {
             print_lock_note(lock.as_ref());
         }
         lock
@@ -473,6 +494,8 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         strict: limits.strict,
         max_source: limits.max_source,
         audit,
+        audit_key,
+        audit_hard: limits.hard(LimitFlags::Run, None).audit(),
         imports: Imports::FileDir,
         interface: Interface::Cli,
         declared: Vec::new(),
@@ -482,11 +505,15 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     };
     let report = run_source_with(&file, &source, &options);
     let lock = lock(report.ok);
-    let code = emit(&with_lock(report, lock), output);
+    let seal = report.audit_seal.clone();
+    let mut code = emit(&with_lock(report, lock), output);
     if sarfarc::interpreter::output_lost() {
-        return Ok(write_failed(&hard::End::WriteFailed(
+        code = write_failed(&hard::End::WriteFailed(
             "some of the program's output was lost".to_string(),
-        )));
+        ));
+    }
+    if output == Output::Human {
+        print_seal(seal.as_ref().map(|seal| seal.as_str()));
     }
     Ok(code)
 }
@@ -572,6 +599,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         index += 1;
     }
     let audit = limits.audit_options()?;
+    let audit_key = limits.audit_key();
     let file = positional
         .first()
         .ok_or_else(|| "missing file (`sarfar call <file> <function> --args JSON`)".to_string())?
@@ -606,6 +634,18 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
     if list && audit.is_some() {
         return Err("`--list` runs nothing, so it writes no audit log".to_string());
     }
+    let audit_key = match (audit_key, &function) {
+        (Ok(key), _) => key,
+        (Err(diagnostic), function) => {
+            return Ok(emit_call(
+                &sarfarc::entry::CallReport::cannot_be_read(
+                    function.as_deref().unwrap_or_default(),
+                    vec![*diagnostic],
+                ),
+                output,
+            ))
+        }
+    };
     // With hard limits the call is a worker's. The arguments given with
     // `--args` do not go on its command line, where every process of the
     // machine could read them and where their length is limited: the
@@ -631,6 +671,7 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
             },
             file: &file,
             audit: limits.audit.as_deref(),
+            audit_key: audit_key.as_ref(),
         }));
     }
     // Whatever cannot be read is reported in the shape of the command's
@@ -666,6 +707,8 @@ fn cmd_call(args: &[String]) -> Result<i32, String> {
         strict: limits.strict,
         max_source: limits.max_source,
         audit,
+        audit_key,
+        audit_hard: limits.hard(LimitFlags::Run, None).audit(),
         ..RunOptions::default()
     };
     let Some(function) = function.clone() else {
@@ -751,11 +794,13 @@ fn args_through_stdin(args: &[String], at: Option<usize>) -> Vec<String> {
 /// A call's report as JSON text: its fields, with `result` the exact
 /// text `to_json` wrote (v0.78: not read back and written again, so the
 /// fields keep their declared order and every number its digits).
-/// `exit_code` is added for `sarfar_call`.
+/// `exit_code` is added for `sarfar_call`, and `log_text`, its audit log as
+/// the text of the file it would be, in place of the records.
 pub(crate) fn call_json(
     report: &sarfarc::entry::CallReport,
     exit_code: Option<i32>,
     lock: Option<&LockNote>,
+    log_text: Option<&str>,
     pretty: bool,
 ) -> String {
     #[derive(serde::Serialize)]
@@ -773,7 +818,11 @@ pub(crate) fn call_json(
         #[serde(skip_serializing_if = "Option::is_none")]
         lock: Option<&'a LockNote>,
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
-        audit: &'a [sarfarc::audit::AuditRecord],
+        audit: &'a [sarfarc::chain::ChainedRecord],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        audit_text: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        audit_seal: Option<&'a str>,
     }
     let out = Out {
         ok: report.ok,
@@ -788,7 +837,13 @@ pub(crate) fn call_json(
         diagnostics: &report.diagnostics,
         capabilities: &report.capabilities,
         lock,
-        audit: &report.audit,
+        audit: if log_text.is_some() {
+            &[]
+        } else {
+            &report.audit
+        },
+        audit_text: log_text,
+        audit_seal: report.audit_seal.as_deref(),
     };
     let text = if pretty {
         serde_json::to_string_pretty(&out)
@@ -812,8 +867,12 @@ fn emit_call(report: &sarfarc::entry::CallReport, output: Output) -> i32 {
                 err.push_str(&render_human(&report.diagnostics));
             }
             write_streams(&out, &err);
+            print_seal(report.audit_seal.as_deref());
         }
-        Output::Json => write_streams(&format!("{}\n", call_json(report, None, None, true)), ""),
+        Output::Json => write_streams(
+            &format!("{}\n", call_json(report, None, None, None, true)),
+            "",
+        ),
     }
     report.exit_code()
 }
@@ -900,6 +959,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
             shape: Shape::Tests { list },
             file: path.as_deref().unwrap_or("."),
             audit: None,
+            audit_key: None,
         }));
     }
     options.run = RunOptions {
@@ -1009,17 +1069,32 @@ fn test_whole_package(here: &Here, options: &TestOptions, output: Output, list: 
         Ok(graph) => graph,
         Err(report) => return emit(&report, output),
     };
+    // Asked once, before any file is loaded: a package without a test
+    // must not pass a strict gate on a lock that does not match.
+    if options.run.strict {
+        if let Some(problem) = package::strict_lock(&graph) {
+            return emit(&Report::failure("", vec![problem]), output);
+        }
+    }
     if list {
         if output == Output::Human {
-            print_lock_note(here.lock(&graph, false, TESTS_PASS).as_ref());
+            print_lock_note(
+                here.lock(&graph, false, TESTS_PASS, options.run.strict)
+                    .as_ref(),
+            );
         }
         return list_files(package_test_files(&here.root), options, output);
     }
     let mut suite = test_package(&here.root, options);
     // After the tests (v0.63): the lock is written only when some ran and
     // all passed.
-    let lock = here.lock(&graph, suite.ok && !suite.files.is_empty(), TESTS_PASS);
-    if output == Output::Human {
+    let lock = here.lock(
+        &graph,
+        suite.ok && !suite.files.is_empty(),
+        TESTS_PASS,
+        options.run.strict,
+    );
+    if output == Output::Human && !options.run.strict {
         print_lock_note(lock.as_ref());
     }
     suite.lock = lock.map(Box::new);
@@ -1318,6 +1393,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
             shape: Shape::Report,
             file: file.as_deref().unwrap_or("."),
             audit: None,
+            audit_key: None,
         }));
     }
     let report = match file {
@@ -1389,6 +1465,7 @@ struct Limits {
     audit: Option<PathBuf>,
     audit_max_records: Option<u64>,
     audit_max_bytes: Option<u64>,
+    audit_key_file: Option<PathBuf>,
     /// The `--hard-*` flags as given.
     hard: Hard,
 }
@@ -1494,6 +1571,9 @@ impl Limits {
                 self.audit_max_bytes = Some(bytes);
                 return Ok(true);
             }
+            if self.key_flag(arg, args, index)? {
+                return Ok(true);
+            }
             if let Some(value) = flag_value("--audit", arg, args, index)? {
                 once("--audit", self.audit.is_some())?;
                 self.audit = Some(PathBuf::from(value));
@@ -1503,7 +1583,43 @@ impl Limits {
         Ok(false)
     }
 
+    /// Read `--audit-key-file FILE`, for a command that writes a log or
+    /// reads one.
+    fn key_flag(&mut self, arg: &str, args: &[String], index: &mut usize) -> Result<bool, String> {
+        let Some(value) = flag_value("--audit-key-file", arg, args, index)? else {
+            return Ok(false);
+        };
+        once("--audit-key-file", self.audit_key_file.is_some())?;
+        self.audit_key_file = Some(PathBuf::from(value));
+        Ok(true)
+    }
+
+    /// The key of the log, read from its file, which no program can read
+    /// from then on. The error says nothing of what the file holds.
+    fn audit_key(&self) -> Result<Option<AuditKey>, Box<Diagnostic>> {
+        let Some(file) = &self.audit_key_file else {
+            return Ok(None);
+        };
+        AuditKey::read(file).map(Some).map_err(|why| {
+            let shown = file.display().to_string();
+            let mut diagnostic =
+                io_diagnostic(&shown, &format!("{why}, so it is no key for an audit log, and nothing ran"));
+            diagnostic.suggested_fix = Some(format!(
+                "Name a file with {} to {} random bytes that only you can read, such as one written by `openssl rand -out audit.key 32`: `--audit-key-file audit.key`.",
+                sarfarc::chain::MIN_KEY,
+                sarfarc::chain::MAX_KEY
+            ));
+            Box::new(diagnostic)
+        })
+    }
+
     fn audit_options(&self) -> Result<Option<AuditOptions>, String> {
+        if self.audit.is_none() && self.audit_key_file.is_some() {
+            return Err(
+                "`--audit-key-file` is the key of the log `--audit FILE` writes: give `--audit FILE` too"
+                    .to_string(),
+            );
+        }
         match (&self.audit, self.audit_max_records, self.audit_max_bytes) {
             (None, Some(_), _) => Err(
                 "`--audit-max-records` caps the log `--audit FILE` writes: give `--audit FILE` too"
@@ -1532,29 +1648,50 @@ fn positive(flag: &str, value: &str, what: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("`{flag}` needs a whole number of {what} above 0, found `{value}`"))
 }
 
-/// `sarfar audit summarize FILE` (v0.79): the totals of an audit log.
+/// `sarfar audit summarize FILE` (v0.79), the totals of an audit log, and
+/// `sarfar audit verify FILE`, whether its hash chain holds.
 fn cmd_audit(args: &[String]) -> Result<i32, String> {
-    match args.first().map(String::as_str) {
-        Some("summarize") => {}
+    let verify = match args.first().map(String::as_str) {
+        Some("summarize") => false,
+        Some("verify") => true,
         Some(other) => {
             return Err(format!(
-                "unknown `sarfar audit` command `{other}` (expected `summarize`)"
+                "unknown `sarfar audit` command `{other}` (expected `summarize` or `verify`)"
             ))
         }
-        None => return Err("missing `sarfar audit` command (expected `summarize FILE`)".into()),
-    }
+        None => {
+            return Err(
+                "missing `sarfar audit` command (expected `summarize FILE` or `verify FILE`)"
+                    .into(),
+            )
+        }
+    };
+    let what = if verify { "verify" } else { "summarize" };
     let mut own = Vec::new();
     let mut limits = Limits::default();
+    let mut seal = None;
     let mut index = 1;
     while index < args.len() {
-        if !limits.flag(&args[index], args, &mut index, LimitFlags::Plain)? {
-            own.push(args[index].clone());
+        let arg = &args[index];
+        if limits.flag(arg, args, &mut index, LimitFlags::Plain)?
+            || limits.key_flag(arg, args, &mut index)?
+        {
+        } else if let (true, Some(value)) = (verify, flag_value("--seal", arg, args, &mut index)?) {
+            once("--seal", seal.is_some())?;
+            seal = Some(sarfarc::chain::parse_seal(&value).ok_or(
+                "`--seal` needs the 64 hexadecimal digits the run gave as its audit seal",
+            )?);
+        } else {
+            own.push(arg.clone());
         }
         index += 1;
     }
     let (file, output) = parse_file_output(&own)?;
-    let file =
-        file.ok_or_else(|| "missing audit log: `sarfar audit summarize FILE`".to_string())?;
+    let file = file.ok_or_else(|| format!("missing audit log: `sarfar audit {what} FILE`"))?;
+    let key = match limits.audit_key() {
+        Ok(key) => key,
+        Err(diagnostic) => return Ok(emit(&Report::failure("", vec![*diagnostic]), output)),
+    };
     // A log is text a program's run wrote: with hard limits it is read in
     // a worker.
     if let Role::Supervise(hard) = hard::role(&limits.hard(LimitFlags::Plain, None))? {
@@ -1567,37 +1704,80 @@ fn cmd_audit(args: &[String]) -> Result<i32, String> {
             shape: Shape::Report,
             file: &file,
             audit: None,
+            audit_key: None,
         }));
     }
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(err) => {
-            let mut diagnostic = io_diagnostic(&file, &err.to_string());
-            diagnostic.suggested_fix = Some(
-                "Name the file `sarfar run --audit FILE` wrote: `sarfar audit summarize FILE`."
-                    .to_string(),
-            );
-            return Ok(emit(&Report::failure("", vec![diagnostic]), output));
-        }
+    let cannot_read = |err: std::io::Error| {
+        let mut diagnostic = io_diagnostic(&file, &err.to_string());
+        diagnostic.suggested_fix = Some(format!(
+            "Name the file `sarfar run --audit FILE` wrote: `sarfar audit {what} FILE`."
+        ));
+        emit(&Report::failure("", vec![diagnostic]), output)
     };
-    let summary = match sarfarc::audit::summarize(&text) {
-        Ok(summary) => summary,
-        Err(err) => {
-            eprintln!("error: `{file}` is not an audit log: {err}");
-            return Ok(1);
+    // Read a line at a time: a log of any size takes little memory.
+    // Not a pipe or a device, which could wait or go on for ever: asked
+    // before it is opened, since opening a pipe waits for its writer.
+    let regular = fs::metadata(&file).and_then(|meta| {
+        if meta.is_file() || meta.is_dir() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("it is not a regular file"))
         }
-    };
-    match output {
-        Output::Human => print!("{}", summary.render_human()),
-        Output::Json => match serde_json::to_string_pretty(&summary) {
-            Ok(json) => println!("{json}"),
-            Err(err) => {
-                eprintln!("error: failed to encode the summary: {err}");
-                return Ok(2);
+    });
+    let opened = regular
+        .and_then(|()| fs::File::open(&file))
+        .and_then(|log| {
+            let meta = log.metadata()?;
+            if meta.is_dir() {
+                return Err(std::io::Error::other("it is a directory"));
             }
-        },
+            if meta.len() == 0 && meta.is_file() && !verify {
+                return Err(std::io::Error::other("it is empty"));
+            }
+            Ok(std::io::BufReader::with_capacity(64 * 1024, log))
+        });
+    let log = match opened {
+        Ok(log) => log,
+        Err(err) => return Ok(cannot_read(err)),
+    };
+    let (json, human, code) = if verify {
+        let found = match sarfarc::chain::verify(log, key.as_ref(), seal.as_deref()) {
+            Ok(found) => found,
+            Err(err) => return Ok(cannot_read(err)),
+        };
+        (
+            serde_json::to_string_pretty(&found),
+            found.render_human(),
+            found.exit_code(),
+        )
+    } else {
+        match sarfarc::audit::summarize_from(log, key.as_ref()) {
+            Ok(summary) => (
+                serde_json::to_string_pretty(&summary),
+                summary.render_human(),
+                // A key was given and the log's chain was not made with
+                // it: the sums are of a log nobody vouches for.
+                i32::from(
+                    key.is_some()
+                        && summary.chain != ChainStatus::Intact
+                        && summary.chain != ChainStatus::Incomplete,
+                ),
+            ),
+            Err(err) => {
+                eprintln!("error: `{file}` is not an audit log that can be summed: {err}");
+                return Ok(1);
+            }
+        }
+    };
+    match (output, json) {
+        (Output::Human, _) => print!("{human}"),
+        (Output::Json, Ok(json)) => println!("{json}"),
+        (Output::Json, Err(err)) => {
+            eprintln!("error: failed to encode the result: {err}");
+            return Ok(2);
+        }
     }
-    Ok(0)
+    Ok(code)
 }
 
 /// `sarfar check` inside a package (v0.59): lock its dependencies, then
@@ -1639,7 +1819,7 @@ fn check_whole_package(here: &Here, output: Output) -> Result<Report, Report> {
         capabilities.extend(report.capabilities);
     }
     // After the check (v0.63): the lock is written only when it passed.
-    let lock = here.lock(&graph, diagnostics.is_empty(), CHECK_PASSES);
+    let lock = here.lock(&graph, diagnostics.is_empty(), CHECK_PASSES, false);
     if output == Output::Human {
         print_lock_note(lock.as_ref());
     }
@@ -1720,11 +1900,21 @@ impl Here {
     /// succeeded (`ok`), with a note saying `when` it will be otherwise,
     /// and never for a package with no dependency, which has nothing to
     /// lock: no file, and no note.
-    fn lock(&self, graph: &Graph, ok: bool, when: &str) -> Option<LockNote> {
+    ///
+    /// Under `--strict` nothing is written: what does not match the lock is
+    /// refused (`SFR-E0123`), and only a person accepts it.
+    fn lock(&self, graph: &Graph, ok: bool, when: &str, strict: bool) -> Option<LockNote> {
         let entries = package::lock_entries(graph);
         let file = self.file(package::LOCK);
         let shown = file.display().to_string();
         let check = package::check_lock(&file, &entries);
+        if strict && !(check == LockCheck::Missing && entries.is_empty()) {
+            return LockNote::about(
+                &check,
+                &shown,
+                "under `--strict` nothing runs until a person has reviewed the dependencies and `sarfar lock` has recorded them",
+            );
+        }
         if check != LockCheck::Missing {
             return LockNote::about(
                 &check,
@@ -1951,6 +2141,7 @@ fn cmd_fmt(args: &[String]) -> Result<i32, String> {
             shape: Shape::Report,
             file: &file,
             audit: None,
+            audit_key: None,
         }));
     }
     let source = match read_source(&file) {
@@ -2060,6 +2251,8 @@ struct Supervised<'a> {
     /// The run's audit log, which this process ends when the worker
     /// cannot.
     audit: Option<&'a Path>,
+    /// The key of its hash chain.
+    audit_key: Option<&'a AuditKey>,
 }
 
 /// Start the worker of a command, pass its output on within the hard
@@ -2114,15 +2307,18 @@ fn supervise(job: Supervised) -> i32 {
         // exit code every command gives for a closed pipe.
         // Its audit log says that it was stopped, unless it had ended.
         end @ (hard::End::BrokenPipe | hard::End::WriteFailed(_)) => {
+            let mut seal = None;
             if let (false, Some(audit), Some(before), Some(stop)) = (
                 ended.finished,
                 job.audit,
                 &log_before,
                 end.stop(&what, &job.hard, hard::Reader::Cli),
             ) {
-                hard::end_audit(audit, before, &stop);
+                seal = hard::end_audit(audit, before, &stop, job.audit_key);
             }
-            return write_failed(end);
+            let code = write_failed(end);
+            print_seal(seal.as_deref());
+            return code;
         }
         hard::End::Exited(code) => hard::exit_stop(&what, *code),
         end => end
@@ -2135,18 +2331,24 @@ fn supervise(job: Supervised) -> i32 {
     if !ended.stderr.is_empty() && !ended.stderr.ends_with(b"\n") {
         err(b"\n");
     }
-    if let (Some(audit), Some(before)) = (job.audit, &log_before) {
-        hard::end_audit(audit, before, &stop);
-    }
+    let seal = match (job.audit, &log_before) {
+        (Some(audit), Some(before)) => hard::end_audit(audit, before, &stop, job.audit_key),
+        _ => None,
+    };
     let diagnostic = stop.diagnostic(job.file);
     if !json {
         err(render_human(std::slice::from_ref(&diagnostic)).as_bytes());
+        print_seal(seal.as_deref());
         return hard::STOPPED_EXIT;
     }
     let tests = || TestReport::worker_ended(vec![diagnostic.clone()]);
     let directory = job.file == "." || Path::new(job.file).is_dir();
     let text = match job.shape {
-        Shape::Report => serde_json::to_string_pretty(&Report::failure("", vec![diagnostic])),
+        Shape::Report => {
+            let mut report = Report::failure("", vec![diagnostic]);
+            report.audit_seal = seal.map(Box::new);
+            serde_json::to_string_pretty(&report)
+        }
         Shape::Tests { list: true } if directory => Ok(serde_json::json!({
             "files": [{"file": job.file, "tests": [], "diagnostics": [diagnostic]}]
         })
@@ -2163,12 +2365,11 @@ fn supervise(job: Supervised) -> i32 {
         Shape::Tests { list: false } => serde_json::to_string_pretty(&tests()),
         Shape::Call {
             function: Some(function),
-        } => Ok(call_json(
-            &sarfarc::entry::CallReport::worker_ended(function, vec![diagnostic]),
-            None,
-            None,
-            true,
-        )),
+        } => {
+            let mut report = sarfarc::entry::CallReport::worker_ended(function, vec![diagnostic]);
+            report.audit_seal = seal;
+            Ok(call_json(&report, None, None, None, true))
+        }
         Shape::Call { function: None } => {
             serde_json::to_string_pretty(&sarfarc::entry::EntriesReport {
                 ok: false,
@@ -2202,8 +2403,18 @@ fn write_failed(end: &hard::End) -> i32 {
     }
 }
 
+/// The seal of the audit log a command wrote, for the host to store away
+/// from the log: always the last line of standard error, after everything
+/// the program or the tool says there, so that no text of a program can
+/// stand for it.
+fn print_seal(seal: Option<&str>) {
+    if let Some(seal) = seal {
+        let _ = writeln!(std::io::stderr(), "audit seal: {seal}");
+    }
+}
+
 fn read_source(path: &str) -> Result<String, Report> {
-    match fs::read_to_string(path) {
+    match sarfarc::paths::read_text(Path::new(path)) {
         Ok(source) => Ok(source),
         Err(err) => Err(Report::failure(
             "",

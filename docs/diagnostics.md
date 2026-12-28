@@ -25,7 +25,7 @@ error[SFR-E0006]: undefined name `nope`
 | 1 | One or more diagnostics, a failed test under `sarfar test`, or `fmt --check` would rewrite the file. |
 | 2 | Usage error, or a command that is not implemented in v0.24 (`build`). Since v0.80 also a `--hard-memory` below 128M, a `--hard-*` value that is not a size or a whole number of seconds above 0, and `__worker`, the argument `sarfar` starts its own worker processes with, given by hand with limits that are not the command's own. Since v0.47 also an argument that is not valid UTF-8 where no path is expected: a command, an option or its value (`--filter`, `--skip`, `--output`, `--timeout-steps`, and since v0.79 `--max-steps`, `--max-memory`, `--max-output`, `--audit`, `--audit-max-records`, and `--audit-max-bytes`), or a program argument after `--`. Since v0.59 also `run`, `check`, or `test` without a file outside a package, as before, and `sarfar lock` outside a package or with an argument. |
 | 3 | The CLI could not read or write a path (`SFR-E0024`), or could not write its standard output for another reason than a closed pipe, a full disk for example (v0.80), or `sarfar new` found an existing directory. Since v0.47 also a path argument that is not valid UTF-8. |
-| 4 | `sarfar call` (v0.78): the function returned the `Err` of its `Result`. The result is printed; it is an answer, not a fault. |
+| 4 | `sarfar call` (v0.78): the function returned the `Err` of its `Result`. The result is printed; it is an answer, not a fault. `sarfar audit verify` (v0.82): the log's hash chain holds, and the log is incomplete (`audit.md`). |
 | 5 | `sarfar call`: the call was refused for what the caller passed, `SFR-E0121` or `SFR-E0122`. Nothing of the function ran. |
 | 6 | The worker process that did the command's work was stopped by a hard limit (`SFR-E0112`) or ended abnormally (`SFR-E0113`), v0.80. Only a command that has a worker gives it: one with `--strict` or a `--hard-*` flag. Nothing the worker had found is reported. A command with a worker that ended by itself gives the worker's own code, 0 to 5. |
 | 141 | The reader of the command's output closed the pipe (`sarfar check ... | head`, v0.79); with a worker (v0.80) the worker is stopped first. |
@@ -105,6 +105,8 @@ Since v0.52 the report also has `capabilities` when the file that was checked or
 | `file`, `span` | Where the declaration is. |
 
 `sarfar check` without `--output json` prints the same list on stdout, one line per declaration with the flag that grants it, such as `examples/allow.sfr:10:1: @allow(read: "data/") needs --allow-read=examples/data` or `examples/env.sfr:10:1: @allow(env: "SARFAR_GREETING") needs --allow-env=SARFAR_GREETING`. `@allow(reveal)` (v0.76) is printed as `examples/secrets.sfr:9:1: @allow(reveal) needs no grant: this file may show secret values with `reveal``.
+
+Since v0.82 the report of `sarfar run --audit FILE` has `audit_seal`, the hash of the log's last record (`audit.md`, "The hash chain"), and so has that of `sarfar call`. It is left out when no log was begun.
 
 Since v0.59 the report also has `lock` when `sarfar check` or `sarfar run` worked on a whole package (no file named) and its `sarfar.lock` was not current: `{"status": "written", ...}` when the command wrote a missing lock, `{"status": "missing", ...}` when it is missing and the command did not write it, because it failed (v0.63), `{"status": "stale", ...}` when a dependency changed since it was written, which the command leaves as it is (see `packages.md`). A package with no dependency has nothing to lock, so it never has one (v0.63). It has the lock's `file`, as the command shows paths, and a `message`, which human output prints on stderr as a `note:` line. It is left out when the lock is current and when a file was named, so such a report is what it was before. The `sarfar mcp` tools give it as `"missing"` or `"stale"`, and never write the lock. A stale lock is a note, not a diagnostic: the command runs, and `ok` and the exit code do not change.
 
@@ -876,6 +878,17 @@ Category `call`. The arguments of a call of an entry (v0.78) are refused before 
 - The arguments decode, and a `requires` clause of the function does not hold for them (``"the arguments of `vat` do not meet `requires rate >= 0d` (line 4): rate = -1"``, with `<secret>` for a secret). The diagnostic points at the clause. This is not `SFR-E0105`: there the program broke a rule, here the caller did. A broken `ensures` of the entry, or any `requires` of a function the entry calls, is still `SFR-E0105`, the program's fault.
 
 Also arguments of more than 64 MiB, by every route (`--args`, `--args-file`, which is then not read, `--args-stdin`, `sarfar_call`). When any parameter's type holds a secret, the message quotes no value of the document (v0.78): it names the kind of what was found, and `<secret>` where the type holds a secret.
+
+<a id="sfr-e0123"></a>
+### SFR-E0123 — dependencies that are not locked, under `--strict`
+
+Category `package`, v0.82. With `--strict` (`"strict": true` under `sarfar mcp`) `run`, `call`, `test`, and `check` take only the dependencies `sarfar.lock` records (`packages.md`). Nothing runs, and it is the only diagnostic of the file: what else may be wrong with code nobody locked is not said. Three cases:
+
+- the package has dependencies and no `sarfar.lock`;
+- a dependency does not match it: its version, its path, or a file changed, a dependency was added or removed, or the lock is not in its format. The message says what changed, as the note without `--strict` does;
+- the program imports a file of a dependency that the lock does not cover: one in a hidden directory, one that is not `.sfr`, or one of a package inside the dependency.
+
+It points at the package's `sarfar.toml`. The fix is a person's to make: review the dependencies as they are now, then run `sarfar lock` in the package's directory, which records them; or restore the dependency as it was. An agent that only runs `sarfar lock` accepts a change nobody has read. Exit code 1. Without `--strict` the first two are a note, and the program runs.
 
 ## `sarfar test` report
 

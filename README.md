@@ -4,9 +4,9 @@
 
 **SARFAR is a programming language for business software that AI agents write and people have to trust: SaaS back ends, ERP and finance, automation, and agent tools. A wrong program stops, with an error an agent can fix, instead of quietly returning a wrong answer.**
 
-> **Status: v0.81 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no sandbox: a worker process bounds a program's memory and time, and nothing isolates its files or the network beyond the capability checks. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
+> **Status: v0.82 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by a **tree-walking interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend, and no sandbox: a worker process bounds a program's memory and time, and nothing isolates its files or the network beyond the capability checks. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2525 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2555 tests passing
 
 ## What SARFAR is built to be
 
@@ -189,7 +189,7 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 - **No sandbox.** Since v0.80 a worker process is a resource boundary and a crash boundary around a program (memory, CPU time, elapsed time, output). It is not a sandbox: there is no filesystem or network isolation beyond the capability checks, which live inside the interpreter, and a worker has the rights of the process that started it. Run code that is not trusted in a container as well ([docs/security.md](docs/security.md)).
 - **The hard limits are not the same everywhere, and not always on.** The kernel enforces the memory limit on Linux only; on macOS and Windows the worker's own allocator does, which does not count the allocator's overhead. They are on under `--strict`, with a `--hard-*` flag, for every MCP request, and in the language server; a plain `sarfar run` has no worker. A stop by a hard limit is not reproducible and loses the worker's results.
 - **The counted limits are a model, not a bound.** `--max-steps` and `--max-memory` count interpreter operations and the program's values in a fixed model, so a stop is the same on every machine; the process's real time and memory follow only as far as measured (a step up to about 40 times a normal one, memory up to about twice the limit, the checker up to about 2,600 bytes per byte of source; [docs/security.md](docs/security.md)). The hard limits are what holds when the count is wrong.
-- **The audit log is not signed or chained**, and only a run and a call write one. No human-approval gate, and no network, database, or process access.
+- **The audit log is chained, not signed.** Since v0.82 `sarfar audit verify` finds a record that was changed, removed, or moved; whoever can rewrite the whole file can compute the chain again, so its last hash (the seal) must be stored elsewhere, or a key used. Only a run and a call write a log. No human-approval gate, and no network, database, or process access.
 - **A call is one process, one call.** No network server, no state between calls, and no transaction across calls.
 - **Money has limits.** A fixed table of 33 currencies, no exchange-rate source (a conversion takes a rate the program supplies), no money literals. Dates have no clock, times of day, time zones, or business-day calendars.
 - **Contracts are run-time checks**, not proofs: no `old(expr)` and no loop invariants.
@@ -232,7 +232,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running |
 | `sarfar test [<file\|dir>] [--filter TEXT] [--skip TEXT]... [--list] [--output human\|json]` | Run the `test "name" { ... }` blocks of a program and report each |
 | `sarfar call <file> <function> --args JSON`, `sarfar call <file> --list` | Call an `@entry` function with JSON arguments and print its result as JSON; list the entries ([docs/calling.md](docs/calling.md)) |
-| `--strict`, `--max-steps N`, `--max-memory BYTES`, `--max-output BYTES`, `--audit FILE` on `run`, `test`, `call`; `sarfar audit summarize <log>` | Limits, strict mode, and the audit log, and the totals of a log ([docs/audit.md](docs/audit.md)) |
+| `--strict`, `--max-steps N`, `--max-memory BYTES`, `--max-output BYTES`, `--audit FILE` on `run`, `test`, `call`; `sarfar audit summarize <log>`, `sarfar audit verify <log>` | Limits, strict mode, and the audit log, the totals of a log, and whether it was changed ([docs/audit.md](docs/audit.md)) |
 | `sarfar fmt <file> [--write \| --check]` | Canonical formatter. Keeps comments and is idempotent |
 | `sarfar new <name>`, `sarfar lock` | Create a package, and write its `sarfar.lock` ([docs/packages.md](docs/packages.md)) |
 | `sarfar lsp`, `sarfar mcp` | Language server and Model Context Protocol server, over stdio |
@@ -252,7 +252,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | [docs/agents.md](docs/agents.md) | JSON diagnostics, the language server, and the MCP server |
 | [docs/contracts.md](docs/contracts.md) | Contracts for the reviewer: what a rule can state, rules of accounting, what a reviewer must still read |
 | [docs/security.md](docs/security.md) | Security design and current limits, with the measured worst cases of the counted limits |
-| [docs/audit.md](docs/audit.md) | Limits, strict mode, the review of `check --strict`, and the audit log: its schema, a worked example, `sarfar audit summarize` |
+| [docs/audit.md](docs/audit.md) | Limits, strict mode, the review of `check --strict`, and the audit log: its schema, its hash chain, a worked example, `sarfar audit summarize` and `verify` |
 | [docs/secrets.md](docs/secrets.md) | Secret values: the rules, the table of every built-in, what is and is not claimed, how a reviewer uses it |
 | [docs/calling.md](docs/calling.md) | Calling a function: `@entry`, `sarfar call`, the arguments and the result, status and exit codes, what is guaranteed, the card for an AI model |
 | [docs/json.md](docs/json.md) | Typed JSON: how each type is read and written, the strict rules, what a reviewer and a consumer must know, the card for an AI model |
@@ -274,7 +274,7 @@ SARFAR aims to be the best language for one thing: business software that agents
 1. **Speed.** A virtual machine that no longer looks variables up by name, measured against Python and Rust on the same programs, then native code.
 2. **Services.** Serve `@entry` functions over HTTP, with the same typed arguments, rules, limits, and audit log as a call.
 3. **Data.** Databases with typed rows and transactions, behind a capability.
-4. **Trust.** A tamper-evident audit log, approval by a person before an action that matters, and an operating-system sandbox.
+4. **Trust.** Approval by a person before an action that matters, and an operating-system sandbox.
 
 None of the four is built yet, and none has a date. [docs/roadmap.md](docs/roadmap.md) has the details, version by version, and [docs/status.md](docs/status.md) the summary of phases.
 

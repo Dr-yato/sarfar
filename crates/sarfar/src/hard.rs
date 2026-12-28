@@ -29,7 +29,8 @@ use std::sync::mpsc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use sarfarc::audit::AuditRecord;
+use sarfarc::audit::{AuditHardLimits, AuditRecord};
+use sarfarc::chain::{hash_of, AuditKey, Chain, ChainedRecord};
 use sarfarc::diagnostics::ErrorId;
 use sarfarc::{Diagnostic, Span};
 
@@ -186,6 +187,17 @@ impl Hard {
             hard_seconds: self.seconds?,
             hard_wall_seconds: self.wall?,
             hard_output: self.output?,
+        })
+    }
+
+    /// These limits as the header of an audit log records them; `None`
+    /// when there is none, and so no worker.
+    pub fn audit(&self) -> Option<AuditHardLimits> {
+        self.any().then_some(AuditHardLimits {
+            hard_memory: self.memory,
+            hard_seconds: self.seconds,
+            hard_wall_seconds: self.wall,
+            hard_output: self.output,
         })
     }
 
@@ -951,20 +963,49 @@ fn regular_or_absent(file: &Path) -> bool {
 /// file) is left alone, unless nothing was there, in which case the
 /// record is the whole log. A last line the worker did not finish is cut
 /// off first, so every line of the log is a whole record. The record
-/// holds the reason and the diagnostic's id, nothing of the program's.
+/// holds the reason and the diagnostic's id, nothing of the program's, and
+/// goes on with the log's hash chain, with the log's `key` when it has one.
+/// Returns the log's seal, the hash of its last record, when the log there
+/// is this run's.
 /// Errors are not reported: the diagnostic of the stop is, and `sarfar
 /// audit summarize` calls a log without an end incomplete.
-pub fn end_audit(file: &Path, before: &AuditMark, stop: &Stop) {
+pub fn end_audit(
+    file: &Path,
+    before: &AuditMark,
+    stop: &Stop,
+    key: Option<&AuditKey>,
+) -> Option<String> {
     if !regular_or_absent(file) {
-        return;
+        return None;
     }
     let now = look(file);
     if now.is_none() || now != before.0 {
-        let _ = append_aborted(file, stop);
+        append_aborted(file, stop, key).ok()
+    } else {
+        None
     }
 }
 
-fn append_aborted(file: &Path, stop: &Stop) -> std::io::Result<()> {
+/// The `aborted` record for `stop` that follows the record numbered `seq`
+/// with the hash `prev`, or, after nothing, is a whole log of its own:
+/// with its hash, and as the line it is written as.
+pub fn aborted_record(
+    stop: &Stop,
+    key: Option<&AuditKey>,
+    seq: u64,
+    prev: Option<String>,
+) -> Result<(ChainedRecord, String), String> {
+    let record = AuditRecord::Aborted {
+        seq: seq.saturating_add(1),
+        reason: stop.reason.to_string(),
+        diagnostic: stop.id.code().to_string(),
+        chain: (seq == 0).then(|| Chain::name(key)),
+    };
+    let (line, hash) = Chain::after(prev, key.cloned()).line(&record)?;
+    Ok((ChainedRecord { record, hash }, line))
+}
+
+fn append_aborted(file: &Path, stop: &Stop, key: Option<&AuditKey>) -> std::io::Result<String> {
     use std::io::{Seek, SeekFrom};
     let mut log = std::fs::OpenOptions::new()
         .read(true)
@@ -1019,15 +1060,24 @@ fn append_aborted(file: &Path, stop: &Stop) -> std::io::Result<()> {
         })
         .and_then(|digits| digits.parse::<u64>().ok())
         .unwrap_or(0);
-    let record = AuditRecord::Aborted {
-        seq: last_seq.saturating_add(1),
-        reason: stop.reason.to_string(),
-        diagnostic: stop.id.code().to_string(),
-    };
-    let mut line = serde_json::to_string(&record).map_err(std::io::Error::other)?;
-    line.push('\n');
+    // The hash the last whole record ends in, which the next one's
+    // follows. (A last line without one is none of this version's: the
+    // chain then breaks at it, as it should.)
+    let mut tail = vec![0u8; (end - start).saturating_sub(1).min(128) as usize];
+    log.seek(SeekFrom::Start(
+        end.saturating_sub(1).saturating_sub(tail.len() as u64),
+    ))?;
+    log.read_exact(&mut tail)?;
+    let prev = hash_of(&tail).map(str::to_string);
+    let (record, line) =
+        aborted_record(stop, key, last_seq, prev.clone()).map_err(std::io::Error::other)?;
     log.seek(SeekFrom::Start(end))?;
-    log.write_all(line.as_bytes())
+    if let Err(err) = log.write_all(line.as_bytes()) {
+        // No room for it: the log ends with its last whole record.
+        log.set_len(end)?;
+        return prev.ok_or(err);
+    }
+    Ok(record.hash)
 }
 
 #[cfg(test)]
@@ -1219,53 +1269,106 @@ mod tests {
 
     #[test]
     fn the_aborted_record_follows_the_last_whole_record() {
+        use sarfarc::chain::{verify, ChainStatus};
         let stop = End::Memory
             .stop("x", &Hard::default(), Reader::Cli)
             .unwrap();
-        let record = |seq: u32| {
-            format!("{{\"record\":\"aborted\",\"seq\":{seq},\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\"}}\n")
+        // Records of a worker, chained as it writes them.
+        let header = |file: &str| AuditRecord::Header {
+            seq: 1,
+            sarfar: "0".into(),
+            chain: Some(Chain::name(None)),
+            files: vec![sarfarc::audit::SourceHash {
+                file: file.into(),
+                bytes: Some(1),
+                sha256: "0".into(),
+            }],
+            limits: sarfarc::audit::AuditLimits {
+                max_steps: None,
+                max_memory: None,
+                max_output: None,
+                max_records: 1,
+                max_bytes: 1,
+                max_source: None,
+                hard: None,
+            },
+            strict: false,
+            access: None,
+            call: None,
         };
-        // No log yet: the worker was stopped before it made one, and the
-        // record is the whole log.
+        let secret = |seq: u64| AuditRecord::Secret {
+            seq,
+            file: "a.sfr".into(),
+            line: 1,
+            function: "main".into(),
+            function_cut: None,
+            builtin: "mask".into(),
+        };
+        let log_of = |records: &[AuditRecord]| {
+            let mut chain = Chain::after(None, None);
+            let mut log = String::new();
+            for record in records {
+                let (line, hash) = chain.line(record).unwrap();
+                log.push_str(&line);
+                chain.wrote(hash);
+            }
+            log
+        };
+        // What the file is after the supervisor ended it: `whole`, then
+        // one `aborted` record numbered `seq`, in one chain that holds, and
+        // the seal is its last hash.
         let file = temp_file("empty");
         let nothing = AuditMark::before(&file);
         assert_eq!(nothing, AuditMark(None));
-        end_audit(&file, &nothing, &stop);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), record(1));
+        let ends = |before: &AuditMark, whole: &str, seq: u64| {
+            let seal = end_audit(&file, before, &stop, None).expect("this run's log");
+            let text = std::fs::read_to_string(&file).unwrap();
+            let last = text.strip_prefix(whole).expect("the whole records stay");
+            assert!(last.starts_with(&format!(
+                "{{\"record\":\"aborted\",\"seq\":{seq},\"reason\":\"memory\",\"diagnostic\":\"SFR-E0112\""
+            )));
+            assert_eq!(last.lines().count(), 1);
+            let found = verify(text.as_bytes(), None, Some(&seal)).unwrap();
+            assert_eq!(found.status, ChainStatus::Incomplete, "{found:?}");
+            assert_eq!(found.records, seq);
+            assert_eq!(found.seal_matches, Some(true));
+            assert_eq!(found.reason.as_deref(), Some("memory"));
+        };
+        // No log yet: the worker was stopped before it made one, and the
+        // record is the whole log.
+        ends(&nothing, "", 1);
         // Whole records, then half a line: the half is cut off.
-        let whole = "{\"record\":\"header\",\"seq\":1,\"x\":1}\n{\"record\":\"rounding\",\"seq\":41,\"y\":2}\n";
+        let whole = log_of(&[header("a.sfr"), secret(2)]);
         std::fs::write(&file, format!("{whole}{{\"record\":\"round")).unwrap();
-        end_audit(&file, &nothing, &stop);
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            format!("{whole}{}", record(42))
-        );
+        ends(&nothing, &whole, 3);
         // One record longer than the blocks the log is read back in.
-        let long = format!(
-            "{{\"record\":\"header\",\"seq\":7,\"files\":\"{}\"}}\n",
-            "f".repeat(200_000)
-        );
+        let long = log_of(&[header(&"f".repeat(200_000))]);
         std::fs::write(&file, &long).unwrap();
-        end_audit(&file, &nothing, &stop);
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.starts_with(&long));
-        assert!(text.ends_with(&record(8)));
+        ends(&nothing, &long, 2);
         // Only half a line, no whole record.
         std::fs::write(&file, "{\"record\":\"hea").unwrap();
-        end_audit(&file, &nothing, &stop);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), record(1));
+        ends(&nothing, "", 1);
         // A file that is as it was before the worker started is not this
         // run's log: an older log, or a source file the worker refused.
-        std::fs::write(&file, whole).unwrap();
+        std::fs::write(&file, &whole).unwrap();
         let as_it_was = AuditMark::before(&file);
-        end_audit(&file, &as_it_was, &stop);
+        assert_eq!(end_audit(&file, &as_it_was, &stop, None), None);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
         // Written to since (it is longer): this run's.
-        std::fs::write(&file, format!("{whole}{whole}")).unwrap();
-        end_audit(&file, &as_it_was, &stop);
-        assert!(std::fs::read_to_string(&file)
-            .unwrap()
-            .ends_with(&record(42)));
+        let longer = log_of(&[header("a.sfr"), secret(2), secret(3)]);
+        std::fs::write(&file, &longer).unwrap();
+        ends(&as_it_was, &longer, 4);
+        // A last line that is not one of this version's: the record is
+        // added, and the chain says that the log is not whole.
+        let foreign = "{\"record\":\"header\",\"seq\":1,\"x\":1}\n{\"record\":\"rounding\",\"seq\":41,\"y\":2}\n";
+        std::fs::write(&file, foreign).unwrap();
+        assert!(end_audit(&file, &nothing, &stop, None).is_some());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with(foreign) && text.contains("\"aborted\",\"seq\":42,"));
+        assert_eq!(
+            verify(text.as_bytes(), None, None).unwrap().status,
+            ChainStatus::NotChained
+        );
         std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
@@ -1285,12 +1388,12 @@ mod tests {
         std::fs::write(&target, "kept").unwrap();
         std::os::unix::fs::symlink(&target, &file).unwrap();
         assert_eq!(AuditMark::before(&file), nothing);
-        end_audit(&file, &nothing, &stop);
+        assert_eq!(end_audit(&file, &nothing, &stop, None), None);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
         // A directory: left alone, without an error.
         let folder = dir.join("folder");
         std::fs::create_dir(&folder).unwrap();
-        end_audit(&folder, &nothing, &stop);
+        assert_eq!(end_audit(&folder, &nothing, &stop, None), None);
         assert!(folder.is_dir());
         std::fs::remove_dir_all(dir).unwrap();
     }

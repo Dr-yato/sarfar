@@ -300,7 +300,7 @@ fn workspace_files(roots: &[PathBuf], open: &[(String, String)]) -> Vec<(String,
             if !real.starts_with(&real_root) || seen.contains(&real) {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Ok(text) = crate::paths::read_text(&path) else {
                 continue;
             };
             seen.insert(real);

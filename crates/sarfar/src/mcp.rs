@@ -42,7 +42,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::hard::{self, Hard};
 use crate::scan;
-use sarfarc::audit::AuditRecord;
+use sarfarc::audit::AuditHardLimits;
+use sarfarc::chain::{AuditKey, ChainedRecord};
 use sarfarc::review::HardReviewLimits;
 
 use sarfarc::package::{self, Graph, LockCheck, LockNote, LockStatus};
@@ -125,12 +126,13 @@ const MAX_SHOWN_NAME: usize = 1024;
 const MAX_STOPPED_BATCH: usize = 1000;
 
 /// What the person who starts the server decides. No request changes it.
-#[derive(Clone, Copy)]
 struct Config {
     hard_memory: u64,
     hard_seconds: u64,
     max_request: u64,
     max_result: u64,
+    /// The file with the key of the audit logs the server returns.
+    audit_key_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -140,6 +142,7 @@ impl Config {
             hard_seconds: DEFAULT_HARD_SECONDS,
             max_request: DEFAULT_MAX_REQUEST,
             max_result: DEFAULT_MAX_RESULT,
+            audit_key_file: None,
         };
         let mut given: Vec<&str> = Vec::new();
         let mut index = 0;
@@ -151,6 +154,7 @@ impl Config {
                 "--hard-seconds",
                 "--max-request",
                 "--max-result",
+                "--audit-key-file",
             ] {
                 let Some(value) = crate::flag_value(flag, arg, args, &mut index)? else {
                     continue;
@@ -158,6 +162,10 @@ impl Config {
                 crate::once(flag, given.contains(&flag))?;
                 given.push(flag);
                 found = true;
+                if flag == "--audit-key-file" {
+                    config.audit_key_file = Some(PathBuf::from(value));
+                    break;
+                }
                 if flag == "--hard-seconds" {
                     config.hard_seconds = crate::positive(flag, &value, "seconds")?;
                     break;
@@ -174,7 +182,7 @@ impl Config {
             }
             if !found {
                 return Err(format!(
-                    "unexpected argument `{arg}` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, and `--max-result BYTES`; see docs/mcp.md)"
+                    "unexpected argument `{arg}` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, `--max-result BYTES`, and `--audit-key-file FILE`; see docs/mcp.md)"
                 ));
             }
             index += 1;
@@ -200,6 +208,15 @@ impl Config {
 /// error for arguments that are not the server's.
 pub fn serve(args: &[String]) -> Result<i32, String> {
     let config = Config::read(args)?;
+    if let Some(file) = &config.audit_key_file {
+        let key = AuditKey::read(file).map_err(|why| {
+            format!(
+                "`--audit-key-file`: cannot take a key from `{}`: {why}",
+                file.display()
+            )
+        })?;
+        let _ = AUDIT_KEY.set(key);
+    }
     eprintln!("sarfar mcp {VERSION}: serving the Model Context Protocol on stdin and stdout");
     let stdin = io::stdin();
     let mut input = stdin.lock();
@@ -293,7 +310,13 @@ fn answer(config: &Config, initialized: &mut bool, line: Arc<Vec<u8>>) -> Option
         output: Some(config.max_result),
         ..limits
     };
-    let head = json!({"initialized": *initialized, "review_hard": shown.review()});
+    // And the key of the audit logs, in the same pipe: never on its
+    // command line or in its environment.
+    let key = AUDIT_KEY
+        .get()
+        .map(|key| json!({"key": key.expose_hex(), "file": key.file().to_string_lossy()}));
+    let head =
+        json!({"initialized": *initialized, "review_hard": shown.review(), "audit_key": key});
     let ended = hard::run(hard::Job {
         args: vec![hard::REQUEST_JOB.to_string()],
         hard: limits,
@@ -400,6 +423,21 @@ pub fn work() -> i32 {
     if let Ok(limits) = serde_json::from_value::<HardReviewLimits>(head["review_hard"].clone()) {
         let _ = REVIEW_HARD.set(limits);
     }
+    // Before anything of the request is read: from here on no program and
+    // no import can read the key's file.
+    match (
+        head["audit_key"]["key"].as_str(),
+        head["audit_key"]["file"].as_str(),
+    ) {
+        (Some(key), Some(file)) => match AuditKey::from_hex(key, Path::new(file)) {
+            Ok(key) => {
+                let _ = AUDIT_KEY.set(key);
+            }
+            Err(_) => return internal(),
+        },
+        _ if head["audit_key"].is_null() => {}
+        _ => return internal(),
+    }
     let mut server = Server { initialized };
     let reply = server
         .handle_line(&input[end + 1..])
@@ -419,6 +457,10 @@ pub fn work() -> i32 {
 /// The hard limits a strict review lists, in a worker: those of a run on
 /// this server, which the server passes with the request.
 static REVIEW_HARD: OnceLock<HardReviewLimits> = OnceLock::new();
+
+/// The key of the audit logs of this server (`--audit-key-file`), in the
+/// server and in its workers. No request can name, change, or read it.
+static AUDIT_KEY: OnceLock<AuditKey> = OnceLock::new();
 
 /// The answer to a request whose worker was stopped or died, written by
 /// the server: for each request of the line that has an `id`, a tool
@@ -490,7 +532,11 @@ fn stopped_message(request: &[u8], stop: &hard::Stop) -> Option<Value> {
     let tool = name(&["params", "name"]).unwrap_or_default();
     let shown = name(&["params", "arguments", "path"]).unwrap_or_else(|| "<source>".to_string());
     let function = name(&["params", "arguments", "function"]).unwrap_or_default();
-    let audit = scan::member_at(request, &["params", "arguments", "audit"]) == Some(b"true");
+    let audit = match scan::member_at(request, &["params", "arguments", "audit"]) {
+        Some(b"true") => AuditShape::Records,
+        Some(text) if scan::short_string(text, 16).as_deref() == Some("text") => AuditShape::Text,
+        _ => AuditShape::None,
+    };
     let modern = scan::member_at(request, &["params", "_meta", PROTOCOL_VERSION]).is_some();
     let result = finish(
         stopped_result(&tool, &shown, &function, audit, stop),
@@ -501,17 +547,28 @@ fn stopped_message(request: &[u8], stop: &hard::Stop) -> Option<Value> {
 
 /// The result of a tool call whose worker was stopped or died: the tool's
 /// own shape, its fields empty, with the one diagnostic.
-fn stopped_result(tool: &str, path: &str, function: &str, audit: bool, stop: &hard::Stop) -> Value {
+fn stopped_result(
+    tool: &str,
+    path: &str,
+    function: &str,
+    audit: AuditShape,
+    stop: &hard::Stop,
+) -> Value {
     let diagnostic = stop.diagnostic(path);
     let exit_code = report_exit_code(&Report::failure("", vec![diagnostic.clone()]));
     // The records went with the worker: the log is the one record that
     // says how the run ended.
-    let aborted = || {
-        json!([AuditRecord::Aborted {
-            seq: 1,
-            reason: stop.reason.to_string(),
-            diagnostic: stop.id.code().to_string(),
-        }])
+    let aborted = |result: &mut Value| {
+        if audit == AuditShape::None {
+            return;
+        }
+        if let Ok((record, line)) = hard::aborted_record(stop, AUDIT_KEY.get(), 0, None) {
+            result["audit_seal"] = json!(record.hash);
+            match audit {
+                AuditShape::Text => result["audit_text"] = json!(line),
+                _ => result["audit"] = json!([record]),
+            }
+        }
     };
     let structured = match tool {
         "sarfar_check" => json!(Report::failure("", vec![diagnostic])),
@@ -522,18 +579,14 @@ fn stopped_result(tool: &str, path: &str, function: &str, audit: bool, stop: &ha
                 "stdout": "",
                 "diagnostics": [diagnostic]
             });
-            if audit {
-                run["audit"] = aborted();
-            }
+            aborted(&mut run);
             run
         }
         "sarfar_call" => {
             let report = sarfarc::entry::CallReport::worker_ended(function, vec![diagnostic]);
-            let text = crate::call_json(&report, Some(report.exit_code()), None, false);
+            let text = crate::call_json(&report, Some(report.exit_code()), None, None, false);
             let mut call: Value = serde_json::from_str(&text).unwrap_or_default();
-            if audit {
-                call["audit"] = aborted();
-            }
+            aborted(&mut call);
             call
         }
         "sarfar_entries" => json!({"ok": false, "entries": [], "diagnostics": [diagnostic]}),
@@ -970,11 +1023,18 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
         }) => {
             // The audit records go once, in `structuredContent` (limits:
             // they were also written out again in the text).
-            let text = match structured.get("audit").and_then(Value::as_array) {
-                Some(records) => {
+            let count = structured
+                .get("audit")
+                .and_then(Value::as_array)
+                .map(|records| ("audit", records.len()))
+                .or_else(|| {
+                    let text = structured.get("audit_text")?.as_str()?;
+                    Some(("audit_text", text.lines().count()))
+                });
+            let text = match count {
+                Some((field, count)) => {
                     let mut short = structured.clone();
-                    short["audit"] =
-                        json!(format!("{} records, in structuredContent", records.len()));
+                    short[field] = json!(elsewhere(count));
                     short.to_string()
                 }
                 None => structured.to_string(),
@@ -990,6 +1050,27 @@ fn call_tool(params: &Value) -> Result<Value, RpcError> {
             "isError": true
         }),
     })
+}
+
+/// What the text block says of an audit log of so many records.
+fn elsewhere(count: usize) -> String {
+    format!("{count} records, in structuredContent")
+}
+
+/// How a call asked for its audit log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuditShape {
+    None,
+    /// `"audit": true`: an array of records, `audit`.
+    Records,
+    /// `"audit": "text"`: the bytes of the file `sarfar run --audit` would
+    /// write, `audit_text`, which can be stored and verified as it is.
+    Text,
+}
+
+/// The log of `records` as the text of its file.
+fn log_text(records: &[ChainedRecord]) -> String {
+    records.iter().map(ChainedRecord::line).collect()
 }
 
 /// What a tool found. `failed` when the code has diagnostics, a test
@@ -1057,8 +1138,13 @@ fn tool_run(arguments: &Map<String, Value>) -> Result<Outcome, String> {
         "diagnostics": report.diagnostics
     });
     // `"audit": true` (v0.79): the log, in the result, record by record.
-    if args.options.audit.is_some() {
-        structured["audit"] = json!(report.audit);
+    match args.audit {
+        AuditShape::None => {}
+        AuditShape::Records => structured["audit"] = json!(report.audit),
+        AuditShape::Text => structured["audit_text"] = json!(log_text(&report.audit)),
+    }
+    if let Some(seal) = &report.audit_seal {
+        structured["audit_seal"] = json!(seal);
     }
     if let Some(lock) = lock_note(&args.options.imports) {
         structured["lock"] = json!(lock);
@@ -1112,17 +1198,20 @@ fn tool_call(arguments: &Map<String, Value>) -> Result<Outcome, String> {
     );
     report.stdout = cap_output(std::mem::take(&mut report.stdout));
     let lock = lock_note(&args.options.imports);
-    let text = crate::call_json(&report, Some(report.exit_code()), lock.as_ref(), false);
+    let log = (args.audit == AuditShape::Text).then(|| log_text(&report.audit));
+    let code = Some(report.exit_code());
+    let text = crate::call_json(&report, code, lock.as_ref(), log.as_deref(), false);
     // The audit records go once, in `structuredContent` (limits): the
     // text block says how many there are.
     let short = if report.audit.is_empty() {
         Value::Null
     } else {
-        let count = report.audit.len();
+        let count = elsewhere(report.audit.len());
         report.audit = Vec::new();
-        let mut short = crate::call_json(&report, Some(report.exit_code()), lock.as_ref(), false);
+        let field = if log.is_some() { "audit_text" } else { "audit" };
+        let mut short = crate::call_json(&report, code, lock.as_ref(), None, false);
         if let Some(stripped) = short.strip_suffix('}') {
-            short = format!("{stripped},\"audit\":\"{count} records, in structuredContent\"}}");
+            short = format!("{stripped},\"{field}\":\"{count}\"}}");
         }
         Value::String(short)
     };
@@ -1592,6 +1681,7 @@ struct Args {
     path: String,
     filter: Option<String>,
     options: RunOptions,
+    audit: AuditShape,
 }
 
 impl Args {
@@ -1650,15 +1740,17 @@ impl Args {
             None => None,
             Some(_) => Some(bytes("max_source", DEFAULT_STRICT_SOURCE)?),
         };
-        let audit = match arguments.get("audit") {
-            None | Some(Value::Bool(false)) => None,
-            Some(Value::Bool(true)) => Some(AuditOptions {
-                to: AuditTo::Report,
-                max_records: DEFAULT_AUDIT_RECORDS,
-                max_bytes: DEFAULT_MCP_AUDIT_BYTES,
-            }),
-            Some(_) => return Err("`audit` must be `true` or `false`".to_string()),
+        let shape = match arguments.get("audit") {
+            None | Some(Value::Bool(false)) => AuditShape::None,
+            Some(Value::Bool(true)) => AuditShape::Records,
+            Some(Value::String(text)) if text == "text" => AuditShape::Text,
+            Some(_) => return Err("`audit` must be `true`, `false`, or `\"text\"`".to_string()),
         };
+        let audit = (shape != AuditShape::None).then_some(AuditOptions {
+            to: AuditTo::Report,
+            max_records: DEFAULT_AUDIT_RECORDS,
+            max_bytes: DEFAULT_MCP_AUDIT_BYTES,
+        });
         let audit = match (audit, arguments.get("audit_max_records")) {
             (audit, None) => audit,
             (None, Some(_)) => {
@@ -1705,6 +1797,7 @@ impl Args {
             source,
             path,
             filter: string(arguments, "filter")?,
+            audit: shape,
             options: RunOptions {
                 args: Vec::new(),
                 stdin: Input::Text(String::new()),
@@ -1718,6 +1811,13 @@ impl Args {
                 strict,
                 max_source,
                 audit,
+                audit_key: AUDIT_KEY.get().cloned(),
+                audit_hard: REVIEW_HARD.get().map(|hard| AuditHardLimits {
+                    hard_memory: Some(hard.hard_memory),
+                    hard_seconds: Some(hard.hard_seconds),
+                    hard_wall_seconds: Some(hard.hard_wall_seconds),
+                    hard_output: Some(hard.hard_output),
+                }),
                 imports,
                 // Advice names `allow_read` and `sarfar_test`, not the
                 // CLI's `--allow-read` and `sarfar test` (v0.47).
@@ -1840,7 +1940,7 @@ fn strict_prop() -> Value {
     json!({
         "type": "boolean",
         "default": false,
-        "description": "Strict mode, like `--strict`: every capability the code uses, `args()` and `read_line()` included, must be declared with `@allow(...)` (SFR-E0075 otherwise). In sarfar_check, a program that checks also gets a `review`: every contract, every Rounding, Leftover, MonthEnd, and DayCount chosen, every `amount` call, and the limits of a strict run."
+        "description": "Strict mode, like `--strict`: every capability the code uses, `args()` and `read_line()` included, must be declared with `@allow(...)` (SFR-E0075 otherwise), and when `root` is a package, its dependencies must be the ones its sarfar.lock records (SFR-E0123 otherwise). In sarfar_check, a program that checks also gets a `review`: every contract, every Rounding, Leftover, MonthEnd, and DayCount chosen, every `amount` call, and the limits of a strict run."
     })
 }
 
@@ -2066,9 +2166,9 @@ fn tools() -> Value {
     });
     let mut run_input = run_props("the program");
     run_input["audit"] = json!({
-        "type": "boolean",
+        "enum": [true, false, "text"],
         "default": false,
-        "description": "Return the run's audit log as `audit`: one record per rounding (with its exact unrounded value), split, allocation, conversion, capability use, and failed contract, then a pass count per contract clause and the totals (docs/audit.md). The interpreter writes it; the program cannot reach it."
+        "description": "`true` returns the run's audit log as `audit`, an array of records; `\"text\"` returns it as `audit_text`, the exact text of the file `sarfar run --audit` would write, which `sarfar audit verify` can check once it is stored. one record per rounding (with its exact unrounded value), split, allocation, conversion, capability use, and failed contract, then a pass count per contract clause and the totals (docs/audit.md). Each record holds the hash that chains it to the one before, and `audit_seal` is the last one: keep it away from the log. The interpreter writes the log; the program cannot reach it."
     });
     run_input["audit_max_records"] = json!({
         "type": "integer",
@@ -2084,6 +2184,15 @@ fn tools() -> Value {
         "default": DEFAULT_MCP_AUDIT_BYTES,
         "description": "Cap on the bytes of the log's event records, counted as JSON Lines would hold them. Past it, as past `audit_max_records`."
     });
+    let audit_item = json!({"type": "object", "properties": {"record": {"type": "string"}, "seq": {"type": "integer"}, "hash": {"type": "string"}}, "required": ["record", "seq", "hash"]});
+    let audit_text = json!({
+        "type": "string",
+        "description": "Present only with `\"audit\": \"text\"`: the audit log as the text of its file, one record a line. Store it as it is: any change breaks its hash chain."
+    });
+    let audit_seal = json!({
+        "type": "string",
+        "description": "The hash of the audit log's last record, when a log was asked for and begun. Stored away from the log, it shows later that the log is this run's (`sarfar audit verify FILE --seal HASH`)."
+    });
     let mut run_output = with_lock(output(json!({
         "ok": {"type": "boolean"},
         "exit_code": {"type": "integer"},
@@ -2092,9 +2201,19 @@ fn tools() -> Value {
     })));
     run_output["properties"]["audit"] = json!({
         "type": "array",
-        "description": "Present only with `\"audit\": true`: the records of the audit log, each an object with `record` (its kind) and `seq`.",
-        "items": {"type": "object", "properties": {"record": {"type": "string"}, "seq": {"type": "integer"}}, "required": ["record", "seq"]}
+        "description": "Present only with `\"audit\": true`: the records of the audit log, each an object with `record` (its kind), `seq`, and `hash`.",
+        "items": audit_item
     });
+    let with_seal = |mut schema: Value| {
+        schema["properties"]["audit_text"] = audit_text.clone();
+        schema["properties"]["audit_seal"] = audit_seal.clone();
+        // All three are there only when a log was asked for.
+        if let Some(required) = schema["required"].as_array_mut() {
+            required.retain(|name| name != "audit");
+        }
+        schema
+    };
+    run_output = with_seal(run_output);
     check_output["properties"]["review"] = json!({
         "type": "object",
         "description": "Present only with `\"strict\": true` for a program that checks (docs/audit.md): `strict`, `capabilities`, `contracts`, `choices`, `unwraps`, and `limits`.",
@@ -2283,7 +2402,7 @@ fn tools() -> Value {
                 });
                 props
             }, &["source", "function"]),
-            "outputSchema": with_lock(output(json!({
+            "outputSchema": with_seal(with_lock(output(json!({
                 "ok": {"type": "boolean"},
                 "status": {"type": "string", "enum": ["returned", "returned_err", "refused", "failed", "does_not_check", "does_not_start", "stopped"]},
                 "exit_code": {"type": "integer", "description": "What `sarfar call` exits with: 0 returned, 4 returned_err, 5 refused, 1 otherwise."},
@@ -2294,9 +2413,9 @@ fn tools() -> Value {
                 "audit": {
                     "type": "array",
                     "description": "Present only with `\"audit\": true`: the records of the call's audit log.",
-                    "items": {"type": "object", "properties": {"record": {"type": "string"}, "seq": {"type": "integer"}}, "required": ["record", "seq"]}
+                    "items": audit_item
                 }
-            }))),
+            })))),
             "annotations": runs_code("Call a SARFAR entry")
         },
         {

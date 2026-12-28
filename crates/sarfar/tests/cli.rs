@@ -136,7 +136,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.81.0"
+        "sarfar 0.82.0"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -152,7 +152,7 @@ fn build_is_an_honest_stub() {
     let output = sarfar().arg("build").output().unwrap();
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not implemented yet in v0.81"), "{stderr}");
+    assert!(stderr.contains("not implemented yet in v0.82"), "{stderr}");
 }
 
 const TESTED: &str = "\
@@ -4800,7 +4800,8 @@ fn run_writes_an_audit_log_and_audit_summarize_adds_it_up() {
 
 /// The worked example of `docs/audit.md` is what `sarfar run --audit`
 /// writes, record for record (the header's version and hash aside: the
-/// hash is of the file's text, which a checkout may give other line ends).
+/// hash is of the file's text, which a checkout may give other line ends),
+/// and as it stands there it is one hash chain with the seal the page shows.
 #[test]
 fn the_audit_log_in_the_docs_is_the_one_sarfar_writes() {
     let docs = fs::read_to_string(workspace().join("docs").join("audit.md")).unwrap();
@@ -4810,6 +4811,22 @@ fn the_audit_log_in_the_docs_is_the_one_sarfar_writes() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(documented.len(), 8);
+    let log: String = docs
+        .lines()
+        .filter(|line| line.starts_with("{\"record\":"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let seal = docs
+        .lines()
+        .find_map(|line| line.strip_prefix("audit seal: "))
+        .unwrap();
+    let found = sarfarc::chain::verify(log.as_bytes(), None, Some(seal)).unwrap();
+    assert_eq!(
+        found.status,
+        sarfarc::chain::ChainStatus::Intact,
+        "{found:?}"
+    );
+    assert!(docs.contains(&format!("chain: intact, seal {seal}\n")));
     let dir = temp_dir("audit-docs");
     let log = dir.join("invoice.jsonl");
     let run = sarfar()
@@ -4832,6 +4849,8 @@ fn the_audit_log_in_the_docs_is_the_one_sarfar_writes() {
     assert_eq!(written.len(), documented.len());
     for (mut wrote, mut doc) in written.into_iter().zip(documented) {
         for record in [&mut wrote, &mut doc] {
+            // Over the version too: checked as a chain above.
+            record["hash"] = serde_json::Value::Null;
             if record["record"] == "header" {
                 record["sarfar"] = serde_json::Value::Null;
                 record["files"][0]["sha256"] = serde_json::Value::Null;

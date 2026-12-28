@@ -81,7 +81,7 @@ A package is found the way Cargo finds one: the nearest `sarfar.toml` in the cur
 
 The files of a package are the `.sfr` files under its root, except in hidden directories and in directories that hold a `sarfar.toml` of their own, which are other packages. Paths are shown from the current directory: `rooms.sfr` at the root, `../rooms.sfr` from a directory below it.
 
-**With a file named, nothing changes.** `sarfar run main.sfr`, `sarfar check rooms.sfr`, `sarfar test tests/`, and `sarfar fmt` work on what they name, exactly as before: `sarfar check rooms.sfr` is still `SFR-E0013`, because the named file is the program. (Since v0.64 a file named alone that has a `pub` item is a library under `sarfar check`, in a package or not; `rooms.sfr` has none.) They never read or write the lock. What a package adds is only what an import can reach: dependencies by `name:`, and the package's root as the boundary of imports.
+**With a file named, nothing changes.** `sarfar run main.sfr`, `sarfar check rooms.sfr`, `sarfar test tests/`, and `sarfar fmt` work on what they name, exactly as before: `sarfar check rooms.sfr` is still `SFR-E0013`, because the named file is the program. (Since v0.64 a file named alone that has a `pub` item is a library under `sarfar check`, in a package or not; `rooms.sfr` has none.) They never read or write the lock, except that `--strict` compares it (below). What a package adds is only what an import can reach: dependencies by `name:`, and the package's root as the boundary of imports.
 
 **Outside a package, nothing changes.** Without a `sarfar.toml` here or above, `sarfar run`, `check`, and `test` without a file are the usage error (exit 2) they always were, and the message says a package would do; `sarfar lock` is a usage error too.
 
@@ -124,6 +124,17 @@ note: a dependency changed since `sarfar.lock` was written: `geo`: its files cha
 
 The command still runs: the note is for the person, who decides whether the change is wanted. `sarfar lock` writes the lock again and lists the changes it accepted (``updated `sarfar.lock`: 1 dependency``), or says it is up to date. A lock that is up to date but has an older header (before v0.63, it said a missing lock is always written) is written again in the current form, and still reported as up to date. A lock that is not in the format counts as changed. With `--output json` the same note is the report's `lock` field, `{"status": "written" | "missing" | "stale", "file", "message"}`, left out when the lock is current, and when it is missing in a package with no dependency; `sarfar test` puts it in the suite report.
 
+**Under `--strict` (v0.82).** `sarfar run`, `call`, `test`, and `check` with `--strict`, with a file named or without, and the tools of `sarfar mcp` with `"strict": true`, run and check only dependencies that are locked. When a dependency does not match `sarfar.lock`, or the package has a dependency and no lock, the one diagnostic is `SFR-E0123`, exit code 1, and nothing runs, also when the package has no tests:
+
+```text
+error[SFR-E0123]: the dependencies of the package `app` are not the ones `sarfar.lock` records: `geo`: its files changed; strict mode runs only dependencies that are locked, so nothing ran
+  --> sarfar.toml:1:1
+  |
+  = suggested fix: Restore the dependency as it was locked; or have a person review the change, then run `sarfar lock` in the directory of `sarfar.toml`, which records the dependencies as they are now.
+```
+
+A strict command never writes the lock: a missing one is refused, not made, since only a person can say that what is there now is what was reviewed. The dependencies are compared as they were loaded for this command, not read a second time. An import can also name a file of a dependency that the lock does not hash: one in a hidden directory, one whose name does not end in `.sfr`, or one of a package inside the dependency that the program does not depend on. Under `--strict` such an import is `SFR-E0123` too. A package with no dependency needs no lock. The package's own files are not in its lock: the header of an audit log names them with their hashes (`audit.md`).
+
 **What it protects against.** The lock notices changes; it does not stop attacks. Whoever can change a dependency's files can usually change the lock beside them, and nothing is signed. It tells a person that the code they depend on is not the code they last locked, as when a sibling directory moved on to another branch. Dependencies are read from the local disk only, so no network fetch can swap them.
 
 ## Capabilities
@@ -132,7 +143,7 @@ A dependency's `@allow(...)` declarations (v0.52) follow the rule for any import
 
 ## `sarfar mcp`
 
-The tools take source as text and read imports only under `root`. When `root` holds a `sarfar.toml`, it is a package: `sarfar_check`, `sarfar_run`, and `sarfar_test` read the manifest there, and `name:` imports resolve. Nothing outside `root` is read, so a dependency whose path leads outside `root` is `SFR-E0084` with a clear message, and its fix says to put it inside the package (for example `vendor/geo`) or use the CLI. The server never writes `sarfar.lock`, since writing a file needs a grant and the lock is not the program's to write: instead each result has a `lock` field, `{"status": "missing" | "stale", "file": "sarfar.lock", "message"}`, when the lock is missing or a dependency changed, and none when it is current or, since v0.63, missing in a package with no dependency. Paths in these messages are relative to `root`. See `mcp.md`.
+The tools take source as text and read imports only under `root`. When `root` holds a `sarfar.toml`, it is a package: `sarfar_check`, `sarfar_run`, and `sarfar_test` read the manifest there, and `name:` imports resolve. Nothing outside `root` is read, so a dependency whose path leads outside `root` is `SFR-E0084` with a clear message, and its fix says to put it inside the package (for example `vendor/geo`) or use the CLI. The server never writes `sarfar.lock`, since writing a file needs a grant and the lock is not the program's to write: instead each result has a `lock` field, `{"status": "missing" | "stale", "file": "sarfar.lock", "message"}`, when the lock is missing or a dependency changed, and none when it is current or, since v0.63, missing in a package with no dependency. With `"strict": true` a lock that is missing or stale is `SFR-E0123`, as for the CLI. Paths in these messages are relative to `root`. See `mcp.md`.
 
 ## Editors
 
@@ -140,4 +151,4 @@ The language server reads imports the way `sarfar check` does, so in a file insi
 
 ## Not yet
 
-A registry, fetching over a network, version requirements and choosing among versions, renaming a dependency (its key is its package's name), workspaces of several packages, `sarfar fmt` over a whole package, a flag that fails a command when the lock is stale, signed locks, publishing, and development-only dependencies. These are on `roadmap.md`, phase 13.
+A registry, fetching over a network, version requirements and choosing among versions, renaming a dependency (its key is its package's name), workspaces of several packages, `sarfar fmt` over a whole package, a flag other than `--strict` that fails a command when the lock is stale, signed locks, publishing, and development-only dependencies. These are on `roadmap.md`, phase 13.
