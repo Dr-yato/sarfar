@@ -21,6 +21,7 @@ use sarfarc::{
     EnvAccess, RunOptions, Span,
 };
 
+use super::mcp::{note, tools};
 use super::openapi::openapi;
 use crate::{hard, os, sandbox, scan};
 
@@ -106,6 +107,9 @@ pub struct Ask {
     /// The client's `X-Request-Id`.
     pub request: Option<String>,
     pub wall_seconds: u64,
+    /// The call is one of a tool ([`super::mcp`]): the answer is written
+    /// for a program that reads it to a model.
+    pub tool: bool,
 }
 
 impl Terms {
@@ -189,6 +193,8 @@ pub struct Loaded {
     pub entries: String,
     /// The body of `GET /openapi.json`.
     pub openapi: String,
+    /// The tools of `tools/list`, as compact JSON.
+    pub tools: String,
     pub snapshot: Option<Snapshot>,
 }
 
@@ -211,6 +217,7 @@ pub fn work_load() -> i32 {
             names: Vec::new(),
             entries: String::new(),
             openapi: String::new(),
+            tools: String::new(),
             snapshot: None,
         },
         Ok(service) => {
@@ -218,6 +225,7 @@ pub fn work_load() -> i32 {
             Loaded {
                 names: service.entries.iter().map(|e| e.name.clone()).collect(),
                 openapi: format!("{openapi:#}\n"),
+                tools: tools(&service.entries, service.read_only).to_string(),
                 entries: serde_json::to_string_pretty(&EntriesReport {
                     ok: true,
                     entries: service.entries,
@@ -268,8 +276,9 @@ const MAX_PRINTED: usize = super::WORKER_STDERR as usize / 2;
 /// the program printed, and the diagnostics of a call that failed. What a
 /// caller did wrong it is still told, but not in which file. Of a program
 /// that prints a lot the log has the start and how much is left out, so
-/// that there is room for why the call failed.
-pub fn made_private(report: &mut CallReport) -> String {
+/// that there is room for why the call failed. `call` is the id of a call
+/// whose client sees no header of the answer.
+pub fn made_private(report: &mut CallReport, call: Option<&str>) -> String {
     let mut log = std::mem::take(&mut report.stdout);
     let cut = (0..=MAX_PRINTED.min(log.len()))
         .rev()
@@ -307,10 +316,13 @@ pub fn made_private(report: &mut CallReport) -> String {
             diagnostic.message =
                 "the call failed; the log of the server says why, under the id of this call"
                     .to_string();
-            diagnostic.suggested_fix = Some(
-                "Give the operator of the server the `Sarfar-Call` header of this answer."
+            diagnostic.suggested_fix = Some(match call {
+                None => "Give the operator of the server the `Sarfar-Call` header of this answer."
                     .to_string(),
-            );
+                Some(call) => {
+                    format!("Give the operator of the server the id of this call: {call}")
+                }
+            });
             diagnostic.snippet = String::new();
             diagnostic.span = Span::point(1, 1);
             diagnostic.expected_type = None;
@@ -328,7 +340,8 @@ pub fn made_private(report: &mut CallReport) -> String {
 /// line with the entry that is likely to be called, and, whenever it
 /// comes, an [`Ask`] with the body of the request after it. On standard
 /// output a line with the HTTP status, the call's own status, and the seal
-/// of its log or `-`; then the report. A worker whose input ends without
+/// of its log or `-`; for a tool's call a line with what the model is told
+/// first; then the report. A worker whose input ends without
 /// an `Ask` ends too, so none outlives its server for long.
 pub fn work_call() -> i32 {
     let mut input = std::io::stdin().lock();
@@ -341,6 +354,7 @@ pub fn work_call() -> i32 {
     let likely: Option<String> = read_line(&mut input).unwrap_or_default();
     drop(input);
     let mut body_is_json = false;
+    let mut tool = None;
     let report = sarfarc::call_when_asked(
         Arc::new(snapshot),
         likely.as_deref(),
@@ -356,6 +370,7 @@ pub fn work_call() -> i32 {
             let mut arguments = String::new();
             input.read_to_string(&mut arguments).ok()?;
             body_is_json = serde_json::from_str::<serde::de::IgnoredAny>(&arguments).is_ok();
+            tool = ask.tool.then(|| ask.id.clone());
             Some(Asked {
                 arguments,
                 audit: ask.audit.map(|file| AuditOptions {
@@ -375,9 +390,18 @@ pub fn work_call() -> i32 {
         return 0;
     };
     let http = http_status(&report, body_is_json);
-    if terms.private_errors {
-        eprint!("{}", made_private(&mut report));
+    // What went away on the server's machine is no matter of a model's, and
+    // would name a path of it.
+    if terms.private_errors || (tool.is_some() && http == 503) {
+        eprint!("{}", made_private(&mut report, tool.as_deref()));
     }
+    let answer = if tool.is_some() {
+        let note = note(&mut report, terms.approvals.is_some());
+        let note = serde_json::Value::from(note);
+        format!("{note}\n{}", report_line(&report))
+    } else {
+        report_body(&report)
+    };
     let head = format!(
         "{http} {} {}\n",
         status_word(report.status),
@@ -386,7 +410,7 @@ pub fn work_call() -> i32 {
     let mut out = std::io::stdout().lock();
     let written = out
         .write_all(head.as_bytes())
-        .and_then(|()| out.write_all(report_body(&report).as_bytes()))
+        .and_then(|()| out.write_all(answer.as_bytes()))
         .and_then(|()| out.flush());
     match written {
         Ok(()) => 0,
@@ -400,6 +424,12 @@ pub fn report_body(report: &CallReport) -> String {
     crate::call_json(report, None, None, None, true) + "\n"
 }
 
+/// The same report on one line, for a message of the Model Context
+/// Protocol.
+pub fn report_line(report: &CallReport) -> String {
+    crate::call_json(report, None, None, None, false)
+}
+
 /// A call's status as its report writes it.
 pub fn status_word(status: CallStatus) -> String {
     serde_json::to_value(status)
@@ -408,9 +438,19 @@ pub fn status_word(status: CallStatus) -> String {
         .unwrap_or_default()
 }
 
-/// What a worker wrote, taken apart: the HTTP status, the call's status,
-/// the seal, and the body. `None` when it is anything but a whole answer.
-pub fn worker_answer(mut bytes: Vec<u8>) -> Option<(u16, String, Option<String>, Vec<u8>)> {
+/// What a worker answered.
+pub struct Answered {
+    pub http: u16,
+    pub status: String,
+    pub seal: Option<String>,
+    /// For a tool's call: what the model is told before the report.
+    pub note: String,
+    pub body: Vec<u8>,
+}
+
+/// What a worker wrote, taken apart; `tool` when the call was one of a
+/// tool. `None` when it is anything but a whole answer.
+pub fn worker_answer(mut bytes: Vec<u8>, tool: bool) -> Option<Answered> {
     let end = bytes.iter().take(256).position(|byte| *byte == b'\n')?;
     let head = std::str::from_utf8(&bytes[..end]).ok()?.to_string();
     let mut words = head.split(' ');
@@ -421,6 +461,22 @@ pub fn worker_answer(mut bytes: Vec<u8>) -> Option<(u16, String, Option<String>,
         seal => Some(sarfarc::chain::parse_seal(seal)?),
     };
     bytes.drain(..=end);
+    let mut note = String::new();
+    if tool {
+        let end = bytes.iter().position(|byte| *byte == b'\n')?;
+        note = serde_json::from_slice(&bytes[..end]).ok()?;
+        bytes.drain(..=end);
+        // One message is one line.
+        if bytes.contains(&b'\n') {
+            return None;
+        }
+    }
     let whole = bytes.first() == Some(&b'{') && scan::whole_value(&bytes);
-    whole.then(|| (http, status.to_string(), seal, bytes))
+    whole.then(|| Answered {
+        http,
+        status: status.to_string(),
+        seal,
+        note,
+        body: bytes,
+    })
 }

@@ -26,8 +26,13 @@
 //! Who may do what is decided when the server is started, by the person
 //! who starts it: the grants, the limits, the token, the hosts, and the
 //! origins. Nothing in a request changes any of it.
+//!
+//! The same calls can be made over the Model Context Protocol ([`mcp`]):
+//! at `POST /mcp`, or, with `--stdio`, over standard input and output, where
+//! no port is opened.
 
 mod config;
+mod mcp;
 mod openapi;
 mod worker;
 
@@ -57,7 +62,7 @@ use crate::http::{self, Came, Connection, Head, Refusal, Response};
 use crate::{os, sandbox};
 use config::{audit_directory, read_token, Config};
 use openapi::program_hash;
-use worker::{line, made_private, report_body, status_word, worker_answer};
+use worker::{line, made_private, report_body, report_line, status_word, worker_answer};
 use worker::{Ask, Grant, Loaded, SecretFile, Terms};
 
 pub use worker::{work_call, work_load};
@@ -99,6 +104,14 @@ struct Slots {
 struct Slot<'a>(&'a Slots);
 
 impl Slots {
+    fn of(many: u64) -> Slots {
+        Slots {
+            state: Mutex::new((many, VecDeque::new())),
+            changed: Condvar::new(),
+            next: AtomicU64::new(0),
+        }
+    }
+
     fn take(&self, wait: Duration) -> Option<Slot<'_>> {
         let deadline = Instant::now() + wait;
         let mine = self.next.fetch_add(1, Ordering::Relaxed);
@@ -154,6 +167,9 @@ struct Server {
     names: Vec<String>,
     entries: Arc<Vec<u8>>,
     openapi: Arc<Vec<u8>>,
+    /// The entries as `tools/list` has them, and the program's name.
+    tools: String,
+    title: String,
     /// The [`Terms`] of every call, as the line its worker is given.
     terms: Arc<Vec<u8>>,
     audit_dir: Option<PathBuf>,
@@ -166,6 +182,10 @@ struct Server {
     /// Requests that were read and are not answered yet.
     busy: AtomicUsize,
     calls: AtomicU64,
+    /// With `--stdio`: the messages that may be read and not answered yet,
+    /// and whether the input has ended.
+    pending: Slots,
+    input_ended: AtomicBool,
 }
 
 /// Counts something while it is there.
@@ -324,10 +344,15 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
     };
     let hash = program_hash(&snapshot);
     let files = snapshot.files().count();
+    let title = Path::new(snapshot.main().0)
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     terms.snapshot = Some(snapshot);
-    let listener = match TcpListener::bind(config.address) {
-        Ok(listener) => listener,
-        Err(err) => {
+    // With `--stdio` there is no port, and so nobody else to be reached by.
+    let listener = match (!config.stdio).then(|| TcpListener::bind(config.address)) {
+        None => None,
+        Some(Ok(listener)) => Some(listener),
+        Some(Err(err)) => {
             log(&format!(
                 "error: cannot listen on {}: {err}",
                 config.address
@@ -336,7 +361,10 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             return Ok(3);
         }
     };
-    let address = listener.local_addr().unwrap_or(config.address);
+    let address = listener
+        .as_ref()
+        .and_then(|listener| listener.local_addr().ok())
+        .unwrap_or(config.address);
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
             format!("1 {one}")
@@ -351,10 +379,10 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
         count(files, "file", "files"),
     ));
     let here = address.ip().to_canonical().is_loopback();
-    if !here {
+    if !here && !config.stdio {
         log("sarfar serve: plain HTTP: whoever sees the network sees the calls, and the token: put a reverse proxy that speaks TLS in front (docs/serving.md)");
     }
-    if token.is_none() {
+    if token.is_none() && !config.stdio {
         log(if here {
             "sarfar serve: no token: every program on this machine can call it"
         } else {
@@ -369,14 +397,14 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
         token,
         entries: Arc::new(loaded.entries.into_bytes()),
         openapi: Arc::new(loaded.openapi.into_bytes()),
+        tools: loaded.tools,
+        title,
         terms: Arc::new(line(&terms)),
         audit_dir,
         audit_key,
-        slots: Slots {
-            state: Mutex::new((config.max_calls, VecDeque::new())),
-            changed: Condvar::new(),
-            next: AtomicU64::new(0),
-        },
+        slots: Slots::of(config.max_calls),
+        pending: Slots::of(mcp::MAX_PENDING),
+        input_ended: AtomicBool::new(false),
         spares: Spares {
             waiting: Mutex::new(VecDeque::new()),
             changed: Condvar::new(),
@@ -395,15 +423,24 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             .spawn(work)
             .is_ok()
     };
+    let takes: Box<dyn FnOnce() + Send> = match listener {
+        Some(listener) => Box::new(move || server.accept(&listener)),
+        None => {
+            log("sarfar serve: reading messages of the Model Context Protocol from standard input");
+            Box::new(|| server.read_messages())
+        }
+    };
     let started = thread("sarfar-spares", Box::new(|| server.keep_spares()))
-        && thread("sarfar-accept", Box::new(move || server.accept(&listener)));
+        && thread("sarfar-accept", takes);
     if !started {
         log("error: the system refused the threads of the server");
         return Ok(3);
     }
     // The last line before the first request, for whoever started the
     // server: the address, with the port the system chose for port 0.
-    log(&format!("sarfar serve: listening on http://{address}"));
+    if !server.config.stdio {
+        log(&format!("sarfar serve: listening on http://{address}"));
+    }
     server.until_asked_to_end();
     Ok(0)
 }
@@ -541,6 +578,51 @@ struct Outcome {
     seal: Option<String>,
     /// Whether the log says nothing of it (a health check that went well).
     quiet: bool,
+    /// For a tool's call: what the model is told before the report.
+    note: String,
+}
+
+impl Outcome {
+    /// An answer about which there is nothing to say yet.
+    fn empty() -> Outcome {
+        Outcome {
+            response: Response::json(200, Vec::new()),
+            route: String::new(),
+            word: String::new(),
+            call: None,
+            request: None,
+            seal: None,
+            quiet: false,
+            note: String::new(),
+        }
+    }
+
+    /// Write the line of the log for a request that came `through` HTTP
+    /// (empty, the route has its method) or standard input, with its status
+    /// there.
+    fn log(&self, through: &str, http: &str, started: Instant, written: bool) {
+        let mut text = format!(
+            "{} {through}{}{} {http} {} {}ms",
+            timestamp(),
+            if through.is_empty() { "" } else { " " },
+            self.route,
+            self.word,
+            started.elapsed().as_millis()
+        );
+        for (name, value) in [
+            ("call", &self.call),
+            ("request", &self.request),
+            ("audit_seal", &self.seal),
+        ] {
+            if let Some(value) = value {
+                text.push_str(&format!(" {name}={value}"));
+            }
+        }
+        if !written {
+            text.push_str(" answer_not_read");
+        }
+        log(&text);
+    }
 }
 
 /// The routes, as the server knows them once it has read a request.
@@ -548,6 +630,7 @@ enum Route<'a> {
     Health,
     Entries,
     OpenApi,
+    Mcp,
     Call(&'a str),
 }
 
@@ -649,26 +732,7 @@ impl Server {
             if outcome.quiet && written {
                 return;
             }
-            let mut text = format!(
-                "{} {} {http} {} {}ms",
-                timestamp(),
-                outcome.route,
-                outcome.word,
-                started.elapsed().as_millis()
-            );
-            for (name, value) in [
-                ("call", &outcome.call),
-                ("request", &outcome.request),
-                ("audit_seal", &outcome.seal),
-            ] {
-                if let Some(value) = value {
-                    text.push_str(&format!(" {name}={value}"));
-                }
-            }
-            if !written {
-                text.push_str(" answer_not_read");
-            }
-            log(&text);
+            outcome.log("", &http.to_string(), started, written);
         });
     }
 
@@ -698,12 +762,14 @@ impl Server {
             "/health" => Some(Route::Health),
             "/entries" => Some(Route::Entries),
             "/openapi.json" => Some(Route::OpenApi),
+            "/mcp" => Some(Route::Mcp),
             path => path.strip_prefix("/call/").map(Route::Call),
         };
         let shown = match &route {
             Some(Route::Health) => "/health".to_string(),
             Some(Route::Entries) => "/entries".to_string(),
             Some(Route::OpenApi) => "/openapi.json".to_string(),
+            Some(Route::Mcp) => "/mcp".to_string(),
             Some(Route::Call(name)) if self.names.iter().any(|n| n == name) => {
                 format!("/call/{name}")
             }
@@ -743,10 +809,8 @@ impl Server {
                 response,
                 route: shown.to_string(),
                 word: word.to_string(),
-                call: None,
-                request: None,
-                seal: None,
                 quiet,
+                ..Outcome::empty()
             })
         };
         if method == "OPTIONS"
@@ -760,7 +824,11 @@ impl Server {
                 ("Access-Control-Allow-Methods", "GET, POST".to_string()),
                 (
                     "Access-Control-Allow-Headers",
-                    "Authorization, Content-Type, X-Request-Id".to_string(),
+                    match route {
+                        Some(Route::Mcp) => "Authorization, Content-Type, X-Request-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name",
+                        _ => "Authorization, Content-Type, X-Request-Id",
+                    }
+                    .to_string(),
                 ),
                 ("Access-Control-Max-Age", "600".to_string()),
             ];
@@ -771,15 +839,6 @@ impl Server {
         if !matches!(route, Some(Route::Health)) {
             self.check_token(head)?;
         }
-        let ending = || {
-            Refusal::new(
-                503,
-                "server_ending",
-                "the server was asked to end and takes no more calls",
-                "Send the request again when the server is back.",
-            )
-            .with("Retry-After", "5")
-        };
         let get = |body: &Arc<Vec<u8>>| match method {
             "GET" | "HEAD" => {
                 let mut response = Response::json(200, Vec::new());
@@ -804,6 +863,22 @@ impl Server {
             }
             Some(Route::Entries) => done(get(&self.entries)?, "ok", false),
             Some(Route::OpenApi) => done(get(&self.openapi)?, "ok", false),
+            Some(Route::Mcp) => {
+                if method != "POST" {
+                    // No stream to listen to, and no session to end.
+                    return Err(Refusal::new(
+                        405,
+                        "wrong_method",
+                        "this path takes POST",
+                        "Send one message of the Model Context Protocol with `POST /mcp`. The answer is one JSON object: this server has no stream and no sessions.",
+                    )
+                    .with("Allow", "POST"));
+                }
+                let request = request_id(head)?;
+                let named = mcp::Named::of(head)?;
+                let body = self.body(connection, head, deadline)?;
+                Ok(self.post_mcp(body, &named, request))
+            }
             Some(Route::Call(name)) => {
                 let request = request_id(head)?;
                 if !self.names.iter().any(|entry| entry == name) {
@@ -812,7 +887,7 @@ impl Server {
                     // of the others.
                     let mut report = self.no_entry(name);
                     if self.config.private_errors {
-                        made_private(&mut report);
+                        made_private(&mut report, None);
                     }
                     return Ok(not_made(404, &report, shown, request));
                 }
@@ -829,28 +904,40 @@ impl Server {
                         return Ok(not_made(400, &report, shown, request));
                     }
                 };
-                if ENDING.load(Ordering::Relaxed) {
-                    return Err(ending());
-                }
-                let wait = Duration::from_secs(self.config.queue_seconds);
-                let Some(slot) = self.slots.take(wait) else {
-                    if ENDING.load(Ordering::Relaxed) {
-                        return Err(ending());
-                    }
-                    return Err(Refusal::new(
-                        503,
-                        "too_many_calls",
-                        "the server runs as many calls as it takes at once, and none of them ended in time",
-                        "Send the call again in a moment: nothing of it ran. The server's operator can allow more: `sarfar serve --max-calls N`.",
-                    )
-                    .with("Retry-After", "1"));
-                };
-                let mut outcome = self.call(name, body.into_bytes(), request);
-                drop(slot);
+                let mut outcome = self.make(name, body.into_bytes(), request, false)?;
                 outcome.route = shown.to_string();
                 Ok(outcome)
             }
         }
+    }
+
+    /// Make a call of `entry`, which there is, as soon as there is a place
+    /// for it. The error is why nothing of it ran. `tool`: it came over the
+    /// Model Context Protocol.
+    fn make(
+        &self,
+        entry: &str,
+        body: Vec<u8>,
+        request: Option<String>,
+        tool: bool,
+    ) -> Result<Outcome, Refusal> {
+        if ENDING.load(Ordering::Relaxed) {
+            return Err(ending());
+        }
+        let wait = Duration::from_secs(self.config.queue_seconds);
+        let Some(_slot) = self.slots.take(wait) else {
+            if ENDING.load(Ordering::Relaxed) {
+                return Err(ending());
+            }
+            return Err(Refusal::new(
+                503,
+                "too_many_calls",
+                "the server runs as many calls as it takes at once, and none of them ended in time",
+                "Send the call again in a moment: nothing of it ran. The server's operator can allow more: `sarfar serve --max-calls N`.",
+            )
+            .with("Retry-After", "1"));
+        };
+        Ok(self.call(entry, body, request, tool))
     }
 
     /// Refuse what a page in a browser sends to this server from another
@@ -985,7 +1072,7 @@ impl Server {
     }
 
     /// Make one call in a worker of its own.
-    fn call(&self, entry: &str, body: Vec<u8>, request: Option<String>) -> Outcome {
+    fn call(&self, entry: &str, body: Vec<u8>, request: Option<String>, tool: bool) -> Outcome {
         // The number goes up with every call, so a log that is missing
         // leaves a gap in the names of the others.
         let number = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1008,6 +1095,7 @@ impl Server {
                     .map(|file| file.to_string_lossy().into_owned()),
                 request: request.clone(),
                 wall_seconds: limits.wall.unwrap_or_default(),
+                tool,
             })));
             worker.give(Arc::new(body));
             worker.watch(hard::Watch {
@@ -1028,17 +1116,18 @@ impl Server {
         }
         let outcome = |http, body: Vec<u8>, word, seal| Outcome {
             response: Response::json(http, body),
-            route: String::new(),
             word,
             call: Some(call.clone()),
             request: request.clone(),
             seal,
-            quiet: false,
+            ..Outcome::empty()
         };
         let stop = match &end {
-            hard::End::Exited(0) => match worker_answer(stdout) {
-                Some((http, word, seal, body)) => {
-                    let mut outcome = outcome(http, body, word, seal);
+            hard::End::Exited(0) => match worker_answer(stdout, tool) {
+                Some(answer) => {
+                    let http = answer.http;
+                    let mut outcome = outcome(http, answer.body, answer.status, answer.seal);
+                    outcome.note = answer.note;
                     if http == 503 {
                         let own = &mut outcome.response.headers;
                         own.push(("Retry-After", "5".to_string()));
@@ -1061,14 +1150,19 @@ impl Server {
         let mut report = CallReport::worker_ended(entry, vec![stop.diagnostic(&self.config.file)]);
         report.audit_seal = seal.clone();
         if self.config.private_errors {
-            for text in made_private(&mut report).lines() {
+            for text in made_private(&mut report, tool.then_some(call.as_str())).lines() {
                 log(&format!("{call}: {}", printable(text)));
             }
         }
         let nothing_ran = stop.reason == "not_started";
         let mut outcome = outcome(
             if nothing_ran { 503 } else { 500 },
-            report_body(&report).into_bytes(),
+            if tool {
+                report_line(&report)
+            } else {
+                report_body(&report)
+            }
+            .into_bytes(),
             format!("stopped:{}", stop.reason),
             seal,
         );
@@ -1140,20 +1234,32 @@ impl Server {
         }
     }
 
-    /// Wait until the process is asked to end (Ctrl-C, `SIGTERM`), then
+    /// Wait until the process is asked to end (Ctrl-C, `SIGTERM`, or with
+    /// `--stdio` the end of the input), then
     /// let the calls that run end, up to [`GRACE`] or until it is asked
     /// again, and stop what is left.
     fn until_asked_to_end(&self) {
         let look = Duration::from_millis(50);
-        while os::stops_asked() == 0 {
+        let busy = || self.busy.load(Ordering::SeqCst);
+        let input_ended = || self.input_ended.load(Ordering::SeqCst);
+        while os::stops_asked() == 0 && !input_ended() {
             std::thread::sleep(look);
+        }
+        let mut grace = GRACE;
+        if os::stops_asked() == 0 {
+            // The program that started this one sends no more messages. What
+            // it sent is still answered, what waits for its turn too.
+            let until = Instant::now() + GRACE;
+            while busy() > 0 && Instant::now() < until && os::stops_asked() == 0 {
+                std::thread::sleep(look);
+            }
+            grace = Duration::ZERO;
         }
         ENDING.store(true, Ordering::SeqCst);
         // Under the lock: a request that is about to wait has seen that the
         // server is ending, or waits already and is woken.
         drop(locked(&self.slots.state));
         self.slots.changed.notify_all();
-        let busy = || self.busy.load(Ordering::SeqCst);
         log_at_the_end(format!(
             "sarfar serve: asked to end; {} in progress",
             match busy() {
@@ -1161,7 +1267,7 @@ impl Server {
                 n => format!("{n} requests"),
             }
         ));
-        let until = Instant::now() + GRACE;
+        let until = Instant::now() + grace;
         while busy() > 0 && Instant::now() < until && os::stops_asked() < 2 {
             std::thread::sleep(look);
         }
@@ -1176,6 +1282,17 @@ impl Server {
         }
         log_at_the_end("sarfar serve: ended".to_string());
     }
+}
+
+/// Why there is no call while the server ends.
+fn ending() -> Refusal {
+    Refusal::new(
+        503,
+        "server_ending",
+        "the server was asked to end and takes no more calls",
+        "Send the request again when the server is back.",
+    )
+    .with("Retry-After", "5")
 }
 
 /// The answer to a request that did not become a call.
@@ -1205,10 +1322,7 @@ fn refused(route: &str, refusal: &Refusal) -> Outcome {
         response: not_called(refusal),
         route: route.to_string(),
         word: refusal.reason.to_string(),
-        call: None,
-        request: None,
-        seal: None,
-        quiet: false,
+        ..Outcome::empty()
     }
 }
 
@@ -1219,10 +1333,8 @@ fn not_made(http: u16, report: &CallReport, route: &str, request: Option<String>
         response: Response::json(http, report_body(report)),
         route: route.to_string(),
         word: status_word(report.status),
-        call: None,
         request,
-        seal: None,
-        quiet: false,
+        ..Outcome::empty()
     }
 }
 
@@ -1264,12 +1376,14 @@ fn is_json(value: &str) -> bool {
 /// The client's name for its request, when it is short and plain; else it
 /// is passed over, and appears nowhere.
 fn request_id(head: &Head) -> Result<Option<String>, Refusal> {
-    let plain = |id: &&str| {
-        !id.is_empty()
-            && id.len() <= MAX_REQUEST_ID
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b))
-    };
-    Ok(head.one("x-request-id")?.filter(plain).map(str::to_string))
+    Ok(head.one("x-request-id")?.and_then(plain_request_id))
+}
+
+fn plain_request_id(id: &str) -> Option<String> {
+    let plain = !id.is_empty()
+        && id.len() <= MAX_REQUEST_ID
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b));
+    plain.then(|| id.to_string())
 }

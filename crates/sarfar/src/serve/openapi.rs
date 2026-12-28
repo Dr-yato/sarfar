@@ -19,6 +19,30 @@ pub fn program_hash(snapshot: &Snapshot) -> String {
     TextHash::of(&hashes.join("\n")).sha256
 }
 
+/// Every `status` of a call's report.
+pub const CALL_STATUS_WORDS: [&str; 10] = [
+    "returned",
+    "returned_err",
+    "refused",
+    "failed",
+    "needs_approval",
+    "denied",
+    "does_not_check",
+    "does_not_start",
+    "cannot_be_read",
+    "stopped",
+];
+
+/// What an entry is, for whoever may call it: its declaration, and the rules
+/// that are written under it.
+pub fn description(entry: &EntryInfo) -> String {
+    let mut description = format!("`{}`", entry.signature);
+    for clause in &entry.contracts {
+        description.push_str(&format!("\n\n`{clause}`"));
+    }
+    description
+}
+
 /// The OpenAPI 3.1 description of a server. Its schemas are those of
 /// `sarfar_entries`, each definition (`$defs`) moved to
 /// `components/schemas`, where the references of an OpenAPI document are
@@ -49,14 +73,10 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value
             Some(result) => schemas.add(&result.schema),
             None => json!({"type": "null"}),
         };
-        let mut description = format!("`{}`", entry.signature);
-        for clause in &entry.contracts {
-            description.push_str(&format!("\n\n`{clause}`"));
-        }
         let mut operation = json!({
             "operationId": entry.name,
             "summary": format!("Call `{}`", entry.name),
-            "description": description,
+            "description": description(entry),
             "requestBody": {"required": true, "content": {"application/json": {"schema": {
                 "type": "object",
                 "properties": properties,
@@ -111,10 +131,7 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value
             "description": "The report of `sarfar call --output json` (docs/calling.md).",
             "properties": {
                 "ok": {"type": "boolean"},
-                "status": {"type": "string", "enum": [
-                    "returned", "returned_err", "refused", "failed", "needs_approval",
-                    "denied", "does_not_check", "does_not_start", "cannot_be_read", "stopped"
-                ]},
+                "status": {"type": "string", "enum": CALL_STATUS_WORDS},
                 "function": {"type": "string"},
                 "result": {"description": "What the function returned; `null` when it did not return."},
                 "stdout": {"type": "string"},

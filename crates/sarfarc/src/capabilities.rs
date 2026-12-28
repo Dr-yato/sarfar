@@ -154,6 +154,21 @@ impl Declared {
             .map(|(_, decl)| decl)
     }
 
+    /// Whether the declarations prove that the program changes nothing: no
+    /// file and no database. They do when the file you run declares
+    /// something and no `write` or `db_write`, since a run is then narrowed
+    /// to what is declared; under `strict` also when it declares nothing,
+    /// since every use must be declared. A program that declares nothing
+    /// takes whatever the run grants, so nothing is proved of it.
+    pub(crate) fn prove_read_only(&self, strict: bool) -> bool {
+        let writes = |kind: AllowKind| matches!(kind, AllowKind::Write | AllowKind::DbWrite);
+        (self.any() || strict)
+            && !self
+                .main()
+                .chain(self.main_databases())
+                .any(|decl| writes(decl.kind))
+    }
+
     /// The program's declarations as `sarfar check --output json` lists
     /// them, for the file at `path` read as `imports` says.
     pub(crate) fn listed(&self, path: &str, imports: &Imports) -> Vec<Capability> {
