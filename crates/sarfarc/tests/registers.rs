@@ -913,8 +913,8 @@ fn a_function_with_very_many_loops() {
 }
 
 /// A loop is compiled for itself and for each loop around it. What that may
-/// take has an end, since no limit of the run counts it: this small program
-/// took 250 MB. It runs in a process of its own, which says how much
+/// take has an end, since no limit of the run counts it: this program of
+/// 1 MB took 330 MB. It runs in a process of its own, which says how much
 /// it needed.
 #[cfg(target_os = "linux")]
 #[test]
@@ -943,12 +943,13 @@ fn loops_in_very_many_loops() {
         src += &format!("mut c{i} := 0\nwhile c{i} < 45 {{\nc{i} = c{i} + 1\n");
         src += &format!("if c{i} < 45 {{\necho(c{i})\ncontinue\n}}\n");
     }
+    src += &format!("mut text := \"{}\"\n", "long ".repeat(200_000));
     for by in 0..250 {
         src += &format!("n = (n * 3 + {by} * v{}) % 1009\n", by % 40);
     }
     src += &"}\n".repeat(depth);
     src += "echo(n)\n}\n";
-    let report = run(&src, None, Some(1 << 24), false);
+    let report = run(&src, None, None, false);
     assert!(report.ok, "{}", render_human(&report.diagnostics));
     assert!(report.stdout.ends_with("\n44\n534\n"));
     let status = std::fs::read_to_string("/proc/self/status").unwrap();

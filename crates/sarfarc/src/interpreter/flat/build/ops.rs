@@ -265,7 +265,7 @@ impl<'a> Builder<'_, 'a> {
                 self.emit(Ins::SetElement(kind, at, index, value));
             }
             Op::Builtin { which, argc, .. } => return self.builtin(*which, *argc, ip),
-            Op::Str(text) if !self.leaf && !self.counts => return Some(self.text(text, ip)),
+            Op::Str(text) if !self.leaf && !self.counts => return self.text(text, ip),
             Op::Stringify { .. } => {
                 if !matches!(self.code.get(next), Some(Op::Concat { .. }))
                     || self.leaf
@@ -378,7 +378,7 @@ impl<'a> Builder<'_, 'a> {
 
     /// A literal text, or a part of one with values in it, and the texts that
     /// follow it at once.
-    pub(super) fn text(&mut self, text: &str, ip: usize) -> usize {
+    pub(super) fn text(&mut self, text: &str, ip: usize) -> Option<usize> {
         let adds = |ip: usize| match (self.code.get(ip), self.code.get(ip + 1)) {
             (Some(Op::Str(text)), Some(Op::Concat { .. })) if !self.facts.targets.contains(&ip) => {
                 Some(text)
@@ -391,6 +391,7 @@ impl<'a> Builder<'_, 'a> {
             whole.push_str(more);
             next += 2;
         }
+        self.flat.room = self.flat.room.checked_sub(whole.len())?;
         self.flat.texts.push(whole);
         let id = self.flat.texts.len() as u32 - 1;
         if part {
@@ -399,7 +400,7 @@ impl<'a> Builder<'_, 'a> {
             self.emit(Ins::Text(id));
             self.push(Entry::Real);
         }
-        next
+        Some(next)
     }
 
     /// The frame's list of loops has room for one more, which counts.
