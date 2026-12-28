@@ -578,6 +578,7 @@ impl<'a> Vm<'a> {
 
     fn enter_region(&mut self, flat: &mut Flat, head: u32) -> bool {
         let found = flat.regions.get(&head).map_or(0, Vec::len);
+        let mut later = false;
         for at in 0..found {
             let unit = flat.regions[&head][at];
             match self.load_region(flat, unit) {
@@ -585,9 +586,12 @@ impl<'a> Vm<'a> {
                     self.run_region(flat, unit, head);
                     return true;
                 }
-                Fit::Later => return false,
+                Fit::Later => later = true,
                 Fit::Other => {}
             }
+        }
+        if later {
+            return false;
         }
         if found >= REGIONS {
             self.heat[head as usize] = NEVER;
@@ -658,6 +662,23 @@ impl<'a> Vm<'a> {
         {
             return Fit::Other;
         }
+        // Before the variables are looked at: this may be so at every turn.
+        if self.metered() {
+            // With less left, the ops find out where to stop, and they make
+            // room in the lists, which counts.
+            let near = self.steps + 2 * longest >= self.max_steps;
+            let needs = &unit.needs;
+            let room = !self.budget.on
+                || self.frames.len() + needs.frames <= self.frames.capacity()
+                    && frame.scope_base + needs.scopes <= self.scopes.capacity()
+                    && frame.stack_base + needs.stack <= self.stack.capacity()
+                    && !self
+                        .budget
+                        .due(needs.bytes - unit.entry_bytes.min(needs.bytes));
+            if near || !room {
+                return Fit::Later;
+            }
+        }
         if regs.len() < WINDOW {
             regs.resize(WINDOW, 0);
         }
@@ -699,22 +720,6 @@ impl<'a> Vm<'a> {
             };
             regs[*reg as usize] = *current;
             regs[*reg as usize + 1] = *last;
-        }
-        if self.metered() {
-            // With less left, the ops find out where to stop, and they make
-            // room in the lists, which counts.
-            let near = self.steps + 2 * longest >= self.max_steps;
-            let needs = &unit.needs;
-            let room = !self.budget.on
-                || self.frames.len() + needs.frames <= self.frames.capacity()
-                    && frame.scope_base + needs.scopes <= self.scopes.capacity()
-                    && frame.stack_base + needs.stack <= self.stack.capacity()
-                    && !self
-                        .budget
-                        .due(needs.bytes - unit.entry_bytes.min(needs.bytes));
-            if near || !room {
-                return Fit::Later;
-            }
         }
         Fit::Now
     }
