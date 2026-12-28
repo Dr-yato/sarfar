@@ -445,14 +445,6 @@ impl Check<'_> {
             }
             Err(refusal) => {
                 asking.roll_back()?;
-                if refusal.code == "57014" {
-                    // The server gave up, as it was told to, after the time
-                    // one statement has: the next would wait as long.
-                    return Err(Failure::Lost(format!(
-                        "it did not read the statement within its time (`--db-seconds`), perhaps because somebody holds a lock on a table (SQLSTATE {})",
-                        refusal.code
-                    )));
-                }
                 let blamed = if refusal.code.starts_with("42") && !ids.is_empty() {
                     asking.values_it_takes(&call.sql, &ids)?
                 } else {
@@ -682,11 +674,7 @@ impl Check<'_> {
                 continue;
             };
             let name = shown(&columns[at].name, 63);
-            let ty = if wanted.money {
-                "money"
-            } else {
-                wanted.kind.name()
-            };
+            let ty = &wanted.ty;
             let (into, fix) = match &wanted.field {
                 Some(field) => (
                     format!("the field `{field}` of `{target}` is no `Option`"),
@@ -703,7 +691,7 @@ impl Check<'_> {
                 format!("the column `{name}` may be NULL, which would be an `Err` for the whole query, and {into}. The table `{table}` allows NULL in `{column}`; whether this query can give such a row is not known"),
                 fix,
             )
-            .types(format!("Option[{ty}]"), ty);
+            .types(format!("Option[{ty}]"), ty.clone());
             finding.severity = Severity::Warning;
             findings.push(finding);
         }
@@ -776,7 +764,14 @@ impl Asking {
 
     fn describe(&mut self, sql: &str, types: &[u32]) -> Answer<Result<Description, Refusal>> {
         self.session.allow(self.time);
-        self.session.describe(sql, types)
+        match self.session.describe(sql, types)? {
+            // The server gave up, as it was told to, after the time one
+            // statement has: the next would wait as long.
+            Err(refusal) if refusal.code == "57014" => Err(Failure::Lost(
+                "it did not read the statement within its time (`--db-seconds`), perhaps because somebody holds a lock on a table (SQLSTATE 57014)".into(),
+            )),
+            answer => Ok(answer),
+        }
     }
 
     /// Whether the server takes `sql` with parameters of the types `types`,
@@ -1048,13 +1043,18 @@ fn listed(columns: &[Column], facts: &Facts) -> Vec<ColumnFound> {
 
 /// The type of a field for the column at `at`, and, for a type SARFAR does
 /// not read, the cast that makes it a text.
-fn field_type(columns: &[Column], at: usize, facts: &Facts) -> (String, Option<String>) {
+fn field_type(
+    columns: &[Column],
+    at: usize,
+    facts: &Facts,
+    secret: bool,
+) -> (String, Option<String>) {
     let column = &columns[at];
     let kind = Kind::reading(column.type_id);
-    let name = kind.unwrap_or(Kind::Str).name();
+    let name = rows::hidden(kind.unwrap_or(Kind::Str).name().to_string(), secret);
     let ty = match facts.nullable.contains_key(&at) {
         true => format!("Option[{name}]"),
-        false => name.to_string(),
+        false => name,
     };
     let name = shown(&column.name, 63);
     (
@@ -1092,7 +1092,8 @@ fn misfit(
             let field = wanted
                 .iter()
                 .find(|w| w.column.as_deref().is_none_or(|c| c == columns[*column].name));
-            let (ty, cast) = field_type(columns, *column, facts);
+            let secret = field.is_some_and(|field| field.secret);
+            let (ty, cast) = field_type(columns, *column, facts, secret);
             let days = matches!(columns[*column].type_id, 1114 | 1184) && *kind == Kind::Date;
             let money = field.is_some_and(|field| field.money);
             let field = field.and_then(|field| field.field.as_ref().map(|name| (name, field)));
@@ -1114,7 +1115,7 @@ fn misfit(
                 (None, Some((field, _))) => format!("Declare the field as the column is, `{field}: {ty}`, or, if the field is right, have the query convert the column, `{name}::{cast_to} as {name}`."),
                 (None, None) => format!("Read it into the type the column has, `{ty}`, or have the query convert it, `{name}::{cast_to}`."),
             };
-            let expected = if money { "money" } else { kind.name() };
+            let expected = field.map_or(kind.name(), |(_, field)| &field.ty);
             let actual = match read_as {
                 Some(read) => format!("{is}, read as {read}"),
                 None => is,
@@ -1142,7 +1143,7 @@ fn misfit(
             })
         }
         Misfit::Extra(column) => {
-            let (ty, cast) = field_type(columns, *column, facts);
+            let (ty, cast) = field_type(columns, *column, facts, false);
             let name = shown(&columns[*column].name, 63);
             told(match cast {
                 None if crate::navigation::is_field_name(&name) => {
@@ -1235,9 +1236,7 @@ fn row_struct(columns: &[Column], facts: &Facts, row: Option<(&Codec, usize)>) -
             if let (Shape::Money(Some(code)), "money") = (shape, ty.as_str()) {
                 ty = format!("money[{code}]");
             }
-            if secret {
-                ty = format!("secret[{ty}]");
-            }
+            ty = rows::hidden(ty, secret);
             // It may know more than the catalogue: an outer join.
             optional |= was_optional;
         }

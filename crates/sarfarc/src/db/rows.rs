@@ -265,31 +265,53 @@ pub struct Wanted {
     pub optional: bool,
     /// The column is one of the two of an amount of money.
     pub money: bool,
+    /// The value is a `secret`.
+    pub secret: bool,
+    /// The type the program reads it into, without the `Option`:
+    /// `secret[string]`, `money[EUR]`.
+    pub ty: String,
+}
+
+/// `ty`, or a secret of it.
+pub(crate) fn hidden(ty: String, secret: bool) -> String {
+    match secret {
+        true => format!("secret[{ty}]"),
+        false => ty,
+    }
 }
 
 /// The columns the type `row` of `codec` reads, in the order of its fields.
 pub fn wanted(codec: &Codec, row: usize) -> Vec<Wanted> {
     let Shape::Struct(record) = &codec.shapes[row] else {
-        let (shape, optional, _) = unwrapped(codec, row);
+        let (shape, optional, secret) = unwrapped(codec, row);
         let one = kind_of(shape).map(|kind| Wanted {
             column: None,
             field: None,
             kind,
             optional,
             money: false,
+            secret,
+            ty: hidden(kind.name().to_string(), secret),
         });
         return one.into_iter().collect();
     };
     let mut out = Vec::new();
     for field in &record.fields {
-        let (shape, optional, _) = unwrapped(codec, field.shape);
-        let mut add = |column: String, kind, money| {
+        let (shape, optional, secret) = unwrapped(codec, field.shape);
+        let mut add = |column: String, kind: Kind, money| {
+            let ty = match shape {
+                Shape::Money(Some(code)) => format!("money[{code}]"),
+                Shape::Money(None) => "money".to_string(),
+                _ => kind.name().to_string(),
+            };
             out.push(Wanted {
                 column: Some(column),
                 field: Some(field.name.clone()),
                 kind,
                 optional,
                 money,
+                secret,
+                ty: hidden(ty, secret),
             })
         };
         if let Shape::Money(_) = shape {

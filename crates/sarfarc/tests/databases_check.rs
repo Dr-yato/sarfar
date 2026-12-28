@@ -364,6 +364,18 @@ fn a_warning_alone_does_not_fail_the_check() {
         catalogue(sql, &[], &[("1", "items", "name")])
             .unwrap_or_else(|| described(columns_from(ITEMS, &[("n", TEXT, 2)])))
     });
+    let secret = check(
+        &shop,
+        &one(
+            "db_read",
+            "",
+            "[secret[string]]",
+            "db_query(\"shop\", \"select name as n from items\")",
+        ),
+    );
+    // What the fix says to write is still a secret.
+    let fix = secret.diagnostics[0].suggested_fix.as_deref().unwrap();
+    assert!(fix.contains("`Option[secret[string]]`"), "{fix}");
     for (ty, warnings) in [("[string]", 1), ("[Option[string]]", 0)] {
         let call = "db_query(\"shop\", \"select name as n from items\")";
         let report = check(&shop, &one("db_read", "", ty, call));
