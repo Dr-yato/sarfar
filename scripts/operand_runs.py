@@ -102,6 +102,8 @@ repeat abs(INT) % 4 { n = (n * 3 + 1) % 1009 }
 tup := (INT, BOOL, FLOAT); n = tup.0 % 1009; ok = tup.1
 arr := [INT, INT, INT]; n = (arr[0] + arr[1] - arr[2]) % 1009
 v := INT; w := INT; n = (v - w) % 1009
+calls = held[abs(INT) % 3]; n = calls(INT) % 1009
+other := &mut calls; other = if BOOL { held[1] } else { add }; n = calls(INT) % 1009
 match INT { 3 { n = 4 } x if x > 20 { n = x % 1009 } else { n = 5 } }
 """
 
@@ -131,6 +133,8 @@ work(xs: &mut [int], r: &mut int) {
     p := (6, "p")
     by := r % 7 + 3
     add := fn(a: int) -> int { a + by }
+    mut calls := add
+    held := [add, twice, fn(a: int) -> int { a - by }]
     add2 := fn(a: int, b: int) -> int { a * 3 - b + by }
     mut ys: [int] := []
     mut fs: [float] := []

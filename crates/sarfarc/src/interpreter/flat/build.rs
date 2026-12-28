@@ -405,6 +405,7 @@ struct Mark {
     pending: u16,
     leaves: usize,
     ways: usize,
+    groups: usize,
     state: State,
 }
 
@@ -812,6 +813,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             pending: self.pending,
             leaves: self.leaves.len(),
             ways: self.ways.len(),
+            groups: self.groups.len(),
             state: self.state.clone(),
         }
     }
@@ -826,6 +828,8 @@ impl<'b, 'a> Builder<'b, 'a> {
         self.points.truncate(mark.points);
         self.leaves.truncate(mark.leaves);
         self.ways.truncate(mark.ways);
+        // They may jump to one of those labels, which has no place now.
+        self.groups.truncate(mark.groups);
         self.state = mark.state;
         self.point = None;
     }

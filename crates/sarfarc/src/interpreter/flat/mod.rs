@@ -490,11 +490,28 @@ pub(super) struct Flat {
     ensures: bool,
 }
 
-impl Flat {
-    pub(super) fn new(funcs: &[CompiledFn]) -> Flat {
-        Flat {
+/// What a run must know of the whole program: found once, since a program may
+/// have very many tests, and each is a run.
+pub(super) struct Whole {
+    ensures: bool,
+    room: usize,
+}
+
+impl Whole {
+    pub(super) fn of(funcs: &[CompiledFn]) -> Whole {
+        let ops: usize = funcs.iter().map(|func| func.code.len()).sum();
+        Whole {
             ensures: funcs.iter().any(|func| func.ensures.is_some()),
-            room: ROOM + OP_ROOM * funcs.iter().map(|func| func.code.len()).sum::<usize>(),
+            room: ROOM + OP_ROOM * ops,
+        }
+    }
+}
+
+impl Flat {
+    pub(super) fn new(whole: &Whole) -> Flat {
+        Flat {
+            ensures: whole.ensures,
+            room: whole.room,
             ..Flat::default()
         }
     }

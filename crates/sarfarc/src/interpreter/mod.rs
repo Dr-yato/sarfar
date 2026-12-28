@@ -274,6 +274,7 @@ struct Prepared {
     holder_name: u32,
     /// Where each function and each loop begins (v0.89).
     heads: Vec<flat::Head>,
+    whole: flat::Whole,
     /// The shapes of [`builtins::PRELUDE_VARIANTS`].
     variants: [Option<Rc<Shape>>; 4],
 }
@@ -518,6 +519,7 @@ impl Prepared {
         }
         Prepared {
             heads: heads.into_inner().list,
+            whole: flat::Whole::of(&funcs),
             var_names,
             holder_name,
             variants: builtins::PRELUDE_VARIANTS.map(|name| shapes.get(name).cloned()),
@@ -593,7 +595,7 @@ impl Prepared {
             variants: &self.variants,
             heads: &self.heads,
             heat: flat::heat(self.heads.len()),
-            flat: Some(Box::new(flat::Flat::new(&self.funcs))),
+            flat: Some(Box::new(flat::Flat::new(&self.whole))),
             tuple_shapes: HashMap::new(),
             stack: Vec::new(),
             stdout: String::new(),
