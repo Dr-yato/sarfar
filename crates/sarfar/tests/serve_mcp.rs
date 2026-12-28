@@ -892,7 +892,7 @@ fn a_message_that_is_none_is_an_error_of_the_protocol_and_no_call() {
     }
     stdio.line("");
     // No call was made: the first one there is has the number 1.
-    assert_eq!(logs(&audit), [PathBuf::new(); 0]);
+    assert!(logs(&audit).is_empty());
     server.assert_alive();
     let result = stdio.tool("twice", r#"{"n": 4}"#);
     for log in logs(&audit) {
@@ -1008,7 +1008,7 @@ fn the_token_and_the_limits_hold_for_messages_too() {
         );
         assert!(!answer.body.contains(TOKEN));
     }
-    assert_eq!(logs(&audit), [PathBuf::new(); 0]);
+    assert!(logs(&audit).is_empty());
     // The page of the one origin that was allowed, which may ask first.
     let page = ("Origin", "https://desk.example.com");
     let asks = server.send(
@@ -1097,7 +1097,7 @@ fn no_answer_says_where_a_database_is() {
     let dir = Dir::new("database");
     let file = dir.write(
         "count.sfr",
-        "@allow(db_read: \"shop\")\n\n@entry\ncount() -> Result[int, string] {\n    return db_query_one(\"shop\", \"select 1\")\n}\n",
+        "@allow(db_read: \"shop\")\n\n@entry\nhow_many() -> Result[int, string] {\n    return db_query_one(\"shop\", \"select 1\")\n}\n",
     );
     // A port that nothing listens on: it was free a moment ago.
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -1111,7 +1111,7 @@ fn no_answer_says_where_a_database_is() {
     let tools = server.reply()["result"].clone();
     // It declares that it only reads, and is held to that.
     assert_eq!(tools["tools"][0]["annotations"]["readOnlyHint"], true);
-    let result = server.tool("count", "{}");
+    let result = server.tool("how_many", "{}");
     assert_eq!(report(&result)["status"], "returned_err", "{result}");
     assert!(result.to_string().contains("`shop`"), "{result}");
     for text in [tools.to_string(), result.to_string()] {

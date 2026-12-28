@@ -618,7 +618,7 @@ impl Server {
     /// Write the reply to a message, whole and on a line of its own, and what
     /// came of it to the log.
     fn write_message(&self, started: Instant, said: Said) {
-        let written = said.reply.map_or(true, |mut line| {
+        let written = said.reply.is_none_or(|mut line| {
             line.push('\n');
             let mut out = std::io::stdout().lock();
             let written = out.write_all(line.as_bytes());
