@@ -376,6 +376,48 @@ fn closures_that_capture() {
     );
 }
 
+/// A call goes to the function that the variable holds now, and not to the one
+/// it held when the loop was compiled.
+#[test]
+fn a_variable_that_gets_another_function() {
+    let src = r#"adder(by: int) -> fn(int) -> int { return fn(x: int) -> int { x + by } }
+main {
+    steps := [adder(1), adder(5), fn(x: int) -> int { x * 2 }]
+    mut now := steps[0]
+    mut total := 0
+    for i in 0..120 {
+        total = (total * 3 + now(i)) % 100003
+        now = steps[i % 3]
+        total = total + now(1)
+    }
+    echo(total)
+    first := adder(7)
+    second := adder(70)
+    for i in 0..120 {
+        total = (total * 3 + now(i)) % 100003
+        now = if i % 2 == 0 { first } else { second }
+    }
+    echo(total)
+}"#;
+    prints(src, "43334\n74001\n", (8150, 8150));
+    let src = r#"adder(by: int) -> fn(int) -> int { return fn(x: int) -> int { x + by } }
+main {
+    steps := [adder(1), adder(5)]
+    mut next := adder(1)
+    mut total := 0
+    for i in 0..120 {
+        total = (total * 3 + next(i)) % 100003
+        if i % 10 == 5 {
+            other := &mut next
+            other = steps[i % 4 / 2]
+        }
+        total = total + next(1)
+    }
+    echo(total)
+}"#;
+    prints(src, "93250\n", (4737, 4737));
+}
+
 #[test]
 fn the_loops_of_the_prelude() {
     let src = r#"main {

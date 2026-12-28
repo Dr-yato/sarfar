@@ -274,6 +274,8 @@ struct Builder<'b, 'a> {
     behind: HashMap<u8, Kind>,
     /// Variables that are lent somewhere, by position and name.
     lent: HashSet<(u32, u32)>,
+    /// Variables that are assigned in this code, or bound, by position.
+    changed: HashSet<u32>,
     /// Ops that some jump goes to.
     targets: HashSet<usize>,
     state: State,
@@ -371,6 +373,13 @@ impl<'b, 'a> Builder<'b, 'a> {
                 _ => {}
             }
         }
+        let changed = code
+            .get(range.0..range.1)?
+            .iter()
+            .filter_map(|op| match op {
+                Op::Bind { var, .. } | Op::Assign { var, .. } => Some(var.at),
+                _ => None,
+            });
         // The state of a loop needs two registers.
         let max_loops = max_loops.min(16);
         let first_free = top + 2 * max_loops;
@@ -403,6 +412,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             items: HashMap::new(),
             behind: HashMap::new(),
             lent,
+            changed: changed.collect(),
             targets,
             state: State::default(),
             blocks: HashMap::new(),
@@ -444,6 +454,19 @@ impl<'b, 'a> Builder<'b, 'a> {
                     }
                 }
                 Some(Value::Func(closure)) => {
+                    // Calls go to this one only while the variable holds it:
+                    // not one that gets another, here or through a loan, and
+                    // not one that lends another's.
+                    let own = matches!(
+                        self.vm.slots.get(self.vm.base + at as usize),
+                        Some(slot) if matches!(slot.value, Some(Value::Func(_)))
+                    );
+                    if !own
+                        || self.changed.contains(&u32::from(at))
+                        || self.lent.contains(&(u32::from(at), local.name))
+                    {
+                        continue;
+                    }
                     let kinds: Option<Vec<Kind>> =
                         closure.captured.iter().map(Kind::of_value).collect();
                     let Some(kinds) = kinds else { continue };
