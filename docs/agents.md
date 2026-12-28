@@ -138,3 +138,22 @@ The first line is the server's log on stderr. Programs run with these limits:
 - on 64-bit Linux, in a sandbox (v0.88): the kernel refuses the program files that the call did not grant, sockets, and other processes.
 
 The client and protocol revisions it speaks, the schemas, and the limits are in [docs/mcp.md](mcp.md). A recorded session is in [docs/v0.44-verification.md](v0.44-verification.md).
+
+## A program's own functions as tools: `sarfar serve` (v0.90)
+
+With `sarfar mcp` an agent writes SARFAR. With `sarfar serve` it uses a program that somebody else wrote and somebody else started: every `@entry` function is a tool, with its schemas and its contracts, and a call goes through the same strict reading, limits, sandbox, and audit log as a call over HTTP.
+
+```sh
+claude mcp add --transport stdio billing -- sarfar serve examples/serving.sfr --stdio
+sarfar serve examples/serving.sfr          # or as a server: http://127.0.0.1:7370/mcp
+```
+
+| | `sarfar mcp` | `sarfar serve` |
+| --- | --- | --- |
+| The tools | `sarfar_check`, `sarfar_run`, `sarfar_call`, ... | The entries of one program |
+| Who brings the program | The agent, as text in each call | The person who starts the server |
+| Who grants files, variables, limits | The agent asks in the call, and its host may ask the person | The person, on the command line; no message changes it |
+| Databases | None | Those that were granted |
+| A step that needs an approval | Shown, and worth as much as the agent's word: it could send a program that does not ask | Holds, as long as the agent cannot read the key |
+
+What a result holds, and what the agent is told when a person has to answer a question: [docs/serving.md](serving.md#for-an-ai-agent-the-entries-as-tools-v090).

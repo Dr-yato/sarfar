@@ -1090,6 +1090,36 @@ fn each_call_of_a_tool_has_its_log_and_no_answer_says_where() {
     assert!(!seen.contains("hidden"), "{seen}");
 }
 
+/// A database is granted by its address, and called by its name: the name is
+/// all that a program, and so a model, is told when it does not answer.
+#[test]
+fn no_answer_says_where_a_database_is() {
+    let dir = Dir::new("database");
+    let file = dir.write(
+        "count.sfr",
+        "@allow(db_read: \"shop\")\n\n@entry\ncount() -> Result[int, string] {\n    return db_query_one(\"shop\", \"select 1\")\n}\n",
+    );
+    // A port that nothing listens on: it was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let grant = format!("shop=postgres://hidden_user@127.0.0.1:{port}/hidden_name");
+    let mut server = Stdio2::ready(&[&file, "--allow-db-read", &grant]);
+    server.line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    let tools = server.reply()["result"].clone();
+    // It declares that it only reads, and is held to that.
+    assert_eq!(tools["tools"][0]["annotations"]["readOnlyHint"], true);
+    let result = server.tool("count", "{}");
+    assert_eq!(report(&result)["status"], "returned_err", "{result}");
+    assert!(result.to_string().contains("`shop`"), "{result}");
+    for text in [tools.to_string(), result.to_string()] {
+        assert!(!text.contains("hidden"), "{text}");
+        assert!(!text.contains(&format!("127.0.0.1:{port}")), "{text}");
+    }
+}
+
 #[test]
 fn a_secret_is_in_no_message_and_no_log() {
     let dir = Dir::new("secret");
@@ -1355,6 +1385,51 @@ fn a_server_ends_with_its_input_also_in_the_middle_of_a_call() {
     let log = fs::read_to_string(&all[0]).unwrap();
     assert!(log.lines().last().unwrap().contains("\"aborted\""), "{log}");
     logged(&server.log, "sarfar serve: ended");
+}
+
+/// The other way to end it, which only Unix has for another process.
+#[cfg(unix)]
+#[test]
+fn a_server_that_is_asked_to_end_answers_the_call_that_runs() {
+    let dir = Dir::new("asked");
+    let ways = dir.write("ways.sfr", WAYS);
+    let audit = dir.path("logs");
+    let mut server = Stdio2::ready(&[
+        &ways,
+        "--max-steps",
+        "100000000000",
+        "--hard-seconds",
+        "80",
+        "--audit",
+        &audit,
+    ]);
+    server.line(&call(1, "spin", "{}"));
+    // The call has begun once its log is there.
+    let started = Instant::now();
+    while logs(&audit).is_empty() {
+        assert!(started.elapsed() < PATIENCE, "no log");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let asks = |server: &Stdio2| {
+        let pid = server.child.id().to_string();
+        assert!(Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success());
+    };
+    asks(&server);
+    logged(&server.log, "asked to end; 1 request in progress");
+    // No new call starts, and the client is told so.
+    let refused = server.tool("twice", r#"{"n": 1}"#);
+    assert_eq!(refused["isError"], true);
+    let text = refused["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("server_ending"), "{text}");
+    // Asked again, it stops what runs, and says that too.
+    asks(&server);
+    let reply = server.reply();
+    assert_eq!(reply["result"]["structuredContent"]["status"], "stopped");
+    assert_eq!(server.end().0, Some(0));
 }
 
 #[test]

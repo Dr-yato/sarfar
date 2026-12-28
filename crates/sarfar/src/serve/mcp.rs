@@ -170,7 +170,7 @@ pub fn note(report: &mut CallReport, approvals: bool) -> String {
         (_, false) => {
             // The fix is written for whoever starts the server.
             diagnostic.suggested_fix = Some("This server was started without approvals, so no call goes past this step, and whoever calls cannot change that. The server's operator can: `sarfar serve --approvals DIR --approval-key-file KEY` (docs/approvals.md).".to_string());
-            "Only a person can answer this. You cannot approve it, and no tool can. This server was started without approvals, so no call goes past this step: show the question to the person you work for, and tell them that."
+            "Only a person can answer this. You cannot approve it, and no tool can. Show the question to the person you work for, word for word, and tell them that this server was started without approvals, so that no call goes past this step."
         }
     };
     format!("{}\n\n{next}", diagnostic.message)

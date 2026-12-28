@@ -13,7 +13,8 @@
 │   │   ├── src/main.rs
 │   │   ├── src/lsp.rs         `sarfar lsp`, the language server
 │   │   ├── src/mcp.rs         `sarfar mcp`, the Model Context Protocol server (v0.44)
-│   │   ├── src/serve.rs       `sarfar serve` (v0.85): the server, its connections, places for calls, and workers kept ready; serve/config.rs (its command line), serve/worker.rs (the workers that check the program and make a call), serve/openapi.rs
+│   │   ├── src/protocol.rs    what it shares with `sarfar serve`: revisions, messages, methods, errors (v0.90)
+│   │   ├── src/serve.rs       `sarfar serve` (v0.85): the server, its connections, places for calls, and workers kept ready; serve/config.rs (its command line), serve/worker.rs (the workers that check the program and make a call), serve/openapi.rs, serve/mcp.rs (the entries as MCP tools, v0.90)
 │   │   ├── src/approve.rs     `sarfar approve` (v0.87), and the flags of approvals
 │   │   ├── src/http.rs        reading one HTTP/1.1 request, strictly and within limits, and writing one answer (v0.85)
 │   │   ├── src/uri.rs         `file://` URIs to paths and back, for Unix and Windows (v0.55)
