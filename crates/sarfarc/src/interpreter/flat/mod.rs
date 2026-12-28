@@ -465,8 +465,9 @@ pub(super) struct Flat {
     wide: Vec<i64>,
     texts: Vec<String>,
     shown: Vec<Shown>,
-    /// The variables of the `for` loops over arrays: value and index.
-    loops: Vec<(super::slots::Var, Option<super::slots::Var>)>,
+    /// The variables of the `for` loops over arrays: value and index; and how
+    /// many loops the frame has then, those in registers too.
+    loops: Vec<(super::slots::Var, Option<super::slots::Var>, u32)>,
     units: Vec<Unit>,
     /// The regions of each head.
     regions: HashMap<u32, Vec<u32>>,

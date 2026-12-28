@@ -858,6 +858,44 @@ main {
     );
 }
 
+/// Those over numbers are in registers when the one inside them begins, and
+/// take room all the same.
+#[test]
+fn memory_limits_of_loops_in_loops() {
+    let src = r#"deep(n: int, xs: &[int]) -> int {
+    mut sum := 0
+    for a in 0..2 {
+        for b in 0..2 {
+            for c in 0..2 {
+                for d in 0..2 {
+                    for x in clone(xs) {
+                        sum = sum + x
+                        if n > 0 && a + b + c + d + x == 7 { return sum + deep(n - 1, xs) }
+                    }
+                }
+            }
+        }
+    }
+    return sum
+}
+main {
+    xs := [1, 2, 3]
+    mut sum := 0
+    for i in 0..25 { sum = sum + deep(i, &xs) }
+    echo(sum)
+}"#;
+    under_memory_limits(
+        src,
+        146681,
+        &[
+            (58672, 73120),
+            (88008, 187006),
+            (117344, 263527),
+            (132012, 353053),
+        ],
+    );
+}
+
 /// The rounding records of a division in a loop: one for each turn, in
 /// order, with its exact result.
 #[test]

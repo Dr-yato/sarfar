@@ -477,18 +477,8 @@ impl<'a> Vm<'a> {
                     Ins::Note(id) => last = id,
                     _ if PLAIN => leave!(),
                     Ins::Room(count) => {
-                        let room = self.frames.last().map_or(0, |frame| frame.loops.room);
-                        if count > room {
-                            // As `Vm::push_loop` does.
-                            let more = (room * 2).max(4);
-                            let bytes = u64::from(more - room) * LOOP_BYTES;
-                            if self.budget.due(bytes) {
-                                leave!()
-                            }
-                            self.budget.add(bytes);
-                            if let Some(frame) = self.frames.last_mut() {
-                                frame.loops.room = more;
-                            }
+                        if !self.loop_room(count) {
+                            leave!()
                         }
                     }
                     Ins::Lendable(var) => {
@@ -851,14 +841,20 @@ impl<'a> Vm<'a> {
                         if COUNTS && self.budget.due(LOOP) {
                             leave!()
                         }
-                        if !matches!(self.stack.last(), Some(Value::Array(_))) {
-                            leave!()
+                        let (var, index_var, count) = loops[id as usize];
+                        match self.stack.last() {
+                            // Those in registers are not in `Vm::loops`.
+                            Some(Value::Array(items)) => {
+                                if COUNTS && !items.is_empty() && !self.loop_room(count) {
+                                    leave!()
+                                }
+                            }
+                            _ => leave!(),
                         }
                         let Some(Value::Array(items)) = self.stack.pop() else {
                             leave!()
                         };
                         if !items.is_empty() {
-                            let (var, index_var) = loops[id as usize];
                             self.push_loop(Loop::For {
                                 items,
                                 index: 0,
@@ -988,6 +984,25 @@ impl<'a> Vm<'a> {
         self.truncate_scopes(scopes);
         self.stack.truncate(stack);
         self.stack.push(value);
+    }
+
+    /// Make room for `count` loops in the running frame, as
+    /// [`Vm::push_loop`] does. `false`, and nothing is done, when the memory
+    /// must be counted first.
+    fn loop_room(&mut self, count: u32) -> bool {
+        let room = self.frames.last().map_or(0, |frame| frame.loops.room);
+        if count > room {
+            let more = (room * 2).max(4);
+            let bytes = u64::from(more - room) * LOOP_BYTES;
+            if self.budget.due(bytes) {
+                return false;
+            }
+            self.budget.add(bytes);
+            if let Some(frame) = self.frames.last_mut() {
+                frame.loops.room = more;
+            }
+        }
+        true
     }
 
     /// Put a variable of the running frame at its position.

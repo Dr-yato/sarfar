@@ -176,7 +176,8 @@ impl<'a> Builder<'_, 'a> {
                 self.settle(self.state.stack.len())?;
                 let state = self.state.clone();
                 let label = self.goto(*after, state);
-                self.flat.loops.push((*var, *index));
+                let count = self.state.loops.len() as u32 + 1;
+                self.flat.loops.push((*var, *index, count));
                 self.emit(Ins::Over(self.flat.loops.len() as u32 - 1));
                 self.emit(Ins::Jump(label));
                 self.state.loops.push(Turns::Real);
