@@ -1043,8 +1043,16 @@ class Maker:
 
     def record(self, type, depth):
         parts = [(name, self.given(of, depth)) for name, of in FIELDS[type].items()]
+        if self.chance(0.4):
+            # Worked out as they are written, and kept as they are declared.
+            self.rng.shuffle(parts)
         text = f"{NAMES[type]}({', '.join(f'{name}: {part.text}' for name, part in parts)})"
-        return Expr(text, lambda env: Record(NAMES[type], {name: part.get(env) for name, part in parts}))
+
+        def get(env):
+            made = {name: part.get(env) for name, part in parts}
+            return Record(NAMES[type], {name: made[name] for name in FIELDS[type]})
+
+        return Expr(text, get)
 
     def make_fee(self, depth):
         name = self.pick(list(FEES))
@@ -1081,7 +1089,7 @@ class Maker:
         return expr
 
     def statement(self, room):
-        kinds = ["over", "fee", "enter", "enter"] + ["let"] * 5 + ["assign"] * 6 + ["show"] * 3 + ["text", "map", "map", "push", "item", "call", "closure", "record"]
+        kinds = ["over", "fee", "enter", "enter", "noted"] + ["let"] * 5 + ["assign"] * 6 + ["show"] * 3 + ["text", "map", "map", "push", "item", "call", "closure", "record"]
         if room > 0:
             kinds += ["if"] * 3 + ["loop"] * 2 + ["match", "each", "fee"]
         if self.jumps:
@@ -1249,6 +1257,40 @@ class Maker:
             place.put(env, place.get(env) + value.get(env) + ";")
 
         return [f"if len({place.text}) >= 60 {{", f'{place.text} = ""', "}", f'{place.text} = {place.text} + {value.text} + ";"'], act
+
+    def do_noted(self, room):
+        """A text, or an amount, is read, and then changed by a call beside it."""
+        type = self.pick(["text", "text", "dec"])
+        places = self.found(type, change=True)
+        if not places:
+            return None
+        place, name, shown = self.pick(places), self.fresh("v"), self.out
+        if type == "text":
+            call, before, field = f"longer(&mut {place.text})", inside, "text"
+        else:
+            call, before, field = f"larger(&mut {place.text})", show, "worth"
+
+        def change(env):
+            old = place.get(env)
+            new = old + "ab" if type == "text" else near(dec_add(old, Dec((125, 2))))
+            place.put(env, new)
+            return show(len(new)) if type == "text" else show(new)
+
+        way = self.rng.randrange(4)
+        kind = "Noted" if type == "text" else "Worth"
+        text = [f"{kind}({field}: {place.text}, size: {call})", f"({place.text}, {call})", f"{kind}(size: {call}, {field}: {place.text})", f"({call}, {place.text})"][way]
+
+        def act(env):
+            if way < 2:
+                read, size = before(place.get(env)), change(env)
+            else:
+                size, read = change(env), before(place.get(env))
+            shown.append([f"{kind}({field}: {read}, size: {size})", f"({read}, {size})", f"{kind}({field}: {read}, size: {size})", f"({size}, {read})"][way])
+            if type == "text" and len(place.get(env)) > 60:
+                place.put(env, "")
+
+        after = [f"if len({place.text}) > 60 {{", f'{place.text} = ""', "}"] if type == "text" else []
+        return [f"{name} := {text}", f'echo("{{{name}}}")', *after], act
 
     def do_map(self, room):
         kinds = [k for k in MAPS if self.found(k, change=True)]
@@ -1937,6 +1979,26 @@ small_eur(m: money[EUR]) -> money[EUR] {{
 
 in_euros(m: money) -> money[EUR] {{
     return m
+}}
+
+struct Noted {{
+    text: string,
+    size: int
+}}
+
+struct Worth {{
+    worth: decimal,
+    size: decimal
+}}
+
+longer(text: &mut string) -> int {{
+    text = text + "ab"
+    return len(text)
+}}
+
+larger(d: &mut decimal) -> decimal {{
+    d = near(d + 1.25d)
+    return d
 }}
 
 euros(m: money[EUR]) -> decimal {{

@@ -342,6 +342,16 @@ class Changer:
             ways += [f"lent_(&{code})"] * 3
         self.lines[at] = self.lines[at][:start] + self.pick(ways) + self.lines[at][end:]
 
+    def changed_beside(self):
+        """A variable is read, and changed by a call in the next part of the same
+        value."""
+        lets = [(a, b, LET.match(self.lines[a])) for a, b in self.starts()]
+        start, end, let = self.pick([x for x in lets if x[2] and x[2][1]])
+        name, held = let[2], self.fresh("b")
+        value = self.pick([f"Pair_(left: {name}, held: Held_(value: set_(&mut {name}, {let[4]})))", f"Pair_(left: {name}, held: Held_(value: len([set_(&mut {name}, {let[4]})])))", f"({name}, len([set_(&mut {name}, {let[4]})]))"])
+        at = self.pick([i for i in range(end + 1, block_end(self.lines, start) + 1) if statement_end(self.lines, i) is not None or i == end + 1])
+        self.lines[at:at] = [f"{held} := {value}", f'echo("{{{held}}}")']
+
     def written_between(self):
         """What an operand before it has read is changed before the value of an
         expression is there."""
@@ -594,7 +604,7 @@ class Changer:
 
     CHANGES = [
         (loop_main, 3), (loop_statements, 4), (through, 6), (equal_value, 4), (other_value, 1.5), (other_values, 2), (as_constant, 1),
-        (named_first, 3), (moved_in, 5), (as_while, 3), (lend, 3), (shadow, 2), (inline, 3), (shown, 4), (left_early, 1), (swapped, 2), (written_between, 2),
+        (named_first, 3), (moved_in, 5), (as_while, 3), (lend, 3), (shadow, 2), (inline, 3), (shown, 4), (left_early, 1), (swapped, 2), (written_between, 2), (changed_beside, 2),
     ]  # fmt: skip
 
 
@@ -695,13 +705,26 @@ def main():
         if own.shown is not None:
             print(Maker(f"{own.seed}:{own.shown}").program())
             return 0
-        fuzz_typed.Maker, fuzz_typed.STEPS = Maker, STEPS
+        fuzz_typed.Maker, fuzz_typed.Tester, fuzz_typed.STEPS = Maker, Tester, STEPS
         sys.argv = [sys.argv[0], *rest, "--seed", own.seed, "--jobs", str(own.jobs)]
         code = fuzz_typed.main()
         print("changes kept: " + ", ".join(f"{name} {Maker.kept[name]} of {n}" for name, n in Maker.tried.most_common()))
         return code
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+class Tester(fuzz_typed.Tester):
+    """A text that grows was copied for each part before v0.93: where the old
+    binary does not end in time and the new one does, there is nothing to compare."""
+
+    def pair(self, where, mode, count=True):
+        old, end, differs = super().pair(where, mode, count)
+        if differs and old.code is None:
+            with self.lock:
+                self.allowed["old one not in time"] += count
+            return old, end, None
+        return old, end, differs
 
 
 if __name__ == "__main__":
