@@ -419,6 +419,47 @@ main {
     prints(src, "93250\n", (4737, 4737));
 }
 
+/// A variable that a loop calls and gives another function: from then on the
+/// other one is called, also when the loop was compiled for the first.
+#[test]
+fn a_function_value_that_changes_in_the_loop() {
+    let src = r#"one(n: int) -> int { return n + 1 }
+two(n: int) -> int { return n * 2 }
+swap(f: &mut fn(int) -> int, other: fn(int) -> int) -> int {
+    f = other
+    return 1
+}
+main {
+    mut f := one
+    other := two
+    mut sum := 0
+    for i in 0..100 {
+        sum = (sum + f(i)) % 1000
+        if i == 70 { f = other }
+    }
+    echo(sum)
+    k := 5
+    mut g := fn(n: int) -> int { n + k }
+    mut h := fn(n: int) -> int { n * k }
+    for i in 0..100 {
+        sum = (sum + g(i) - h(i)) % 1000
+        if i % 25 == 24 {
+            held := g
+            g = h
+            h = held
+        }
+    }
+    echo(sum)
+    mut c := one
+    for i in 0..100 {
+        if i == 60 { sum = sum + swap(&mut c, other) }
+        sum = (sum + c(i)) % 1000
+    }
+    echo(sum)
+}"#;
+    prints(src, "486\n486\n677\n", (7689, 7689));
+}
+
 #[test]
 fn the_loops_of_the_prelude() {
     let src = r#"main {
