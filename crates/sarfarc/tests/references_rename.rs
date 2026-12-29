@@ -1023,7 +1023,7 @@ fn names(tokens: &[Token], out: &mut Vec<(u32, u32)>) {
     for token in tokens {
         match &token.kind {
             TokenKind::Ident(_) => out.push((token.span.start.line, token.span.start.column)),
-            TokenKind::String(pieces) => {
+            TokenKind::String(pieces) | TokenKind::Lines(pieces) => {
                 for piece in pieces {
                     if let StringPiece::Expr(inner) = piece {
                         names(inner, out);

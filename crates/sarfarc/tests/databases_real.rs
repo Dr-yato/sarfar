@@ -1374,3 +1374,82 @@ fn a_test_of_a_program_that_only_reads_cannot_write_either() {
     assert!(report.ok, "{report:?}");
     assert_eq!(report.tests[0].stdout, "Result.Ok(value: 1)\nResult.Err(error: \"SQLSTATE 25006: cannot execute INSERT in a read-only transaction (database `shop`)\")\nResult.Ok(value: 1)\n");
 }
+
+/// A row that does not fit ends the statement before its last row was read.
+/// The steps before it were kept in a run, and stay for the test too. What
+/// waits for a commit is done at it: a trigger's own changes are there
+/// afterwards, and it does not look at a row again when a later step ends.
+#[test]
+fn a_test_keeps_its_steps_after_rows_that_do_not_fit_and_after_a_commit() {
+    let Some(real) = real() else { return };
+    let setup = [
+        "create table t (id int8 primary key, n int8)",
+        "create table log (what int8 not null)",
+        "create table kid (id int8 not null, t int8 not null references t deferrable initially deferred, at_once int8 references t deferrable initially immediate)",
+        "create function kept() returns trigger language plpgsql as $$ begin insert into log values (new.id); if (select n from t where id = new.id) is distinct from new.n then raise exception 'changed'; end if; return null; end $$",
+        "create constraint trigger kept after insert on t deferrable initially deferred for each row execute function kept()",
+        // A name that a constraint which cannot wait has too.
+        "create table other (id int8 constraint kept check (id > 0))",
+    ];
+    let steps = r#"struct T {
+    id: int,
+    n: int
+}
+
+count_of() -> Result[int, string] {
+    return db_query_one("shop", "select (select count(*) from t) * 100 + (select count(*) from log) * 10 + (select count(*) from kid)")
+}
+
+steps() {
+    echo(db_execute("shop", "insert into t values (1, null)"))
+    one: Result[T, string] := db_query_one("shop", "select id, n from t")
+    echo(one)
+    echo(count_of())
+    // Longer than what is under way when the first row is refused.
+    many: Result[[T], string] := db_query("shop", "select 1::int8 as id, case when g > 5 then g end as n from generate_series(1, 100000) as g")
+    echo(many)
+    echo(count_of())
+    changed: Result[int, string] := db_query_one("shop", "insert into t values (2, null) returning n")
+    echo(changed)
+    echo(db_transaction("shop", fn() -> Result[int, string] {
+        db_execute("shop", "insert into t values (3, 3)")?
+        all: [T] := db_query("shop", "select id, n from t order by id")?
+        return Result.Ok(value: len(all))
+    }))
+    echo(count_of())
+    // The trigger was content with the row when it was inserted.
+    echo(db_execute("shop", "update t set n = 7"))
+    echo(count_of())
+    // One waits for the end, and one, as at the start, does not.
+    echo(db_transaction("shop", fn() -> Result[int, string] {
+        db_execute("shop", "insert into kid values (1, 9, 1)")?
+        return db_execute("shop", "insert into t values (9, 9)")
+    }))
+    echo(db_transaction("shop", fn() -> Result[int, string] {
+        db_execute("shop", "insert into kid values (1, 1, 8)")?
+        return db_execute("shop", "insert into t values (8, 8)")
+    }))
+    echo(count_of())
+}
+"#;
+    let mut run = real.database("steps_run", &setup);
+    run.databases.granted[0].writes = true;
+    let ran = run_source_with(
+        "t.sfr",
+        &writes(&format!("{steps}\nmain {{\n    steps()\n}}\n")),
+        &run,
+    );
+    assert!(ran.ok, "{}", render_human(&ran.diagnostics));
+    let mut tested = real.database("steps_test", &setup);
+    tested.databases.granted[0].writes = true;
+    let source = writes(&format!("{steps}\ntest \"one\" {{\n    steps()\n}}\n"));
+    let report = test_source_with("t.sfr", &source, &tested, None);
+    assert!(report.ok, "{report:?}");
+    let said = report.tests[0].stdout.replace("steps_test", "steps_run");
+    assert_eq!(said, ran.stdout);
+    let counts: Vec<&str> = said
+        .lines()
+        .filter(|l| l.starts_with("Result.Ok"))
+        .collect();
+    assert_eq!(counts.last(), Some(&"Result.Ok(value: 221)"), "{said}");
+}

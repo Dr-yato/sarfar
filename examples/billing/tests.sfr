@@ -91,15 +91,50 @@ test "a small refund asks nobody, and none is more than is owed" {
 }
 
 test "a large refund is paid after a yes" {
-    expect_approved("Pay EUR 592.62 back to Nordlicht GmbH, account ****2051, for INV-2026-00001?")
+    expect_approved("Pay EUR 592.62 back to Nordlicht GmbH, account ****2051 (version 1), for INV-2026-00001?")
     number := credited_after_payment()
     assert_eq(refund("refund-01", number, date(2026, 2, 5), euros(592.62d)).expect("paid").open, nothing())
 }
 
 test "and not after a no" {
-    expect_denied("Pay EUR 592.62 back to Nordlicht GmbH, account ****2051, for INV-2026-00001?")
+    expect_denied("Pay EUR 592.62 back to Nordlicht GmbH, account ****2051 (version 1), for INV-2026-00001?")
     number := credited_after_payment()
     refund("refund-01", number, date(2026, 2, 5), euros(592.62d)).expect("paid")
+}
+
+test "a refund in parts asks from the limit on" {
+    expect_approved("Pay EUR 92.62 back to Nordlicht GmbH, account ****2051 (version 1), for INV-2026-00001?")
+    number := credited_after_payment()
+    refund("refund-01", number, date(2026, 2, 5), euros(500d)).expect("paid")
+    assert_eq(refund("refund-02", number, date(2026, 2, 5), euros(92.62d)).expect("paid").open, nothing())
+}
+
+test "another account with the same end is another question" {
+    expect_approved("Pay EUR 592.62 back to Nordlicht GmbH, account ****2051 (version 2), for INV-2026-00001?")
+    first := invoiced()
+    number := first.head.number
+    // The same number again is no change.
+    set_account(first.head.customer_id, secret("DE02120300000000202051")).expect("the same")
+    set_account(first.head.customer_id, secret("FR7630006000011234562051")).expect("another")
+    pay("payment-1", number, 1226.65d).expect("all of it")
+    credit_invoice("credit-01", number, date(2026, 2, 2), "damaged", [CreditItem(position: 1, quantity: 2)]).expect("a credit note")
+    refund("refund-01", number, date(2026, 2, 5), euros(592.62d)).expect("paid")
+}
+
+test "a credit note is not older than its invoice" {
+    number := invoiced().head.number
+    early := credit_invoice("credit-01", number, date(2026, 1, 9), "damaged", [CreditItem(position: 1, quantity: 1)])
+    assert_eq(early, Result.Err(error: "INV-2026-00001 is of 2026-01-10, and a credit note is not older"))
+    same_day := credit_invoice("credit-01", number, date(2026, 1, 10), "damaged", [CreditItem(position: 1, quantity: 1)])
+    assert_eq(same_day.expect("a credit note").number, "CN-2026-00001")
+}
+
+test "a key that the table does not take is refused before the work" {
+    number := invoiced().head.number
+    short: Result[Balance, string] := Result.Err(error: "a key has 8 to 100 characters")
+    assert_eq(pay("payment", number, 1d), clone(short))
+    // Also before a person is asked.
+    assert_eq(refund("refund", number, date(2026, 2, 5), euros(1000d)), short)
 }
 
 test "a month's report is the sum of its invoices and credit notes" {

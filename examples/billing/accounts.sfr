@@ -4,5 +4,10 @@
 @allow(reveal)
 
 store_account(customer_id: int, iban: secret[string]) -> Result[int, string] {
-    return db_execute("books", "update customers set iban = $2 where id = $1", customer_id, reveal(iban))
+    // The same number again is no change, so a request sent twice is not one.
+    return db_execute("books", """
+        update customers
+        set iban_version = iban_version + (iban is distinct from $2)::int, iban = $2
+        where id = $1
+        """, customer_id, reveal(iban))
 }

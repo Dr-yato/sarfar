@@ -7,6 +7,8 @@ struct Product {
     price: money[EUR],
     tax_rate: decimal
     invariant tax_rate >= 0d && tax_rate < 1d
+    // As many places as its column has, which would round the others away.
+    invariant tax_rate == round_to(tax_rate, 3)
 }
 
 struct Line {
@@ -150,4 +152,10 @@ test "days late start on the day after the last one" {
     assert_eq(days_late(date(2026, 1, 31), date(2026, 1, 31)), 0)
     assert_eq(days_late(date(2026, 1, 31), date(2026, 2, 2)), 2)
     assert_eq(days_late(date(2026, 1, 31), date(2025, 12, 1)), 0)
+}
+
+test "a tax rate has the places that are kept of it" {
+    price := "\{\"amount\": \"1.00\", \"currency\": \"EUR\"\}"
+    assert(Product.from_json("\{\"sku\": \"PEN\", \"name\": \"Pen\", \"price\": {price}, \"tax_rate\": \"0.077\"\}").is_ok())
+    assert(Product.from_json("\{\"sku\": \"PEN\", \"name\": \"Pen\", \"price\": {price}, \"tax_rate\": \"0.0775\"\}").is_err())
 }

@@ -565,6 +565,18 @@ impl Connection {
         }
     }
 
+    /// Read the running statement to its end, however it ends, and keep
+    /// nothing of it.
+    pub fn finish(&mut self) -> Answer<()> {
+        loop {
+            match self.next(MAX_MESSAGE) {
+                Ok(Next::Row(_)) => {}
+                Ok(Next::End(_)) | Err(Failure::Refused { .. }) => return Ok(()),
+                Err(failure) => return Err(failure),
+            }
+        }
+    }
+
     /// Say goodbye. The server ends the session, and rolls back what is open,
     /// whether it hears this or not.
     pub fn close(mut self) {

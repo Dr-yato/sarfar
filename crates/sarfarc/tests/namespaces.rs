@@ -333,6 +333,20 @@ fn using_an_item_that_is_not_pub_through_an_alias_is_sfr_e0077() {
     assert_eq!((diag.span.end.line, diag.span.end.column), (4, 23));
     assert!(diag.suggested_fix.unwrap().contains("pub"));
 
+    // In `{...}` of a text over several lines (v0.92), where a name that
+    // is not there at all ended in an error of the interpreter.
+    let dir = two_libraries(
+        "private-lines",
+        "import \"geo/shapes.sfr\" as shapes\n\nmain {\n    echo(\"\"\"\n        {shapes.helper()}\n        \"\"\")\n}\n",
+    );
+    let diag = only(&check_main(&dir), "SFR-E0077");
+    assert_eq!((diag.span.start.line, diag.span.start.column), (5, 17));
+    let dir = two_libraries(
+        "missing-lines",
+        "import \"geo/shapes.sfr\" as shapes\n\nmain {\n    echo(\"\"\"\n        {shapes.nothing_like_it()}\n        \"\"\")\n}\n",
+    );
+    only(&check_main(&dir), "SFR-E0006");
+
     // In a type, an `impl` header, and a bound too.
     let private = "struct Secret {\n    n: int\n}\n\ntrait Hidden {\n    go(self: &Self) -> int\n}\n\nconst LIMIT := 3\n";
     let dir = project(

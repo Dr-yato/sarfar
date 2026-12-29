@@ -11,6 +11,20 @@ use crate::diagnostics::{ErrorId, MAX_DIAGNOSTICS};
 use crate::pretty::expr_text;
 use crate::span::Span;
 
+/// Whether a value of type `ty` is a `Result` or has some in it: the
+/// `[Result[...]]` that `map` gives for a closure that can fail, an
+/// `Option` or a tuple with one (v0.92). What a struct has is not looked at.
+fn holds_result(ty: &Type) -> bool {
+    match ty {
+        Type::Enum(name, args) => {
+            name == "Result" || (name == "Option" && args.iter().any(holds_result))
+        }
+        Type::Tuple(types) => types.iter().any(holds_result),
+        Type::Array(item) | Type::Map(_, item) => holds_result(item),
+        _ => false,
+    }
+}
+
 impl Checker {
     /// A statement that is a value which nothing uses (v0.92): one that does
     /// nothing at all, such as the second line of `x := a` and `- b`, or a
@@ -24,7 +38,11 @@ impl Checker {
                 | Expr::If { .. }
                 | Expr::Match { .. }
         );
-        let dropped = matches!(ty, Type::Enum(name, _) if name == "Result");
+        // They are there for what they do to the map, and give what was in
+        // it.
+        let changes = matches!(expr, Expr::Call { callee, .. }
+            if matches!(&**callee, Expr::Field { field, .. } if field == "remove" || field == "insert"));
+        let dropped = holds_result(ty) && !changes;
         if (called && !dropped)
             || matches!(expr, Expr::Error { .. })
             || ty.contains_error()
@@ -38,7 +56,13 @@ impl Checker {
             crate::db::shown(text.lines().next().unwrap_or_default(), 60)
         };
         let short = text(expr);
-        let (message, fix) = if called {
+        let whole = matches!(ty, Type::Enum(name, _) if name == "Result");
+        let (message, fix) = if called && !whole {
+            (
+                format!("`{short}` returns `{ty}`, and nothing looks at the `Result` in it: an `Err` would be lost"),
+                "Look at each: `for x in xs { save(x)? }` in place of `map(xs, ...)` stops at the first `Err` and passes it on. Where an `Err` does not matter, say so: bind the value to a name, `ignored := ...`.".to_string(),
+            )
+        } else if called {
             (
                 format!("`{short}` returns a `Result`, and nothing looks at it: an `Err` would be lost"),
                 "Pass the error on with `?` after the call, or `match` on the `Result`. Where an `Err` does not matter, say so: bind it to a name, `ignored := ...`.".to_string(),
@@ -46,8 +70,12 @@ impl Checker {
         } else {
             let fix = match expr {
                 Expr::Unary { op: UnaryOp::Neg, .. } => "If it belongs to the line before, put the whole expression in `(...)`, inside which it can go over several lines: `total := (net` and in the next line `- discount)`. If not, bind the value to a name or remove the line.".to_string(),
-                Expr::Binary { op: BinOp::Eq, left, right, .. } => format!("`==` compares. To give `{0}` a new value write `{0} = {1}`; to check that the two are equal, `assert_eq({0}, {1})`.", text(left), text(right)),
-                _ => format!("Use it, or remove the line. A function gives back what `return` says: `return {short}`."),
+                Expr::Binary { op: BinOp::Eq, left, right, .. } if !short.ends_with('…') => format!("`==` compares. To give `{0}` a new value write `{0} = {1}`; to check that the two are equal, `assert_eq({0}, {1})`.", text(left), text(right)),
+                // One that was cut is nothing to copy.
+                _ => {
+                    let value = if short.ends_with('…') { "value" } else { &short };
+                    format!("Use it, or remove the line. A function gives back what `return` says: `return {value}`.")
+                }
             };
             (
                 format!("nothing uses the value of `{short}`, so this statement does nothing"),

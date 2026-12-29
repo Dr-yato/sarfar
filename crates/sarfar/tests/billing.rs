@@ -48,7 +48,7 @@ fn the_service_checks_and_its_rules_need_no_database() {
         "{out}"
     );
     assert!(
-        out.contains("in overdue: select b.number, c.name as customer, c.email, b.due, b.open_amount, b.open_currency from balances as b join customers as c on c.id = b.customer_id where b.due < $1"),
+        out.contains("in find_unpaid: select b.number, c.name as customer, c.email, b.due, b.open_amount, b.open_currency from balances as b join customers as c on c.id = b.customer_id where b.due < $1"),
         "{out}"
     );
     let (code, out) = ended(&["test", "rules.sfr"]);
@@ -207,12 +207,12 @@ fn euros(amount: &str) -> Value {
 fn the_statements_fit_and_the_tests_leave_nothing() {
     let Some(books) = books("tests") else { return };
     let (code, out) = ended(&["db", "check", "main.sfr", &books.grant()]);
-    assert_eq!((code, out.contains("23 fit\n")), (0, true), "{out}");
+    assert_eq!((code, out.contains("25 fit\n")), (0, true), "{out}");
     let rows = "select (select count(*) from customers) + (select count(*) from requests) + (select count(*) from number_ranges)";
     for _ in 0..2 {
         let (code, out) = ended(&["test", "tests.sfr", &books.grant()]);
         assert_eq!(
-            (code, out.contains(" 14 passed; 0 failed")),
+            (code, out.contains(" 19 passed; 0 failed")),
             (0, true),
             "{out}"
         );
@@ -305,15 +305,132 @@ fn payments_at_the_same_time_never_pay_too_much() {
     assert_eq!(books.count("select sum(amount)::bigint from payments"), 80);
 }
 
+/// An invoice of 1000 euros without tax, for a customer with an account.
+fn one_invoice(service: &Service) -> Value {
+    let customer = service
+        .call(
+            "add_customer",
+            json!({"name": "A", "email": "a@example.com", "payment_days": 14}),
+        )
+        .unwrap();
+    service
+        .call(
+            "set_account",
+            json!({"customer_id": customer["id"], "iban": "DE02120300000000202051"}),
+        )
+        .unwrap();
+    service
+        .call("add_product", json!({"product": {"sku": "BOX", "name": "Box", "price": euros("1000.00"), "tax_rate": "0"}}))
+        .unwrap();
+    service
+        .call("create_invoice", json!({"key": "order-0001", "customer_id": customer["id"], "issued": "2026-05-01", "order": [{"sku": "BOX", "quantity": 1}]}))
+        .unwrap()
+}
+
+/// A yes is for the account that was shown, also when another one ends with
+/// the same digits; and it is still there for the transaction that has to be
+/// done again because of another one.
+#[test]
+fn a_yes_is_for_one_account_and_outlives_a_conflict() {
+    let Some(books) = books("refunds") else {
+        return;
+    };
+    let service = books.serve();
+    let number = &one_invoice(&service)["head"]["number"];
+    service
+        .call("record_payment", json!({"key": "payment-1", "payment": {"invoice": number, "received": "2026-05-02", "amount": euros("1000.00"), "reference": "x"}}))
+        .unwrap();
+    service
+        .call("credit_invoice", json!({"key": "credit-01", "number": number, "issued": "2026-05-03", "reason": "x", "items": [{"position": 1, "quantity": 1}]}))
+        .unwrap();
+    // The first refund that is written meets another transaction.
+    books.admin(
+        &books.name,
+        &[
+            "create sequence tries".to_string(),
+            "grant all on tries to billing_clerk".to_string(),
+            "create function clash() returns trigger language plpgsql as $$ begin if nextval('tries') = 1 then raise exception 'clash' using errcode = '40001'; end if; return new; end $$".to_string(),
+            "create trigger clash before insert on refunds for each row execute function clash()".to_string(),
+        ],
+    );
+    let dir = std::env::temp_dir().join(format!("sarfar-billing-yes-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("asked")).unwrap();
+    std::fs::write(dir.join("key"), [7u8; 32]).unwrap();
+    let place = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let (asked, key) = (place("asked"), place("key"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let arguments = json!({"key": "refund-01", "number": number, "paid_on": "2026-05-04", "back": euros("1000.00")}).to_string();
+    let refund = || {
+        ended(&[
+            "call",
+            "main.sfr",
+            "refund",
+            "--args",
+            &arguments,
+            &books.grant(),
+            "--approvals",
+            &asked,
+            "--approval-key-file",
+            &key,
+        ])
+        .1
+    };
+    let say_yes = || {
+        for file in std::fs::read_dir(&asked).unwrap() {
+            let file = file.unwrap().path();
+            let file = file.to_str().unwrap();
+            if file.ends_with(".request.json") {
+                let (code, out) =
+                    ended(&["approve", file, "--key-file", &key, "--by", "ann", "--yes"]);
+                assert_eq!(code, 0, "{out}");
+            }
+        }
+    };
+    let out = refund();
+    assert!(out.contains("account ****2051 (version 1)"), "{out}");
+    say_yes();
+    // Another account with the same end: the yes was not for this one.
+    service
+        .call(
+            "set_account",
+            json!({"customer_id": 1, "iban": "FR7630006000011234562051"}),
+        )
+        .unwrap();
+    let out = refund();
+    assert!(
+        out.contains("account ****2051 (version 2)") && out.contains("nobody has approved it yet"),
+        "{out}"
+    );
+    assert_eq!(books.count("select count(*) from refunds"), 0);
+    say_yes();
+    // One call is enough, though its first transaction is refused.
+    let out = refund();
+    assert!(
+        out.contains("\"refunded\":{\"amount\":\"1000.00\""),
+        "{out}"
+    );
+    assert_eq!(
+        books.count("select count(*) from refunds where iban = 'FR7630006000011234562051'"),
+        1
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The rights of the service's user hold whatever a program tries.
 #[test]
 fn no_program_changes_an_invoice() {
     let Some(books) = books("rights") else { return };
+    let service = books.serve();
+    let number = &one_invoice(&service)["head"]["number"];
     let file =
         std::env::temp_dir().join(format!("sarfar-billing-rights-{}.sfr", std::process::id()));
     std::fs::write(
         &file,
-        "@allow(db_write: \"books\")\n\nmain {\n    echo(db_execute(\"books\", \"update invoices set net_amount = 1\"))\n    echo(db_execute(\"books\", \"delete from payments\"))\n    echo(db_execute(\"books\", \"update number_ranges set last = 1\"))\n}\n",
+        "@allow(db_write: \"books\")\n\nmain {\n    echo(db_execute(\"books\", \"update invoices set net_amount = 1\"))\n    echo(db_execute(\"books\", \"delete from payments\"))\n    echo(db_execute(\"books\", \"update number_ranges set last = 1 where series = 'none'\"))\n    echo(db_execute(\"books\", \"insert into invoice_lines select invoice, 2, sku, description, 1, 0.01, 0, 0.01, 0 from invoice_lines\"))\n    echo(db_execute(\"books\", \"insert into invoices select 'INV-X', customer_id, issued, due, net_amount, tax_amount, gross_amount from invoices\"))\n}\n",
     )
     .unwrap();
     let (code, out) = ended(&["run", file.to_str().unwrap(), &books.grant()]);
@@ -323,4 +440,10 @@ fn no_program_changes_an_invoice() {
     assert!(lines[0].contains("SQLSTATE 42501"), "{out}");
     assert!(lines[1].contains("SQLSTATE 42501"), "{out}");
     assert_eq!(lines[2], "Result.Ok(value: 0)");
+    // What it may add is no change of what is there: a line more, or an
+    // invoice without lines, does not add up.
+    for (line, number) in [(lines[3], number.as_str().unwrap()), (lines[4], "INV-X")] {
+        let wanted = format!("SQLSTATE 23514: the lines of {number} do not add up to it");
+        assert!(line.contains(&wanted), "{out}");
+    }
 }

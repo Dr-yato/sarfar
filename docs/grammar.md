@@ -57,7 +57,7 @@ due := db_query("books", """
 ```
 
 - The text begins on the line after the first `"""` (`SFR-E0138`).
-- The indentation that all its lines have is not part of it, so the text above begins with `select`. The line with the last `"""` counts when that stands alone, so lines that are indented more than it keep the difference. A line of spaces alone is an empty line and does not count.
+- The indentation that all its lines have is not part of it, so the text above begins with `select`. The line with the last `"""` counts when that stands alone, so lines that are indented more than it keep the difference. A tab counts as one character, as a space does: indent all lines with the same. A line of spaces alone is an empty line and does not count.
 - The line break before a last `"""` that stands alone is not part of it either. An empty line before it is.
 - `{...}` and the escapes are those of every string. A `"` stands for itself; three in a row are written `\"\"\"`.
 - It is a string like any other, and may stand wherever an expression or a literal pattern may. The path of an `import`, the name of a `test`, and what `@allow` names stay on one line.
@@ -1392,7 +1392,7 @@ A `float` is always finite. Dividing by zero (`/` or `%`) is `SFR-E0019`, a resu
 
 ## Statements that run
 
-`echo(expr)` writes the value and then a newline. A string is written as its contents. An array is written as `[elem, elem]`, and a struct as `Name(field: value, ...)`. String elements and string fields inside them are quoted. A call used as a statement runs the call and discards the returned value, unless that is a `Result`: since v0.92 a `Result` that nothing looks at is `SFR-E0139`, as is a statement that is a value and does nothing, such as `x == 4` or a line that begins with `-`.
+`echo(expr)` writes the value and then a newline. A string is written as its contents. An array is written as `[elem, elem]`, and a struct as `Name(field: value, ...)`. String elements and string fields inside them are quoted. A call used as a statement runs the call and discards the returned value, unless that is a `Result`: since v0.92 a `Result` that nothing looks at, also one in an `Option`, a tuple, an array, or a map, is `SFR-E0139`, as is a statement that is a value and does nothing, such as `x == 4` or a line that begins with `-`.
 
 `repeat n { ... }` evaluates `n` once. A negative count is a runtime error and the body does not run. Zero runs the body no times.
 
@@ -1472,7 +1472,7 @@ Since v0.72 a built-in may be written as a method of its first argument, `xs.pus
 | `db_query_optional(db, sql, values...)` | `Result[Option[T], string]` | The one row of a query, or `None`; more is an `Err` (v0.86). |
 | `db_execute(db, sql, values...)` | `Result[int, string]` | The number of rows a statement changed that returns none (v0.86). Needs `@allow(db_write: "db")`. |
 | `db_transaction(db, f)` | `Result[T, string]` | Runs `f`, a `fn() -> Result[T, string]`, in one transaction of the database `db`: kept when `f` returns `Ok`, taken back when it returns `Err` or the program stops (v0.86). A function of the prelude; `db` is a plain string literal all the same. |
-| `db_retry(times, f)` | `Result[T, string]` | Calls `f`, a `fn() -> Result[T, string]`, again, up to `times` times in all, while the database refuses it because of another transaction (`SQLSTATE 40001` or `40P01`; v0.92). Any other `Err` is given back at once. A function of the prelude. |
+| `db_retry(times, f)` | `Result[T, string]` | Calls `f`, a `fn() -> Result[T, string]`, again, up to `times` times in all and at least once, while the database refuses it because of another transaction (`SQLSTATE 40001` or `40P01`; v0.92). Any other `Err` is given back at once. A function of the prelude. |
 | `require_approval(text, values...)` | nothing | Goes on only when a person approved exactly this text and these values, and ends the run otherwise (`SFR-E0128`, `SFR-E0129`; v0.87). `text` is a string literal, and each value in its `{...}` or after it is a name or a field of one (`SFR-E0130`), of a type JSON carries. Not in a contract. No method form. See `docs/approvals.md`. |
 | `expect_approved(text)`, `expect_denied(text)` | nothing | In a `test` block only (`SFR-E0130`): the answer to the next question of the code under test, which must be `text` (v0.87). The test ends, and passes, at a no it expected. |
 | `secret(v)` | `secret[T]` | `v` wrapped as a secret (v0.76). Takes `v` as a call does. |

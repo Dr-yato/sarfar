@@ -373,22 +373,29 @@ db_transaction[T](database: string, body: fn() -> Result[T, string]) -> Result[T
     }
 }
 
-// Do `work` again, up to `times` times in all, while the database refuses
-// it because another transaction got in its way (v0.92). Nothing of what was
-// refused was kept, so `work` is one `db_transaction`, or one statement, and
-// changes nothing else.
+// Do `work` again, up to `times` times in all and at least once, while the
+// database refuses it because another transaction got in its way (v0.92).
+// Nothing of what was refused was kept, so `work` is one `db_transaction`, or
+// one statement, and changes nothing else. Inside a transaction only the
+// whole of it can be done again: the second try meets `25P02` there, and the
+// conflict is what the caller of the transaction is told.
 db_retry[T](times: int, work: fn() -> Result[T, string]) -> Result[T, string] {
-    for i in 1..times {
+    mut conflict := ""
+    for i in 0..max(times, 1) {
         match work() {
             Ok(value) {
                 return Result.Ok(value: value)
             }
             Err(error) {
+                if conflict != "" && starts_with(error, "SQLSTATE 25P02") {
+                    return Result.Err(error: conflict)
+                }
                 if !starts_with(error, "SQLSTATE 40001") && !starts_with(error, "SQLSTATE 40P01") {
                     return Result.Err(error: error)
                 }
+                conflict = error
             }
         }
     }
-    return work()
+    return Result.Err(error: conflict)
 }

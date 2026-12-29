@@ -27,7 +27,7 @@ $ BOOKS='postgres://clerk@localhost/books?password_file=clerk.pw'
 $ TESTS='postgres://clerk@localhost/books_test?password_file=clerk.pw'
 ```
 
-`rights.sql` lets `clerk` read and add, and change two things: an account number, and the last number of a series. It may delete nothing and change no invoice. So "an invoice is never changed" does not rest on the program.
+`rights.sql` lets `clerk` read and add, and change two things: an account number, with how often it was set, and the last number of a series. It may delete nothing and change no invoice, and a line it adds to one that is there is refused at the commit, since the invoice would no longer be the sum of its lines (`lines_add_up` in `schema.sql`). So "an invoice is never changed" does not rest on the program.
 
 The commands below run in `examples/billing`.
 
@@ -41,26 +41,28 @@ main.sfr:8:1: @allow(db_write: "books") needs --allow-db-write books=URL
 main.sfr:9:1: @allow(reveal) needs no grant: this file may show secret values with `reveal`
 accounts.sfr:4:1: @allow(reveal) needs no grant: this file may show secret values with `reveal`
 $ sarfar db check main.sfr --allow-db-read "books=$BOOKS"
-database books: 23 statements, none executed: 23 fit
+database books: 25 statements, none executed: 25 fit
 ```
 
 The tests of `rules.sfr` need no database. Those of `tests.sfr` call the entries on the one that is granted, and **what a test does there is rolled back when it ends** ([databases.md](databases.md), "Tests"): they can run again at once, in any order, and leave no row behind.
 
 ```console
 $ sarfar test rules.sfr
-running 4 tests
+running 5 tests
 test the tax of a line is rounded half up, on the line ... ok
 test an invoice says the sum of its lines ... ok
 test credit notes for a whole line add up to it ... ok
 test days late start on the day after the last one ... ok
+test a tax rate has the places that are kept of it ... ok
 
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 5 passed; 0 failed; 0 filtered out
 $ sarfar test tests.sfr --allow-db-write "books=$TESTS"
-running 14 tests
+running 19 tests
 test the tax of a line is rounded half up, on the line ... ok
 test an invoice says the sum of its lines ... ok
 test credit notes for a whole line add up to it ... ok
 test days late start on the day after the last one ... ok
+test a tax rate has the places that are kept of it ... ok
 test an invoice adds up and is due when the customer has to pay ... ok
 test a request sent twice makes one invoice ... ok
 test a refused invoice takes no number ... ok
@@ -70,9 +72,13 @@ test no more is credited than was sold ... ok
 test a small refund asks nobody, and none is more than is owed ... ok
 test a large refund is paid after a yes ... ok
 test and not after a no ... ok
+test a refund in parts asks from the limit on ... ok
+test another account with the same end is another question ... ok
+test a credit note is not older than its invoice ... ok
+test a key that the table does not take is refused before the work ... ok
 test a month's report is the sum of its invoices and credit notes ... ok
 
-test result: ok. 14 passed; 0 failed; 0 filtered out
+test result: ok. 19 passed; 0 failed; 0 filtered out
 ```
 
 The second database is there all the same. A test waits for the rows that somebody else is changing, and lets others wait; and it uses up numbers of a sequence, which PostgreSQL never takes back. (That is why the invoice numbers below do not come from one.)
@@ -190,7 +196,7 @@ $ result add_product '{"product": {"sku": "BOOK", "name": "Book", "price": {"amo
 {"Ok":{"value":{"sku":"BOOK","name":"Book","price":{"amount":"12.90","currency":"EUR"},"tax_rate":"0.070"}}}
 ```
 
-The account number is declared `secret[string]`: no answer, message, or log of the service shows it, and a program that tried would not compile. It is in the database, where a refund finds it.
+The account number is declared `secret[string]`: no answer, message, or log of the service shows it, and a program that tried would not compile. It is in the database, where a refund finds it, and in PostgreSQL's own log if that is set to keep the values of statements (`log_statement`).
 
 ## 4. An invoice, sent twice
 
@@ -260,35 +266,37 @@ $ result credit_invoice '{"key": "credit-01", "number": "INV-2026-00001", "issue
 
 ## 6. A refund that waits for a person
 
-Up to EUR 500 the service pays back by itself. Above that it asks, and the call ends with 409 and the question:
+Up to EUR 500 for one invoice the service pays back by itself. Above that, also when it is asked for in parts, it wants a person's yes, and the call ends with 409 and the question:
 
 ```console
 $ REFUND='{"key": "refund-01", "number": "INV-2026-00001", "paid_on": "2026-02-05", "back": {"amount": "592.62", "currency": "EUR"}}'
 $ call refund "$REFUND" | grep -e '"status"' -e '"message"'
   "status": "needs_approval",
-      "message": "stopped for the approval of a person: \"Pay EUR 592.62 back to Nordlicht GmbH, account ****2051, for INV-2026-00001?\": nobody has approved it yet",
+      "message": "stopped for the approval of a person: \"Pay EUR 592.62 back to Nordlicht GmbH, account ****2051 (version 1), for INV-2026-00001?\": nobody has approved it yet; before it, 2 transactions were committed, all of which a new run does, and asks, again",
 $ result account '{"number": "INV-2026-00001"}' | grep -o '"refunded":{[^}]*}'
 "refunded":{"amount":"0.00","currency":"EUR"}
 ```
 
-Nothing was kept. A person who has the key reads the question on the server's machine and answers it; without `--yes` the command shows it and asks. Then the client makes the same call again:
+Nothing was kept: the transactions that the message counts are the looks at the request and at the invoice. The question names the last digits of the account, and beside them how often it was set: whoever can set another account can find one with the same end, and a yes for version 1 pays to no version 2.
+
+A person who has the key reads the question on the server's machine and answers it; without `--yes` the command shows it and asks. Then the client makes the same call again:
 
 ```console
 $ sarfar approve asked/*.request.json --key-file approval.key --by ann --yes | sed -n '/the question/,$p'
   the question:
-    "Pay EUR 592.62 back to Nordlicht GmbH, account ****2051, for INV-2026-000
-    01?"
+    "Pay EUR 592.62 back to Nordlicht GmbH, account ****2051 (version 1), for 
+    INV-2026-00001?"
 
   digest:
-    680202a2a32ff0e90adf43351bd90be471ec8946c596b79a29c7a915d8d378ec
-approved by "ann" until 2026-12-29T02:24:39.812Z, for one time: asked/680202a2a32ff0e90adf43351bd90be471ec8946c596b79a29c7a915d8d378ec.answer.json
+    81c2c0d5b8d86ba502f407cb6cbbcda5be40257a070a0a8870618b33e393fb8f
+approved by "ann" until 2026-12-29T15:10:28.167Z, for one time: asked/81c2c0d5b8d86ba502f407cb6cbbcda5be40257a070a0a8870618b33e393fb8f.answer.json
 $ result refund "$REFUND"
 {"Ok":{"value":{"gross":{"amount":"1226.65","currency":"EUR"},"credited":{"amount":"592.62","currency":"EUR"},"paid":{"amount":"1226.65","currency":"EUR"},"refunded":{"amount":"592.62","currency":"EUR"},"open":{"amount":"0.00","currency":"EUR"}}}}
 $ result refund "$REFUND" | grep -o '"open":{[^}]*}'
 "open":{"amount":"0.00","currency":"EUR"}
 ```
 
-The third call has the key of a request that was done, so it answers and pays nothing. The yes was for this program, these arguments, and one time.
+The third call has the key of a request that was done, so it answers and pays nothing. The yes was for this program, these arguments, and one time. The program asks before its transaction and not in it: a transaction that met another one is done again without a new question, and looks first whether what the person was shown still holds.
 
 ## 7. The month
 
@@ -296,7 +304,7 @@ The third call has the key of a request that was done, so it answers and pays no
 $ result monthly_report '{"month": "2026-02-01"}'
 {"Ok":{"value":{"month":"2026-02-01","invoices":20,"sales":[{"rate":"0.070","net":{"amount":"258.00","currency":"EUR"},"tax":{"amount":"18.00","currency":"EUR"}}],"credits":[{"rate":"0.190","net":{"amount":"498.00","currency":"EUR"},"tax":{"amount":"94.62","currency":"EUR"}}],"net":{"amount":"-240.00","currency":"EUR"},"tax":{"amount":"-76.62","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"refunded":{"amount":"592.62","currency":"EUR"}}}}
 $ call monthly_report '{"month": "2026-02-02"}' | grep '"message"'
-      "message": "the arguments of `monthly_report` do not meet `requires day(month) == 1` (line 317): month = 2026-02-02",
+      "message": "the arguments of `monthly_report` do not meet `requires day(month) == 1` (line 351): month = 2026-02-02",
 ```
 
 The report is checked against its own parts before it is given: `ensures result.net + net_of(&result.credits) == net_of(&result.sales)`, and the same for the tax.
@@ -339,7 +347,7 @@ $ CREDIT='{"key": "credit-02", "number": "INV-2026-00001", "issued": "2026-02-10
 $ python3 agent.py $SERVE -- credit_invoice "$CREDIT" --first | grep -o '"open":{[^}]*}'
 "open":{"amount":"-592.62","currency":"EUR"}
 $ python3 agent.py $SERVE -- refund '{"key": "refund-02", "number": "INV-2026-00001", "paid_on": "2026-02-11", "back": {"amount": "592.62", "currency": "EUR"}}' --first
-stopped for the approval of a person: "Pay EUR 592.62 back to Nordlicht GmbH, account ****2051, for INV-2026-00001?": nobody has approved it yet
+stopped for the approval of a person: "Pay EUR 592.62 back to Nordlicht GmbH, account ****2051 (version 1), for INV-2026-00001?": nobody has approved it yet; before it, 2 transactions were committed, all of which a new run does, and asks, again
 
 Only a person can answer this. You cannot approve it, and no tool can. Show the question to the person you work for, word for word, and wait. Once it is approved on the server's machine, make this call again with exactly the same arguments in the same order; until then it stops here each time.
 ```
@@ -350,12 +358,14 @@ Only a person can answer this. You cannot approve it, and no tool can. Show the 
 | --- | --- |
 | Net and tax add up to the total | `invariant` of `Totals`, and a `check` of the table |
 | The tax is rounded for each line, half up | `line` in `rules.sfr`, which names its `Rounding`; a test |
+| An invoice and a credit note are the sum of their lines, and no line is added later | A trigger of the database that asks at the commit, `lines_add_up` |
+| A tax rate is kept as it was given | `invariant` of `Product`: no more places than the column has, which would round it |
 | Credit notes for all of a line add up to it, to the cent | `credited` takes the difference of two rounded amounts; `ensures`, a test |
 | No more is paid than is open, credited than was sold, or paid back than is owed | A check in the transaction that writes, which is `SERIALIZABLE` |
 | Numbers have no gaps, and none is given twice | `next_number` in that same transaction; the primary key |
 | A request is done one time | `once`; the primary key of `requests` |
 | An invoice is not changed or deleted | The rights of `clerk` |
-| A large refund has a person's yes | `require_approval`, and who holds the key |
+| A large refund, or one that makes an invoice's refunds large, has a person's yes, for the account that was shown | `require_approval`, who holds the key, and the check in the transaction; a test |
 | No account number in an answer or a log | `secret[string]`; `@allow(reveal)` stands at the top of the files that can disclose, and `reveal(` in one of them |
 | A statement fits the tables | `sarfar db check`, before it runs |
 
@@ -363,4 +373,4 @@ A rule about one row belongs into the table, where it holds for every program. A
 
 ## 10. What it is not
 
-It is an example, and leaves out what a real one needs: more than one currency, prices that change, delivery dates and the other fields a tax office wants on an invoice, users and who may do what, a file for the bank. `requests` grows with every call; old keys are yours to remove. The day is always the caller's word, since a program has no clock: a service that must not trust it asks the database, `select current_date`. When a step was approved and its transaction then met another one, the yes is used up and the person is asked again, because a yes is for one time.
+It is an example, and leaves out what a real one needs: more than one currency, prices that change, delivery dates and the other fields a tax office wants on an invoice, users and who may do what, a file for the bank. `requests` grows with every call; old keys are yours to remove. The day is always the caller's word, since a program has no clock: a service that must not trust it asks the database, `select current_date`. When a step was approved and the server dies before its transaction is kept, the yes is used up and the person is asked again, because a yes is for one time. The limit for a refund is for each invoice: a client that may write credit notes on many invoices can have many small refunds, and whether a credit note needs a yes too is for the business to say. `overdue` counts the days on the day it is given, and what is open is what is open now.

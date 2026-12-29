@@ -275,7 +275,7 @@ fn session(
                         }
                     }
                     // The transactions of a test, inside one that is open.
-                    "SAVEPOINT" | "RELEASE" => {
+                    "SAVEPOINT" | "RELEASE" | "SET" => {
                         say(text.to_lowercase());
                         state = b'T';
                         out.extend(message(b'C', b"RELEASE\0"));

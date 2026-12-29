@@ -7,29 +7,47 @@ struct Done {
     answer: string
 }
 
+// Do `work` in one transaction, and again when another one got in its way.
+transact[T](work: fn() -> Result[T, string]) -> Result[T, string] {
+    return db_retry(50, fn() { db_transaction("books", work) })
+}
+
+// The key, when it is one. The table asks the same, after the work.
+checked(key: string) -> Result[string, string] {
+    if len(key) < 8 || len(key) > 100 {
+        return Result.Err(error: "a key has 8 to 100 characters")
+    }
+    return Result.Ok(value: key)
+}
+
+// Whether the request `key` was done before.
+was_done(key: string) -> Result[bool, string] {
+    good := checked(key)?
+    return transact(fn() { db_query_one("books", "select exists (select from requests where key = $1)", good) })
+}
+
 // Do `work`, unless the request `key` was done before: then its answer is
 // given again. The answer is JSON. `work` and the note of its answer are one
 // transaction, so neither is there without the other, and of two that are
 // sent at the same time PostgreSQL lets one through and refuses the other,
 // which is then done again and finds the answer.
 once(key: string, entry: string, arguments: string, work: fn() -> Result[string, string]) -> Result[string, string] {
-    return db_retry(50, fn() {
-        db_transaction("books", fn() {
-            before: Option[Done] := db_query_optional("books", "select entry, arguments, answer from requests where key = $1", key)?
-            match before {
-                Some(done) {
-                    if done.entry != entry || done.arguments != arguments {
-                        return Result.Err(error: "the key {key} was used for another request")
-                    }
-                    return Result.Ok(value: done.answer)
+    checked(clone(key))?
+    return transact(fn() {
+        before: Option[Done] := db_query_optional("books", "select entry, arguments, answer from requests where key = $1", key)?
+        match before {
+            Some(done) {
+                if done.entry != entry || done.arguments != arguments {
+                    return Result.Err(error: "the key {key} was used for another request")
                 }
-                None {
-                }
+                return Result.Ok(value: done.answer)
             }
-            answer := work()?
-            db_execute("books", "insert into requests (key, entry, arguments, answer) values ($1, $2, $3, $4)", key, entry, arguments, answer)?
-            return Result.Ok(value: answer)
-        })
+            None {
+            }
+        }
+        answer := work()?
+        db_execute("books", "insert into requests (key, entry, arguments, answer) values ($1, $2, $3, $4)", key, entry, arguments, answer)?
+        return Result.Ok(value: answer)
     })
 }
 

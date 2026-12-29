@@ -940,7 +940,17 @@ test "all" {
     assert!(report.ok, "{report:?}");
     shop.log_with("closed");
     let settings = "set local statement_timeout = 10000; set local extra_float_digits = 3";
-    let keep = "savepoint sarfar_end; set constraints all immediate; rollback to savepoint sarfar_end; release savepoint sarfar";
+    // Where a run commits; in between, the constraints that wait for a
+    // commit are put back to waiting.
+    let log: Vec<String> = shop
+        .log()
+        .into_iter()
+        .map(|line| match line.split_once("; do $$ ") {
+            Some((start, rest)) => format!("{start}; {}", rest.split_once("end $$; ").unwrap().1),
+            None => line,
+        })
+        .collect();
+    let keep = "set constraints all immediate; release savepoint sarfar";
     let again = format!("savepoint sarfar; {settings}");
     let expected = [
         "connect",
@@ -957,7 +967,7 @@ test "all" {
         "terminate",
         "closed",
     ];
-    assert_eq!(shop.log(), expected);
+    assert_eq!(log, expected);
     // A program that is run, and not tested, commits as it did.
     let shop = server(updates());
     let run = format!("{source}\nmain {{\n    echo(change(false))\n}}\n");
@@ -1448,4 +1458,49 @@ fn a_session_that_was_lost_is_begun_again_for_the_next_statement() {
     let out = printed(&shop, &writes("main {\n    echo(db_execute(\"shop\", \"update a set x = 1\").is_ok())\n    echo(db_execute(\"shop\", \"update a set x = 1\"))\n}\n"));
     assert_eq!(out, "false\nResult.Ok(value: 1)\n");
     assert_eq!(shop.log().iter().filter(|l| *l == "connect").count(), 2);
+}
+
+/// In a test the steps before are in the session too, so a second session
+/// would show tables in which they never were.
+#[test]
+fn a_test_does_not_go_on_with_a_second_session() {
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let shop = server(move |sql, values| {
+        let runs = !values.is_empty() || sql == "update a set x = 2";
+        if runs && first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            Reply::Gone
+        } else {
+            Reply::Done("UPDATE 1")
+        }
+    });
+    let source = writes("test \"one\" {\n    assert(db_execute(\"shop\", \"update a set x = 1\").is_ok())\n    assert(db_execute(\"shop\", \"update a set x = 2\").is_err())\n    echo(db_execute(\"shop\", \"update a set x = 3\"))\n    echo(db_transaction(\"shop\", fn() { db_execute(\"shop\", \"update a set x = 4\") }).is_ok())\n}\n\ntest \"two\" {\n    assert(db_execute(\"shop\", \"update a set x = 5\").is_ok())\n}\n");
+    let report = test_source_with("t.sfr", &source, &options(&shop), None);
+    assert!(report.ok, "{report:?}");
+    let said = &report.tests[0].stdout;
+    assert!(
+        said.contains("its connection was lost in this test") && said.ends_with("\nfalse\n"),
+        "{said}"
+    );
+    // The other test has one of its own.
+    assert_eq!(shop.log().iter().filter(|l| *l == "connect").count(), 2);
+}
+
+/// Inside a transaction nothing can be done again but the whole of it. The
+/// caller is told of the conflict, not of the try after it.
+#[test]
+fn a_conflict_inside_a_transaction_is_for_the_caller_of_it() {
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    let shop = server(move |_, values| {
+        if !values[0].is_none() && at.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return Reply::Refuse("40001", "in the way", "no");
+        }
+        Reply::Done("UPDATE 1")
+    });
+    let step = "db_retry(5, fn() { db_execute(\"shop\", \"update t set a = $1\", 1) })";
+    let source = writes(&format!(
+        "main {{\n    echo(db_retry(5, fn() {{\n        db_transaction(\"shop\", fn() {{ {step} }})\n    }}))\n}}\n"
+    ));
+    assert_eq!(printed(&shop, &source), "Result.Ok(value: 1)\n");
+    let begun = shop.log().iter().filter(|l| l.starts_with("begin")).count();
+    assert_eq!(begun, 2);
 }

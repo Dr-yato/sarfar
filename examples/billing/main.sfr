@@ -12,7 +12,8 @@ import "accounts.sfr"
 import "requests.sfr"
 import "rules.sfr"
 
-// Above this many euros a refund waits for the yes of a person.
+// Above this many euros for one invoice, whether at once or in parts, a
+// refund waits for the yes of a person.
 const REFUND_LIMIT := 500d
 
 struct Customer {
@@ -71,7 +72,17 @@ struct CreditNote {
 
 struct Payee {
     name: string,
-    iban: Option[secret[string]]
+    iban: Option[secret[string]],
+    iban_version: int
+}
+
+// What a refund does and what a person is shown of it. `version` says how
+// often the account number was set: another one can end like the first.
+struct Payout {
+    name: string,
+    account: string,
+    version: int,
+    needs_yes: bool
 }
 
 struct Unpaid {
@@ -108,7 +119,7 @@ add_customer(name: string, email: string, payment_days: int) -> Result[Customer,
 // The answer shows the end of the account number and nothing else does.
 @entry
 set_account(customer_id: int, iban: secret[string]) -> Result[string, string] {
-    if store_account(customer_id, iban)? == 0 {
+    if db_retry(50, fn() { store_account(customer_id, iban) })? == 0 {
         return Result.Err(error: "there is no customer {customer_id}")
     }
     return Result.Ok(value: mask(iban, 4))
@@ -191,7 +202,7 @@ find_lines(number: string) -> Result[[Line], string] {
 // An invoice as it was written, and what has happened to it since.
 @entry
 account(number: string) -> Result[Account, string] {
-    return db_transaction("books", fn() {
+    return transact(fn() {
         balance := find_balance(number)?
         head: Head := db_query_one("books", "select number, customer_id, issued, due from invoices where number = $1", number)?
         lines := find_lines(number)?
@@ -232,6 +243,10 @@ credit_invoice(key: string, number: string, issued: date, reason: string, items:
 
 post_credit(number: string, issued: date, reason: string, items: &[CreditItem]) -> Result[CreditNote, string] {
     find_balance(number)?
+    sold: date := db_query_one("books", "select issued from invoices where number = $1", number)?
+    if issued < sold {
+        return Result.Err(error: "{number} is of {sold}, and a credit note is not older")
+    }
     lines := find_lines(number)?
     mut parts: [Totals] := []
     for item in items {
@@ -265,29 +280,44 @@ post_credit(number: string, issued: date, reason: string, items: &[CreditItem]) 
     return Result.Ok(value: CreditNote(number: note, invoice: number, issued: issued, reason: reason, totals: sums, balance: find_balance(number)?))
 }
 
+// What paying `back` would do now, or why it may not be done.
+payout(number: string, back: money[EUR]) -> Result[Payout, string] {
+    balance := find_balance(number)?
+    if back > -balance.open {
+        return Result.Err(error: "{back} is more than there is to pay back on {number}")
+    }
+    payee: Payee := db_query_one("books", """
+        select c.name, c.iban, c.iban_version
+        from invoices as i join customers as c on c.id = i.customer_id
+        where i.number = $1
+        """, number)?
+    name := payee.name
+    iban := payee.iban.ok_or("{name} has no account to pay to")?
+    return Result.Ok(value: Payout(name: name, account: mask(iban, 4), version: payee.iban_version, needs_yes: balance.refunded + back > money(REFUND_LIMIT, "EUR")))
+}
+
 // Pay back what a customer has too much on an invoice, to the account on
-// file. Above the limit a person says yes first, to exactly this refund.
+// file. Above the limit a person says yes first, to exactly this refund. The
+// question comes before the transaction: one that is refused because of
+// another and done again does not use up the yes. So the transaction looks
+// whether what was shown still holds.
 @entry
 refund(key: string, number: string, paid_on: date, back: money[EUR]) -> Result[Balance, string]
     requires back > nothing()
 {
+    mut shown: Option[Payout] := Option.None
+    if !was_done(clone(key))? {
+        plan := transact(fn() { payout(number, back) })?
+        if plan.needs_yes {
+            require_approval("Pay {back} back to {plan.name}, account {plan.account} (version {plan.version}), for {number}?")
+        }
+        shown = Option.Some(value: plan)
+    }
     // The account number goes from one table to the other in the
     // database. The program never needs it.
     answer := once(key, "refund", to_json((number, paid_on, back)), fn() {
-        before := find_balance(number)?
-        if back > -before.open {
-            return Result.Err(error: "{back} is more than there is to pay back on {number}")
-        }
-        payee: Payee := db_query_one("books", """
-            select c.name, c.iban
-            from invoices as i join customers as c on c.id = i.customer_id
-            where i.number = $1
-            """, number)?
-        name := payee.name
-        iban := payee.iban.ok_or("{name} has no account to pay to")?
-        if back > money(REFUND_LIMIT, "EUR") {
-            shown := mask(iban, 4)
-            require_approval("Pay {back} back to {name}, account {shown}, for {number}?")
+        if Option.Some(value: payout(number, back)?) != shown {
+            return Result.Err(error: "{number} or the account has just changed: send the request again")
         }
         db_execute("books", """
             insert into refunds (invoice, paid_on, amount, iban)
@@ -300,14 +330,18 @@ refund(key: string, number: string, paid_on: date, back: money[EUR]) -> Result[B
     return Balance.from_json(answer)
 }
 
-@entry
-overdue(on: date) -> Result[[Overdue], string] {
-    unpaid: [Unpaid] := db_query("books", """
+find_unpaid(on: date) -> Result[[Unpaid], string] {
+    return db_query("books", """
         select b.number, c.name as customer, c.email, b.due, b.open_amount, b.open_currency
         from balances as b join customers as c on c.id = b.customer_id
         where b.due < $1 and b.open_amount > 0
         order by b.due, b.number
-        """, on)?
+        """, on)
+}
+
+@entry
+overdue(on: date) -> Result[[Overdue], string] {
+    unpaid := db_retry(50, fn() { find_unpaid(on) })?
     return Result.Ok(value: map(&unpaid, fn(u) { Overdue(days_late: days_late(u.due, on), invoice: u) }))
 }
 
@@ -317,7 +351,7 @@ monthly_report(month: date) -> Result[Report, string]
     requires day(month) == 1
 {
     last := end_of_month(month)
-    return db_transaction("books", fn() {
+    return transact(fn() {
         sales: [RateTotal] := db_query("books", """
             select l.tax_rate as rate, sum(l.net_amount) as net_amount, 'EUR' as net_currency,
                    sum(l.tax_amount) as tax_amount, 'EUR' as tax_currency

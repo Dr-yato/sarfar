@@ -25,7 +25,7 @@ fn one(source: &str) -> (String, u32, String) {
 
 fn in_main(statement: &str) -> String {
     format!(
-        "f(n: int) -> Result[int, string] {{\n    return Result.Ok(value: n)\n}}\n\nmain {{\n    mut x := 1\n    mut xs := [1]\n    {statement}\n    echo(x)\n    echo(xs)\n}}\n"
+        "f(n: int) -> Result[int, string] {{\n    return Result.Ok(value: n)\n}}\n\nboth(n: int) -> (int, Result[int, string]) {{\n    return (n, f(n))\n}}\n\nmaybe(n: int) -> Option[Result[int, string]] {{\n    return Option.Some(value: f(n))\n}}\n\nmain {{\n    mut x := 1\n    mut xs := [1]\n    {statement}\n    echo(x)\n    echo(xs)\n}}\n"
     )
 }
 
@@ -37,10 +37,23 @@ fn a_statement_whose_value_nothing_uses_is_refused() {
         ("f(1).map(fn(n) { n + 1 })", "with `?`"),
         ("db_transaction(\"shop\", fn() { f(1) })", "with `?`"),
         ("if x > 0 { f(1) } else { f(2) }", ""),
+        // One that is inside of what is dropped.
+        ("map(&xs, fn(n) { f(n) })", "`for x in xs { save(x)? }`"),
+        ("both(1)", "`ignored := ...`"),
+        ("maybe(1)", "`ignored := ...`"),
         // Values that do nothing.
         ("- x", "`total := (net`"),
         ("x == 4", "`x = 4`"),
         ("x + 1", "return x + 1"),
+        // A text that is cut is not one to paste.
+        (
+            "x + 1 + len(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\")",
+            "`return value`",
+        ),
+        (
+            "x == 1 + len(\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\")",
+            "`return value`",
+        ),
         ("x", "return x"),
         ("xs[0]", "return xs[0]"),
         ("\"done\"", ""),
@@ -62,6 +75,8 @@ fn a_statement_whose_value_nothing_uses_is_refused() {
         "ignored := f(1)",
         "f(1)?",
         "xs.pop()",
+        "map(&xs, fn(n) { n + 1 })",
+        "mut m: Map[int, Result[int, string]] := {}\n    m.insert(1, f(1))\n    m.remove(1)",
         "push(&mut xs, 2)",
         "assert(f(1).is_ok())",
         "match f(1) {\n        Ok(n) { x = n }\n        Err(why) { echo(why) }\n    }",

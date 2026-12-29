@@ -767,7 +767,7 @@ fn alias_paths(tokens: &[Token], aliases: &HashMap<String, Alias>, out: &mut Vec
                     });
                 }
             }
-            TokenKind::String(pieces) => {
+            TokenKind::String(pieces) | TokenKind::Lines(pieces) => {
                 for piece in pieces {
                     if let StringPiece::Expr(inner) = piece {
                         alias_paths(inner, aliases, out);

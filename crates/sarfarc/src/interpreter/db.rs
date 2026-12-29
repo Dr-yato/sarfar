@@ -31,7 +31,7 @@ use crate::ast::{AllowKind, Builtin};
 use crate::audit::Event;
 use crate::db::rows::{self, row_shape, Kind, Plan};
 use crate::db::wire::{Connection, Failure, Next, Session, MAX_MESSAGE, MAX_SENT};
-use crate::db::Database;
+use crate::db::{Database, Databases};
 use crate::diagnostics::ErrorId;
 use crate::json::{Codec, Tree};
 use crate::span::Span;
@@ -62,6 +62,8 @@ pub(super) struct Call {
 #[derive(Default)]
 pub(super) struct Sessions {
     open: Vec<(String, Connection)>,
+    /// The databases this test has begun its transaction on (v0.92).
+    tested: Vec<String>,
     transaction: Option<Transaction>,
     /// The statement that was sent and is not in the log yet.
     running: Option<Running>,
@@ -133,15 +135,42 @@ impl Sessions {
         Some(self.open.swap_remove(at).1)
     }
 
+    /// The session with `database`, one that is open or a new one. A test
+    /// has only one with each: what it did there ended with it, and a second
+    /// one would show it tables in which none of that ever happened.
+    fn session(
+        &mut self,
+        database: &Database,
+        all: &Databases,
+        in_test: bool,
+    ) -> Result<Connection, Failure> {
+        let name = &database.name;
+        if let Some(session) = self.take(name) {
+            return Ok(session);
+        }
+        if self.tested.contains(name) {
+            return Err(Failure::Lost("its connection was lost in this test, and with it everything the test did there: nothing after that says what a run would do".to_string()));
+        }
+        let session = Connection::open(database, all)?;
+        if in_test {
+            self.tested.push(name.clone());
+        }
+        Ok(session)
+    }
+
     fn put(&mut self, database: &str, connection: Connection) {
         self.open.push((database.to_string(), connection));
     }
 }
 
 /// The end of a transaction of a test that is kept: the constraints that
-/// wait for a commit are held against it now. The inner savepoint puts them
-/// back to waiting, as they do at the start of the next transaction.
-const KEEP: &str = "SAVEPOINT sarfar_end; SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK TO SAVEPOINT sarfar_end; RELEASE SAVEPOINT sarfar";
+/// wait for a commit are held against it now, and what their triggers do is
+/// kept with it. Then those that wait at the start of a transaction are put
+/// back to waiting, by their names, since `ALL` would name also those that
+/// do not. One that has its name with another that cannot wait, or whose
+/// schema this user may not use, stays asked at once, which refuses more
+/// than a run and never less.
+const KEEP: &str = "SET CONSTRAINTS ALL IMMEDIATE; DO $$ DECLARE waiting text; BEGIN SELECT string_agg(DISTINCT format('%I.%I', n.nspname, c.conname), ', ') INTO waiting FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_namespace n ON n.oid = c.connamespace WHERE c.condeferred AND has_schema_privilege(n.oid, 'USAGE') AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint o WHERE o.conname = c.conname AND o.connamespace = c.connamespace AND NOT o.condeferrable); IF waiting IS NOT NULL THEN EXECUTE 'SET CONSTRAINTS ' || waiting || ' DEFERRED'; END IF; END $$; RELEASE SAVEPOINT sarfar";
 /// The same for a transaction that may only read.
 const KEEP_READ: &str = "RELEASE SAVEPOINT sarfar";
 /// The end of a transaction of a test that is taken back.
@@ -329,12 +358,9 @@ impl<'a> Vm<'a> {
                 "SQLSTATE 25P02: an earlier statement of this transaction failed, so the transaction can only be rolled back: return its `Err`".to_string(),
             ));
         }
-        let mut session = match self.db.take(&call.database) {
-            Some(session) => session,
-            None => match Connection::open(database, all) {
-                Ok(session) => session,
-                Err(failure) => return Ok(Err(failed(&call.database, failure))),
-            },
+        let mut session = match self.db.session(database, all, self.in_test) {
+            Ok(session) => session,
+            Err(failure) => return Ok(Err(failed(&call.database, failure))),
         };
         let time = all.time();
         session.allow(time);
@@ -400,11 +426,15 @@ impl<'a> Vm<'a> {
             };
             let tree = match plan.row(&row, &at) {
                 Ok(tree) => tree,
-                Err(why) => return Ok(trouble("rows", why)),
+                Err(why) => {
+                    self.leave(&call.database, session);
+                    return Ok(trouble("rows", why));
+                }
             };
             held += tree_bytes(&tree);
             rows.push(tree);
             if held > MAX_RESULT {
+                self.leave(&call.database, session);
                 return Ok(trouble(
                     "too_large",
                     format!("the rows of this query take more than {MAX_RESULT} bytes as values: select fewer rows, or have the database add them up"),
@@ -448,6 +478,15 @@ impl<'a> Vm<'a> {
             (_, 0) => trouble("rows", "the query found no row, and `db_query_one` gives exactly one: `db_query_optional` gives `None` for a row that may not be there".to_string()),
             _ => trouble("rows", format!("the query found more than one row, and `{name}` gives at most one: say which in the query, or read them all with `db_query`")),
         })
+    }
+
+    /// Leave a statement whose other rows are not wanted. The session is
+    /// closed, which takes the statement back. A test, whose other steps are
+    /// in the same session, reads the rows to their end in place of that.
+    fn leave(&mut self, database: &str, mut session: Connection) {
+        if session.in_test && session.finish().is_ok() {
+            self.db.put(database, session);
+        }
     }
 
     /// A failed exchange. The session goes on only after a refusal.
@@ -657,11 +696,7 @@ impl<'a> Vm<'a> {
         self.pre_charge(STATEMENT_STEPS)?;
         let database = self.granted(name, false, span)?;
         let all = &self.io.options().databases;
-        let session = match self.db.take(name) {
-            Some(session) => Ok(session),
-            None => Connection::open(database, all),
-        };
-        let mut session = match session {
+        let mut session = match self.db.session(database, all, self.in_test) {
             Ok(session) => session,
             Err(failure) => return self.not_begun(name, failure, span),
         };

@@ -13,7 +13,10 @@ create table customers (
     name         text not null check (length(name) between 1 and 200),
     email        text not null unique,
     payment_days bigint not null check (payment_days between 0 and 120),
-    iban         text check (iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$')
+    iban         text check (iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$'),
+    -- How often it was set. A person who says yes to a payment is shown this
+    -- beside the last digits, which another account can have too.
+    iban_version bigint not null default 0
 );
 
 create table products (
@@ -57,10 +60,10 @@ create table invoice_lines (
     sku          text not null references products,
     description  text not null,
     quantity     bigint not null check (quantity > 0),
-    price_amount numeric(12, 2) not null,
+    price_amount numeric(12, 2) not null check (price_amount > 0),
     tax_rate     numeric(4, 3) not null,
     net_amount   numeric(14, 2) not null,
-    tax_amount   numeric(14, 2) not null,
+    tax_amount   numeric(14, 2) not null check (tax_amount >= 0),
     primary key (invoice, position),
     check (net_amount = price_amount * quantity)
 );
@@ -89,8 +92,8 @@ create table credit_lines (
     invoice     text not null,
     position    bigint not null,
     quantity    bigint not null check (quantity > 0),
-    net_amount  numeric(14, 2) not null,
-    tax_amount  numeric(14, 2) not null,
+    net_amount  numeric(14, 2) not null check (net_amount > 0),
+    tax_amount  numeric(14, 2) not null check (tax_amount >= 0),
     primary key (credit_note, position),
     foreign key (invoice, position) references invoice_lines
 );
@@ -102,6 +105,36 @@ create table refunds (
     amount  numeric(14, 2) not null check (amount > 0),
     iban    text not null
 );
+
+-- An invoice and a credit note are the sum of their lines when they are
+-- committed. As no line is worth nothing, none can be added later either.
+create function lines_add_up() returns trigger language plpgsql as $$
+declare
+    document text := to_jsonb(new) ->> tg_argv[0];
+begin
+    if tg_argv[1] = 'invoice' then
+        perform from invoices as i
+        where i.number = document and (i.net_amount, i.tax_amount) =
+              (select sum(l.net_amount), sum(l.tax_amount) from invoice_lines as l where l.invoice = document);
+    else
+        perform from credit_notes as n
+        where n.number = document and (n.net_amount, n.tax_amount) =
+              (select sum(l.net_amount), sum(l.tax_amount) from credit_lines as l where l.credit_note = document);
+    end if;
+    if not found then
+        raise exception 'the lines of % do not add up to it', document using errcode = 'check_violation';
+    end if;
+    return null;
+end $$;
+
+create constraint trigger adds_up after insert on invoices
+    deferrable initially deferred for each row execute function lines_add_up('number', 'invoice');
+create constraint trigger adds_up after insert on invoice_lines
+    deferrable initially deferred for each row execute function lines_add_up('invoice', 'invoice');
+create constraint trigger adds_up after insert on credit_notes
+    deferrable initially deferred for each row execute function lines_add_up('number', 'credit note');
+create constraint trigger adds_up after insert on credit_lines
+    deferrable initially deferred for each row execute function lines_add_up('credit_note', 'credit note');
 
 -- What is open on each invoice. Below zero the customer has money to get
 -- back: a credit note came after the payment. A program reads an amount from
