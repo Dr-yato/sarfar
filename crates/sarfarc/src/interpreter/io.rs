@@ -620,10 +620,15 @@ impl Vm<'_> {
             }
         }
         // The file with the host's key for its audit logs, in this run or
-        // any other: withheld in the same way.
-        if resolve(&target, need).is_ok_and(|real| crate::paths::withheld(&real)) {
+        // any other, and a server's token and its other logs: withheld in
+        // the same way.
+        let withheld = resolve(&target, need)
+            .ok()
+            .and_then(|real| crate::paths::withheld(&real));
+        if let Some(what) = withheld {
             return Err(format!(
-                "permission denied: `{path}` holds the host's key for its audit logs, which no program can {}",
+                "permission denied: `{path}` {}, which no program can {}",
+                what.what(),
                 match need {
                     Need::Read => "read",
                     Need::Write => "write",
@@ -708,9 +713,10 @@ fn read_regular_file(real: &Path, shown: &str) -> Result<String, String> {
         .read_to_string(&mut text)
         .map_err(|e| io_error(shown, Need::Read, &e))?;
     // A copy of the key's file, or the file itself after it was renamed.
-    if crate::paths::holds_withheld(text.as_bytes()) {
+    if let Some(what) = crate::paths::holds_withheld(text.as_bytes()) {
         return Err(format!(
-            "permission denied: `{shown}` holds the host's key for its audit logs, which no program can read"
+            "permission denied: `{shown}` {}, which no program can read",
+            what.what()
         ));
     }
     Ok(text)

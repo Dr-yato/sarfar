@@ -1,0 +1,64 @@
+// A small billing service: its entries are what a client may call over
+// HTTP (docs/serving.md).
+//
+//   sarfar serve examples/serving.sfr
+//   curl http://127.0.0.1:7370/call/quote -H 'Content-Type: application/json' \
+//        -d '{"plan": "Team", "seats": 12, "vat": "0.19"}'
+//
+// The rules a person wrote under each entry hold for every request, and a
+// request that breaks one is refused before any of the code runs.
+
+enum Plan {
+    Starter,
+    Team,
+    Business
+}
+
+struct Quote {
+    seats: int,
+    net: money[EUR],
+    vat: money[EUR],
+    total: money[EUR]
+    invariant net + vat == total
+}
+
+// The price of a seat for a month.
+seat_price(plan: Plan) -> money[EUR] {
+    match plan {
+        Starter {
+            return money(4.50d, "EUR")
+        }
+        Team {
+            return money(9d, "EUR")
+        }
+        Business {
+            return money(14.90d, "EUR")
+        }
+    }
+}
+
+// What a month costs. A plan that does not fit is an answer, not a fault:
+// the client gets it as the `Err` of the result.
+@entry
+quote(plan: Plan, seats: int, vat: decimal) -> Result[Quote, string]
+    requires seats > 0 && seats <= 10000
+    requires vat >= 0d && vat <= 1d
+{
+    if plan == Plan.Starter && seats > 5 {
+        return Result.Err(error: "the Starter plan ends at 5 seats")
+    }
+    net := seat_price(plan) * seats
+    tax := mul(net, vat, Rounding.HalfUp)
+    return Result.Ok(value: Quote(seats: seats, net: net, vat: tax, total: net + tax))
+}
+
+// An amount in monthly parts that add up to it, to the cent.
+@entry
+instalments(total: money[EUR], count: int) -> [money[EUR]]
+    requires sign(total) > 0
+    requires count > 0 && count <= 36
+    ensures len(result) == count
+    ensures sum(result) == total
+{
+    return split(total, count, Leftover.First)
+}

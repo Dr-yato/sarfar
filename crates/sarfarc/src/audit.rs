@@ -261,6 +261,15 @@ pub struct CallHeader {
     /// numbers (`--numbers`).
     #[serde(default)]
     pub numbers: bool,
+    /// The id `sarfar serve` gave the call, which the name of its log has
+    /// too: a log cannot stand for that of another call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// What the client of `sarfar serve` called its request, when it named
+    /// it with a short plain `X-Request-Id`. The client's word, nothing
+    /// that was checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// The length in bytes and the SHA-256 of a text, without the text.
@@ -650,15 +659,24 @@ impl Recorder {
                         )));
                     }
                 }
-                // Nor the file that holds the log's key.
-                if crate::paths::withheld(file) {
+                // Nor the file that holds the log's key. (The directory of
+                // a server's logs is where a call's own log goes.)
+                if crate::paths::withheld(file) == Some(crate::paths::Withheld::Key) {
                     return Err(Box::new(cannot_write(
                         path,
                         file,
                         "it is the file with the key of the log",
                     )));
                 }
-                match std::fs::File::create(file) {
+                // The log of a server's call has a name of its own, so a
+                // file that is there already is not this call's: it is
+                // never written over, and nothing (a pipe) is waited for.
+                let opened = if options.call_name.is_some() {
+                    std::fs::File::create_new(file)
+                } else {
+                    std::fs::File::create(file)
+                };
+                match opened {
                     Ok(handle) => Sink::File(handle, 0),
                     Err(err) => return Err(Box::new(cannot_write(path, file, &err.to_string()))),
                 }
@@ -709,12 +727,22 @@ impl Recorder {
                 function: function.to_string(),
                 arguments: TextHash::of(options.entry_arguments.as_deref().unwrap_or("")),
                 numbers,
+                id: options.call_name.as_ref().map(|name| name.id.clone()),
+                request: options
+                    .call_name
+                    .as_ref()
+                    .and_then(|name| name.request.clone()),
             }),
         };
         if let Err(err) = recorder.write(header) {
             let AuditTo::File(file) = &audit.to else {
                 unreachable!("a report cannot fail to take a record")
             };
+            // The empty file this call made (see above) is no log.
+            drop(recorder);
+            if options.call_name.is_some() {
+                let _ = std::fs::remove_file(file);
+            }
             return Err(Box::new(cannot_write(path, file, &err)));
         }
         Ok(recorder)

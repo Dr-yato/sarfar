@@ -1,0 +1,260 @@
+# Serving a file over HTTP (v0.85)
+
+`sarfar serve FILE` answers HTTP requests by calling the `@entry` functions of a file. A request is a call: `POST /call/quote` with a JSON object is `sarfar call FILE quote` with that object as its arguments, with the same strict reading, the same rules, the same limits, the same audit log, and the same report as the answer. [calling.md](calling.md) is the contract of a call; this page is what HTTP adds to it.
+
+[`examples/serving.sfr`](../examples/serving.sfr) is a small billing service with two entries.
+
+```sh
+sarfar serve examples/serving.sfr
+curl http://127.0.0.1:7370/call/quote -H 'Content-Type: application/json' \
+     -d '{"plan": "Team", "seats": 12, "vat": "0.19"}'
+```
+
+The transcripts below use `request.py` (in `scripts/readme-files/`, standard library only), which starts the server, sends one request, prints the status and the body, and ends the server.
+
+```console
+$ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Team", "seats": 12, "vat": "0.19"}'
+200 OK
+{
+  "ok": true,
+  "status": "returned",
+  "function": "quote",
+  "result": {"Ok":{"value":{"seats":12,"net":{"amount":"108.00","currency":"EUR"},"vat":{"amount":"20.52","currency":"EUR"},"total":{"amount":"128.52","currency":"EUR"}}}},
+  "stdout": "",
+  "diagnostics": []
+}
+```
+
+## The routes
+
+| Request | Answer |
+| --- | --- |
+| `POST /call/NAME` | One call of the entry `NAME`. The body is the object of its arguments; the answer is the report `sarfar call --output json` prints, byte for byte. |
+| `GET /entries` | The entries with their types, JSON Schemas, and contracts, as `sarfar call FILE --list --output json` lists them. |
+| `GET /openapi.json` | The same as an OpenAPI 3.1 document, which many clients, gateways, and agents can read. Its `info.version` is a hash of the program, so it changes when the program does. |
+| `GET /health` | `{"ok":true}` while the server takes calls, 503 when it is ending. The only route that needs no token. |
+
+`HEAD` works where `GET` does. A path takes no query: arguments go into the body, where they are typed and are not written into the logs of whatever is in between.
+
+A function that is not marked `@entry` cannot be called, and the server does not say whether there is one: it gives the same 404 for it as for a name nobody declared.
+
+## The answer
+
+The body is always JSON. For a call it is the report of the call ([calling.md](calling.md), "The result"): `ok`, `status`, `function`, `result`, `stdout`, `diagnostics`, and `audit_seal` when a log is written. A request that never became a call gets a smaller object with `ok` `false`, `status` `not_called`, a `reason` in one word, a `message`, and a `suggested_fix`.
+
+| HTTP | `status` in the body | When | Whose fault |
+| --- | --- | --- | --- |
+| 200 | `returned` | The function returned; for a `Result`, an `Ok`. | |
+| 200 | `returned_err` | It returned the `Err` of its `Result`: an answer of the rule. | Nobody's |
+| 400 | `refused` (`SFR-E0122`), `cannot_be_read` (`SFR-E0024`) | The body is not JSON, or not UTF-8. | The caller's |
+| 400 | `not_called` (`malformed_request`, `tls`) | The request is not HTTP as this server reads it. | The caller's |
+| 401 | `not_called` (`no_token`, `wrong_token`) | The server has a token and the request does not show it. | The caller's |
+| 403 | `not_called` (`cross_site`) | A web page sent it, from an origin that was not allowed. | |
+| 404 | `refused` (`SFR-E0121`) | There is no such entry. | The caller's |
+| 404 | `not_called` (`no_such_route`) | There is nothing at this path. | The caller's |
+| 405 | `not_called` (`wrong_method`) | The path takes another method; `Allow` names it. | The caller's |
+| 408 | `not_called` (`too_slow`) | The request did not come to its end in time. | The caller's |
+| 411 | `not_called` (`length_required`) | No `Content-Length`, or a `Transfer-Encoding`. | The caller's |
+| 413 | `not_called` (`body_too_large`) | The body is longer than `--max-body`. It was not read. | The caller's |
+| 414, 431 | `not_called` (`path_too_long`, `headers_too_large`) | The first line or the headers pass 16 KiB, or there are more than 100 headers. | The caller's |
+| 415 | `not_called` (`not_json`, `content_encoding`) | The `Content-Type` is not `application/json`, or the body is compressed. | The caller's |
+| 417 | `not_called` (`expectation`) | `Expect` asks for something else than `100-continue`. | The caller's |
+| 421 | `not_called` (`wrong_host`) | `Host` is a name the server does not go by. | The caller's |
+| 422 | `refused` (`SFR-E0122`) | The body is JSON and not the arguments of the function: an unknown, missing, or repeated key, a value of another type, a broken invariant, or a broken `requires`. Nothing of the function ran. | The caller's |
+| 500 | `failed` | The program stopped: a broken `ensures`, a run-time error, a step, memory, or output limit, or a full audit log under `--strict`. | The program's |
+| 500 | `stopped` (`SFR-E0112`, `SFR-E0113`) | The worker process passed a hard limit, died, or was stopped with the server. | The limits', or SARFAR's own |
+| 503 | `not_called` (`too_many_connections`, `too_many_calls`, `server_ending`), `stopped` (`SFR-E0113`), `cannot_be_read`, `does_not_start` | No room, no worker could be started, or what the call needs went away: the directory of the logs, a granted directory. `Retry-After` says when to come back. | The server's |
+| 505 | `not_called` (`http_version`) | Not HTTP/1.1 or 1.0. | The caller's |
+
+Two rules make the table safe to build on:
+
+- **503 means that nothing ran.** The call can be sent again. **500 means that the program ran, or may have**, and it may have done some of its work: look before you send it again. So a client that retries by itself on 502, 503, and 504, as many do, never makes a call twice: this server gives no 502 or 504, and its 503 is always safe.
+- **An `Err` is 200.** A function that says "the Starter plan ends at 5 seats" worked. Alarms that count statuses of 400 and more then count mistakes, not answers. Read `status` or `result` to tell the two apart:
+
+```console
+$ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Starter", "seats": 12, "vat": "0.19"}'
+200 OK
+{
+  "ok": true,
+  "status": "returned_err",
+  "function": "quote",
+  "result": {"Err":{"error":"the Starter plan ends at 5 seats"}},
+  "stdout": "",
+  "diagnostics": []
+}
+```
+
+A request that breaks a rule is refused before any of the code runs, with the rule and the values:
+
+```console
+$ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Team", "seats": 0, "vat": "0.19"}'
+422 Unprocessable Content
+{
+  "ok": false,
+  "status": "refused",
+  "function": "quote",
+  "result": null,
+  "stdout": "",
+  "diagnostics": [
+    {
+      "id": "SFR-E0122",
+      "severity": "error",
+      "category": "call",
+      "message": "the arguments of `quote` do not meet `requires seats > 0 && seats <= 10000` (line 44): seats = 0",
+      "file": "examples/serving.sfr",
+      "span": {
+        "start": {
+          "line": 44,
+          "column": 5
+        },
+        "end": {
+          "line": 44,
+          "column": 41
+        }
+      },
+      "snippet": "    requires seats > 0 && seats <= 10000",
+      "expected_type": null,
+      "actual_type": null,
+      "suggested_fix": "Pass arguments for which `seats > 0 && seats <= 10000` holds. The rule is part of the declaration of `quote` and is checked on every call before its body runs: nothing of `quote` ran.",
+      "docs": "docs/diagnostics.md#sfr-e0122"
+    }
+  ]
+}
+```
+
+Two headers go with the answer of a call: `Sarfar-Call` is the call's id, which the server's log and the name of its audit log have too, and `X-Request-Id` is the client's own name for its request, given back when it has at most 128 characters out of letters, digits, and `-._:`. Any other is passed over and is written nowhere. A request that names no entry, or whose body is not UTF-8, became no call: it has no id and no log.
+
+## What is served
+
+The program is loaded and checked **once, when the server starts**, and served as it was then. A program that does not check, has no entry, or declares a capability the command line does not grant is refused at the start, with its diagnostics (exit code 1; 3 when a file cannot be read, or the address cannot be listened on). With `--strict` the start refuses what `sarfar call --strict` refuses: undeclared capabilities, and a package whose dependencies are not those of its `sarfar.lock` (`SFR-E0123`).
+
+After that no source file is read again: not the file, not what it imports, not a manifest or a lock. **A file that changes on disk changes nothing until the server is started again**, and a server never serves a mixture of old and new. The first line of the server's log gives a SHA-256 of the program, `info.version` of the OpenAPI document holds the same, and the header of every audit log has the SHA-256 of every file as it was run.
+
+The `sarfar` binary is started again for every worker, so replace it only together with the server: on Linux every call of a server whose binary was replaced or removed is answered with 503, while `/health` still says `ok`.
+
+## Each call has a process of its own
+
+A call is made by a worker process under hard limits, as under `sarfar mcp` ([security.md](security.md), "Two layers of limits"), and never by a process that made another call. So no request can stop the server, keep it from answering others, or see anything of another one. The server itself parses no program, runs none, and does not read the arguments beyond making sure that the body is UTF-8.
+
+- **The limits are those of `sarfar call --strict`**, with and without `--strict`: 100,000,000 steps, 256 MiB of counted memory, 16 MiB of output, 1 MiB of source, and the hard limits that follow from them (about 4.3 GiB of memory, 160 seconds of CPU time, 320 seconds of elapsed time). The answer may be 4 MiB (`--hard-output`). Every flag of `sarfar call` changes them. They are wide: for a service that strangers can reach, set them to what your entries need, such as `--max-steps 2000000 --hard-memory 512M --hard-seconds 5`.
+- **As many calls run at once as the machine has cores** (`--max-calls`). Others wait, in the order they came, up to `--queue-seconds` (10), and then get a 503.
+- **Workers are started ahead of the calls** (`--ready-workers`, as many as calls at once). One that waits has loaded and checked the program for the entry that was called last, takes one call, and ends. This changes when the work is done, not what is done: the answers are the same with `--ready-workers 0`, only later. A worker that waits holds about 10 MB, most of it the `sarfar` binary, which all of them share (measured for `examples/serving.sfr` on Linux).
+- **Nothing is kept between calls.** There is no session, no transaction across calls, and no order between calls that run at the same time. Two calls that write the same file (`--allow-write`) are two programs that write the same file.
+
+What a program may read and write is decided by the flags the server is started with (`--allow-read`, `--allow-write`, `--allow-env`), narrowed by the program's `@allow` declarations. Nothing in a request grants anything.
+
+## Who may call
+
+**By default, this machine.** The server listens on `127.0.0.1:7370`. Every program on the machine, of any user, can call it, and the server says so when it starts. `--listen ADDR:PORT` changes the address; port 0 takes any free port, and the last line of the start says which:
+
+```text
+sarfar serve: listening on http://127.0.0.1:7370
+```
+
+**From other machines, with a token.** An address that others can reach is refused without `--token-file FILE`, or without `--no-token`, which says that you know. The file holds one text of 32 to 4096 letters, digits, and `-._~+/=`:
+
+```sh
+openssl rand -hex 32 > token && chmod 600 token
+sarfar serve examples/serving.sfr --listen 0.0.0.0:7370 --token-file token
+curl http://HOST:7370/entries -H "Authorization: Bearer $(cat token)"
+```
+
+The token is compared in a time that says nothing of it, is in no answer and no log, and cannot be read by the program under any grant: not its file, not a copy of it. There is one token and it is for everything; who may call what, and more than one client, is for the proxy in front. To change it, start the server again.
+
+**There is no TLS.** What is sent, the token included, can be read by whoever sees the network. Put a reverse proxy that speaks TLS in front (nginx, Caddy, a load balancer), let the server listen where only the proxy reaches it, and add the name the proxy passes on with `--allow-host`:
+
+```text
+server {
+    listen 443 ssl;
+    server_name billing.example.com;
+    location / {
+        proxy_pass http://127.0.0.1:7370;
+        proxy_set_header Host $host;       # sarfar serve ... --allow-host billing.example.com
+        proxy_read_timeout 330s;           # longer than --hard-wall-seconds
+    }
+}
+```
+
+**Not from a web page.** A page open in a browser can send requests to a server on the same machine or network without its reader knowing. Two checks stop that, also when no token is set:
+
+- A request with an `Origin`, or with a `Sec-Fetch-Site` that names another site, is refused with 403, and no CORS header is ever sent. `--allow-origin https://app.example.com` takes requests from the pages of that origin, answers the browser's question before them (`OPTIONS`), and names that origin alone in `Access-Control-Allow-Origin`.
+- `Host` must be `localhost`, an IP address, or a name given with `--allow-host`; anything else is 421. A page that lets its own name point at your machine (DNS rebinding) sends that name.
+
+## Requests this server does not take
+
+The server reads HTTP/1.1 strictly and repairs nothing, because what two programs read in two ways is how one request is hidden in another. It refuses a line that ends in a bare line feed, a folded header, a space before a colon, a second `Host`, `Content-Length`, `Content-Type`, `Authorization`, or `Origin`, a `Content-Length` that is not digits, one beside a `Transfer-Encoding`, and a target that is not a path.
+
+- **A connection carries one request.** Every answer says `Connection: close`, and what a client sends after its request is dropped. The time of a call is in the worker, not in the connection.
+- **No `Transfer-Encoding`**, `chunked` included: 411. A client library that streams needs to be told the length.
+- **Time and room are limited before anything is trusted.** The headers have to be there within 10 seconds and the whole request within `--request-seconds` (30), however slowly the bytes come; the client then has as long to read the answer. At most `--max-connections` (128) are open at once; the next one is told 503 at once.
+
+One client can hold all 128 connections for as long as those seconds last. The server does not count clients; behind a proxy it could not tell them apart. Limits for each client belong in the proxy.
+
+## Audit logs
+
+`--audit DIR` writes **one log for each call**, `DIR/ID.jsonl`, where `ID` is the call's id: the time in UTC, the server's process id, and the number of the call. Each is a whole log of a run ([audit.md](audit.md)), so each can be verified, stored, and deleted by itself:
+
+```console
+$ python3 request.py examples/serving.sfr --log --audit logs POST /call/instalments '{"total": {"amount": "100.00", "currency": "EUR"}, "count": 3}' -H 'X-Request-Id: inv-7'; sarfar audit verify logs/*.jsonl | head -1
+sarfar serve VERSION: 2 entries of `examples/serving.sfr`, 1 file, program sha256 HASH
+sarfar serve: no token: every program on this machine can call it
+sarfar serve: listening on http://127.0.0.1:PORT
+TIME POST /call/instalments 200 returned Nms call=ID-000001 request=inv-7 audit_seal=HASH
+sarfar serve: asked to end; 0 requests in progress
+sarfar serve: ended
+200 OK
+{
+  "ok": true,
+  "status": "returned",
+  "function": "instalments",
+  "result": [{"amount":"33.34","currency":"EUR"},{"amount":"33.33","currency":"EUR"},{"amount":"33.33","currency":"EUR"}],
+  "stdout": "",
+  "diagnostics": [],
+  "audit_seal": "HASH"
+}
+intact and complete: the program finished
+```
+
+(`request.py --log` shows the server's log, with the times, the ids, and the hashes replaced.)
+
+- **The seal is in the answer** (`audit_seal`) **and in the server's log**, on standard error. Store one of the two away from the logs, and `sarfar audit verify LOG --seal HASH` shows that a log is the one of that call. `--audit-key-file FILE` chains every log with a key, as for `sarfar call`.
+- **The header names the call**: its `id`, so that no two calls have the same log or the same seal, the function, the length and SHA-256 of the body, the hashes of the program's files, the limits, the grants, and as `request` the client's `X-Request-Id`, which is the client's word and was not checked.
+- **A call that was stopped has a log too**, ended by the server with an `aborted` record.
+- **A missing log leaves a gap** in the numbers of the others, and its call's line in the server's log. The other gaps are calls that were not made and were answered 503; no client can make one by what it sends. Nothing chains the logs of several calls.
+- **No log, no call**: when the log cannot be written, or a file of its name is there already, the call is not made (503), and nothing is written over. Under `--strict` a log that is full stops its call (500, `SFR-E0111`), as everywhere.
+- No program can read or write anything in `DIR`, whatever the grants. The directory grows with every call; removing old logs is yours.
+
+## The server's log
+
+One line on standard error for each request, but for health checks that went well: the time in UTC, the method and the route, the HTTP status, the call's `status` or the `reason`, how long it took, and for a call its id, the client's `X-Request-Id`, and the seal. A path that is no route is written as `-`, so nothing a client sends can write a line of its own there. Something has to read the log: where standard error is a pipe that nobody empties, requests wait once it is full.
+
+An answer says what `sarfar call` says, which for a call that failed can include a line of the source and values that are not secret. **`--private-errors`** keeps that inside: a client then learns the id of the diagnostic and the call's id, the rest goes into the server's log under that id, and so does what the program prints, up to 32 KiB for each call. What the caller did wrong it is still told. A `secret[...]` is in neither, with and without the flag ([secrets.md](secrets.md)).
+
+## Ending the server
+
+On Linux and macOS, Ctrl-C or `SIGTERM` ends the server after the calls that run: new requests get a 503, the calls have eight seconds, or until the server is asked a second time, and what still runs then is stopped, its log ended and its client told. The exit code is 0. A third request ends the process at once. On Windows the process ends at once; so it does everywhere when it is killed. A worker that waits ends when its server is gone, and on Linux one that works does too; elsewhere it ends with its call or its limits.
+
+## How fast
+
+A request that makes a call takes a few milliseconds, and nearly all of it is the worker: a process that starts, checks the program, makes one call, and ends. With the default workers kept ready a client waited 2.0 ms (median) for a small call that came every 20 ms, and 6.4 ms with none; under full load four cores made about 530 to 600 such calls a second either way. The numbers, how they were measured, and what they do not say are in [benchmarks.md](benchmarks.md#entries-over-http-v085). A service that needs thousands of calls a second for each machine is not what this version is for.
+
+## What it does not do
+
+- No TLS, no users, no permissions for single entries, no rate for each client: a proxy does these.
+- No keep-alive, no HTTP/2, no compression, no `chunked` body, no streaming, no files.
+- No reload: a changed program is served by a new server. To change it without a pause, start the new server on another port and let the proxy switch.
+- No sessions, no transactions across calls, no queue that outlives the server. A call whose client went away is made all the same, and nobody gets its answer: the audit log has it.
+- No sandbox: a worker has the rights of the server's user, and the capability checks are the interpreter's ([security.md](security.md)). Run the server as a user that can do little, in a container.
+- The memory of the machine is not shared out: `--max-calls` times `--hard-memory` is what a hostile set of calls could take.
+
+## For an AI model: the serving card
+
+```text
+## Serving entries over HTTP
+
+- `sarfar serve file.sfr` serves the `@entry` functions of the file on http://127.0.0.1:7370. The last line of its start names the address; `--listen 127.0.0.1:0` takes a free port.
+- Call one: `POST /call/NAME`, `Content-Type: application/json`, body `{"param": value, ...}` as for `sarfar call --args`. The answer is the report of `sarfar call --output json`: read `ok`, `status`, `result`, `diagnostics`.
+- `GET /openapi.json` or `GET /entries` lists what can be called, with JSON Schemas.
+- 200: returned, also an `Err` (`"status": "returned_err"`). 400: the body is not JSON. 422: the arguments are refused; `diagnostics[0].message` says which one, and nothing ran. 404: no such entry. 401: send `Authorization: Bearer TOKEN`. 500: the program stopped, and it may have done some of its work. 503: nothing ran; send it again after `Retry-After` seconds.
+- After you change the file, start the server again: it serves the program as it was when it started.
+```

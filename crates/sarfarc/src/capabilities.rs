@@ -321,7 +321,7 @@ fn scope(decl: &AllowDecl) -> Result<Scope, BadDir> {
 /// `root` of a program given as text. `None` when it has none.
 fn program_dir(path: &str, imports: &Imports) -> Option<PathBuf> {
     match imports {
-        Imports::FileDir => Some(
+        Imports::FileDir | Imports::Snapshot(_) => Some(
             Path::new(path)
                 .parent()
                 .map(Path::to_path_buf)

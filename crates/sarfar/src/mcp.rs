@@ -341,12 +341,7 @@ fn answer(config: &Config, initialized: &mut bool, line: Arc<Vec<u8>>) -> Option
                 *initialized = opened;
                 return reply;
             }
-            None => hard::Stop {
-                id: sarfarc::diagnostics::ErrorId::WorkerEnded,
-                reason: "crashed",
-                message: format!("the worker process of {what} ended without a whole reply; nothing of it is returned"),
-                fix: "This is a bug in SARFAR, not a finding about the program. Send the request again; if it ends the same way, report it with the source.".to_string(),
-            },
+            None => hard::no_answer(what),
         },
         hard::End::Exited(code) => hard::exit_stop(what, *code),
         // The worker's standard output is the reply.
@@ -1825,6 +1820,7 @@ impl Args {
                 declared: Vec::new(),
                 files_dir,
                 entry_arguments: None,
+                call_name: None,
             },
         })
     }

@@ -53,77 +53,120 @@ pub(crate) fn same_file(real: &Path, log: &Path) -> bool {
     false
 }
 
-/// The files this process gives to no program, resolved.
-static WITHHELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// What a file that no program is given is, for the words of a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withheld {
+    /// The key of the audit logs ([`crate::chain::AuditKey`]).
+    Key,
+    /// The token a client of `sarfar serve` shows.
+    Token,
+    /// Anything in the directory `sarfar serve` keeps its audit logs in.
+    Logs,
+}
+
+impl Withheld {
+    /// What the file is, after its name.
+    pub fn what(self) -> &'static str {
+        match self {
+            Withheld::Key => "holds the host's key for its audit logs",
+            Withheld::Token => "holds the token of the server's clients",
+            Withheld::Logs => "is in the directory of the server's audit logs",
+        }
+    }
+}
+
+/// The files this process gives to no program, resolved, and the
+/// directories of which it gives nothing.
+static WITHHELD: Mutex<Vec<(PathBuf, Withheld)>> = Mutex::new(Vec::new());
 
 /// Withhold `file` from every program this process runs, checks, or reads
 /// about from now on: `read_file` and `write_file` refuse it whatever the
 /// grants, and no import, manifest, or lock is read from it, so no snippet
 /// of it is shown either. For the key of the audit logs
-/// ([`crate::chain::AuditKey`]). For the whole process, not for one run: a
-/// server's client chooses the options of each request, and must not
-/// choose this.
-pub fn withhold(file: &Path) {
+/// ([`crate::chain::AuditKey`]) and the token of a server. For the whole
+/// process, not for one run: a server's client chooses the options of each
+/// request, and must not choose this. For [`Withheld::Logs`], `file` is a
+/// directory, and everything in it is withheld, what is made there later
+/// too.
+pub fn withhold(file: &Path, what: Withheld) {
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     let mut all = WITHHELD.lock().unwrap_or_else(|broken| broken.into_inner());
-    if !all.contains(&real) {
-        all.push(real);
+    let entry = (real, what);
+    if !all.contains(&entry) {
+        all.push(entry);
     }
 }
 
 /// Texts no file is read for that holds one: the keys themselves. A key's
 /// file that was renamed while the process runs (how a key is rotated),
 /// or a copy of it, is another path and may be another file.
-static WITHHELD_BYTES: Mutex<Vec<std::sync::Arc<[u8]>>> = Mutex::new(Vec::new());
+static WITHHELD_BYTES: Mutex<Vec<(std::sync::Arc<[u8]>, Withheld)>> = Mutex::new(Vec::new());
 
 /// Withhold every file that holds `bytes` ([`withhold`]).
-pub fn withhold_bytes(bytes: &std::sync::Arc<[u8]>) {
+pub fn withhold_bytes(bytes: &std::sync::Arc<[u8]>, what: Withheld) {
     let mut all = WITHHELD_BYTES
         .lock()
         .unwrap_or_else(|broken| broken.into_inner());
-    if !bytes.is_empty() && !all.contains(bytes) {
-        all.push(bytes.clone());
+    if !bytes.is_empty() && !all.iter().any(|(kept, _)| kept == bytes) {
+        all.push((bytes.clone(), what));
     }
 }
 
-/// Whether `text` holds bytes that are withheld ([`withhold_bytes`]).
-pub fn holds_withheld(text: &[u8]) -> bool {
+/// What `text` holds that is withheld ([`withhold_bytes`]), if anything.
+pub fn holds_withheld(text: &[u8]) -> Option<Withheld> {
     let all = WITHHELD_BYTES
         .lock()
         .unwrap_or_else(|broken| broken.into_inner());
     all.iter()
-        .any(|kept| text.windows(kept.len()).any(|part| part == &**kept))
+        .find(|(kept, _)| text.windows(kept.len()).any(|part| part == &**kept))
+        .map(|(_, what)| *what)
 }
 
-/// The error of a file that holds the host's key.
-fn key_refused() -> io::Error {
+/// The error of a file that is withheld.
+fn refused(what: Withheld) -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        "it holds the host's key for its audit logs",
+        format!("it {}", what.what()),
     )
 }
 
-/// Whether `file` was withheld ([`withhold`]), under this or any other
-/// name of it.
-pub fn withheld(file: &Path) -> bool {
+/// Whether `real` is inside the directory `dir`, both resolved; without
+/// regard to case where file systems usually ignore it, as for
+/// [`same_file`].
+fn inside(real: &Path, dir: &Path) -> bool {
+    if real.starts_with(dir) {
+        return true;
+    }
+    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    cfg!(any(windows, target_os = "macos")) && lower(real).starts_with(lower(dir))
+}
+
+/// What `file` was withheld as ([`withhold`]), under this or any other
+/// name of it. `None` for a file that is not.
+pub fn withheld(file: &Path) -> Option<Withheld> {
     let all = WITHHELD.lock().unwrap_or_else(|broken| broken.into_inner());
     if all.is_empty() {
-        return false;
+        return None;
     }
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
-    all.iter().any(|kept| same_file(&real, kept))
+    all.iter()
+        .find(|(kept, what)| match what {
+            Withheld::Logs => inside(&real, kept),
+            Withheld::Key | Withheld::Token => same_file(&real, kept),
+        })
+        .map(|(_, what)| *what)
 }
 
 /// The text of `file`, unless it is withheld.
 pub fn read_text(file: &Path) -> io::Result<String> {
-    if withheld(file) {
-        return Err(key_refused());
+    if let Some(what) = withheld(file) {
+        return Err(refused(what));
     }
     let text = std::fs::read_to_string(file)?;
-    if holds_withheld(text.as_bytes()) {
-        return Err(key_refused());
+    match holds_withheld(text.as_bytes()) {
+        Some(what) => Err(refused(what)),
+        None => Ok(text),
     }
-    Ok(text)
 }
 
 /// `path` without a Windows verbatim prefix that it does not need, by

@@ -25,6 +25,11 @@
 //! - **No core file** (`RLIMIT_CORE` 0), and on Linux the worker is killed
 //!   when the thread that started it ends (`PR_SET_PDEATHSIG`).
 //!
+//! One thing it asks for the `sarfar serve` process itself, on Linux and
+//! macOS: that an interrupt or a request to end is counted
+//! ([`count_stop_signals`]) and does not end the process, so that the
+//! server can end its calls first.
+//!
 //! On Windows the worker has the allocator's limit and nothing from the
 //! kernel; the process that started it enforces the times with its clock.
 
@@ -32,7 +37,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 
 /// The exit code of a worker that ran out of memory under its limit. No
 /// command exits with it otherwise, and a SARFAR program cannot choose
@@ -431,7 +436,7 @@ fn kernel_limits(limits: WorkerLimits) -> Result<(), String> {
         )
         .map_err(|e| format!("RLIMIT_CPU: {e}"))?;
     }
-    wall_alarm(limits);
+    wall_alarm(limits.wall_seconds);
     Ok(())
 }
 
@@ -440,16 +445,17 @@ fn kernel_limits(limits: WorkerLimits) -> Result<(), String> {
     any(target_os = "linux", target_os = "android", target_os = "macos")
 )))]
 fn kernel_limits(limits: WorkerLimits) -> Result<(), String> {
-    wall_alarm(limits);
+    wall_alarm(limits.wall_seconds);
     Ok(())
 }
 
 /// The kernel's own wall clock, two seconds behind the one of the process
-/// that started the worker.
+/// that started the worker. A worker started before its work is there
+/// calls it when the work comes; a second call sets the clock again.
 #[cfg(unix)]
-fn wall_alarm(limits: WorkerLimits) {
-    if limits.wall_seconds > 0 {
-        let seconds = limits.wall_seconds.saturating_add(2);
+pub fn wall_alarm(wall_seconds: u64) {
+    if wall_seconds > 0 {
+        let seconds = wall_seconds.saturating_add(2);
         let seconds = std::ffi::c_uint::try_from(seconds).unwrap_or(std::ffi::c_uint::MAX);
         // SAFETY: `alarm` takes any number of seconds.
         unsafe { alarm(seconds) };
@@ -457,7 +463,41 @@ fn wall_alarm(limits: WorkerLimits) {
 }
 
 #[cfg(not(unix))]
-fn wall_alarm(_limits: WorkerLimits) {}
+pub fn wall_alarm(_wall_seconds: u64) {}
+
+/// How many times this process was asked to end since
+/// [`count_stop_signals`].
+static STOPS: AtomicUsize = AtomicUsize::new(0);
+
+/// From here on `SIGINT` (Ctrl-C) and `SIGTERM` are counted
+/// ([`stops_asked`]) and do not end this process, up to the third, which
+/// ends it at once: a process that does not get round to ending itself can
+/// still be stopped. Where the signals are not known, nothing changes.
+pub fn count_stop_signals() {
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    {
+        extern "C" fn count(signal: std::ffi::c_int) {
+            // Only what a signal handler may do: an atomic, and `_exit`.
+            if STOPS.fetch_add(1, Ordering::Relaxed) >= 2 {
+                exit_now(128 + signal);
+            }
+        }
+        const SIGINT: std::ffi::c_int = 2;
+        const SIGTERM: std::ffi::c_int = 15;
+        let handler = count as extern "C" fn(std::ffi::c_int) as usize;
+        for number in [SIGINT, SIGTERM] {
+            // SAFETY: `count` has the type of a handler, lives as long as
+            // the process, and touches only an atomic before it returns or
+            // calls `_exit`, both of which a handler may do.
+            unsafe { signal(number, handler) };
+        }
+    }
+}
+
+/// How often this process was asked to end.
+pub fn stops_asked() -> usize {
+    STOPS.load(Ordering::Relaxed)
+}
 
 #[cfg(test)]
 mod tests {

@@ -20,6 +20,8 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::ast::{ImportDecl, Item, Program};
 use crate::diagnostics::{snippet_line, Diagnostic, ErrorId, MAX_DIAGNOSTICS};
 use crate::lexer::lex_at;
@@ -82,8 +84,52 @@ pub struct SourceMap {
     /// Every import that loaded (v0.76): the importing file, the file it
     /// names, and the span of the `import`, by load index.
     imports: Vec<(usize, usize, Span)>,
+    /// The same imports by the path each one writes, for [`Snapshot`].
+    named: Vec<(usize, String, usize)>,
     /// The package of the main file and its dependencies, if it is in one.
     package: Option<Graph>,
+}
+
+/// The whole text of a program that loaded: every file, and which file
+/// each `import` names. A program loaded again from it
+/// ([`Imports::Snapshot`]) is the program that was loaded then, whatever
+/// has become of its files since: no file is read, not even a manifest or
+/// a lock. `sarfar serve` checks a program once, when it starts, and does
+/// every call from the snapshot of what it checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// The files in load order, the main file first: the path as
+    /// diagnostics name it, and the text.
+    files: Vec<(String, String)>,
+    /// For each `import`: the load index of the file it is in, the path it
+    /// writes, and the load index of the file that is.
+    imports: Vec<(usize, String, usize)>,
+}
+
+impl Snapshot {
+    /// The path and the text of the main file.
+    pub fn main(&self) -> (&str, &str) {
+        self.files
+            .first()
+            .map_or(("", ""), |(path, text)| (path.as_str(), text.as_str()))
+    }
+
+    /// Every file, the main file first, with its text.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+    }
+
+    /// The load index of the file that `path`, imported by the file with
+    /// the load index `from`, names.
+    fn target(&self, from: usize, path: &str) -> Option<usize> {
+        self.imports
+            .iter()
+            .find(|(importer, written, _)| *importer == from && written == path)
+            .map(|(_, _, target)| *target)
+            .filter(|target| *target < self.files.len())
+    }
 }
 
 impl SourceMap {
@@ -96,6 +142,14 @@ impl SourceMap {
     /// of the `import`), by load index (v0.76).
     pub fn import_edges(&self) -> &[(usize, usize, Span)] {
         &self.imports
+    }
+
+    /// The program's text as it was loaded.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            files: self.files.clone(),
+            imports: self.named.clone(),
+        }
     }
 
     /// The program's import aliases and modules (v0.53).
@@ -272,6 +326,7 @@ pub fn load_with(
             files: vec![(path.to_string(), String::new())],
             namespaces: Namespaces::default(),
             imports: Vec::new(),
+            named: Vec::new(),
             package: None,
         };
         let diagnostic = too_much_source(path, "", Span::point(1, 1), source.len() as u64, limit);
@@ -281,6 +336,7 @@ pub fn load_with(
         files: vec![(path.to_string(), source.to_string())],
         namespaces: Namespaces::default(),
         imports: Vec::new(),
+        named: Vec::new(),
         package: None,
     };
     // The package the main file is in (v0.59), and its dependencies. A
@@ -317,6 +373,8 @@ pub fn load_with(
             seen.insert(key(&dir.join(path)), 0);
             (Some(key(dir)), dir.clone())
         }
+        // Nothing is resolved: the snapshot says which file each names.
+        Imports::Snapshot(_) => (None, PathBuf::new()),
         Imports::Denied => (None, PathBuf::new()),
     };
     let mut diagnostics = Vec::new();
@@ -367,9 +425,16 @@ pub fn load_with(
                         owner,
                         imports: how,
                     };
-                    match queue(&mut map, &mut seen, &mut owners, &importer, &import, open) {
+                    let found = match how {
+                        Imports::Snapshot(snapshot) => {
+                            from_snapshot(&mut map, &mut owners, snapshot, index, &importer, &import)
+                        }
+                        _ => queue(&mut map, &mut seen, &mut owners, &importer, &import, open),
+                    };
+                    match found {
                         Ok(target) => {
                             map.imports.push((index, target, import.span));
+                            map.named.push((index, import.path.clone(), target));
                             imports.push((import, Some(target)));
                         }
                         Err(diag) => {
@@ -410,6 +475,38 @@ pub fn load_with(
         Err(map.fix_all(diagnostics))
     };
     (result, map)
+}
+
+/// The load index of the file `import`, in the file with the load index
+/// `from`, names, as `snapshot` recorded it. The same texts are loaded in
+/// the same order, so a file not loaded yet is the next one.
+fn from_snapshot(
+    map: &mut SourceMap,
+    owners: &mut Vec<usize>,
+    snapshot: &Snapshot,
+    from: usize,
+    importer: &Importer<'_>,
+    import: &ImportDecl,
+) -> Result<usize, Box<Diagnostic>> {
+    match snapshot.target(from, &import.path) {
+        Some(target) if target < map.files.len() => Ok(target),
+        Some(target) if target == map.files.len() => {
+            map.files.push(snapshot.files[target].clone());
+            owners.push(0);
+            Ok(target)
+        }
+        _ => Err(Box::new(Diagnostic::new(
+            importer.file,
+            importer.text,
+            ErrorId::ImportError,
+            import.span,
+            format!(
+                "cannot import `{}`: it is not among the files that were loaded when the program was checked",
+                import.path
+            ),
+            Some("Check the program again from its files.".into()),
+        ))),
+    }
 }
 
 /// The file that contains an `import`.
@@ -456,7 +553,8 @@ pub fn find_package(path: &str, imports: &Imports) -> Option<Result<Graph, Vec<D
                 .is_file()
                 .then(|| Graph::load(&manifest, package::MANIFEST, Some(root)))
         }
-        Imports::Denied => None,
+        // What the package allowed was settled when the snapshot was made.
+        Imports::Snapshot(_) | Imports::Denied => None,
     }
 }
 

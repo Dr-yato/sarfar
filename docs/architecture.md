@@ -7,24 +7,26 @@
 ├── .gitattributes             every text file checked out with LF line ends, on Windows too (v0.55)
 ├── .github/workflows/ci.yml   continuous integration: each job runs a step of scripts/ci.sh (v0.48)
 ├── Cargo.toml                 workspace
-├── bench                      benchmark programs: <name>.sfr, rust/<name>.rs, suite.json (sizes and checksums), results/ (v0.49)
+├── bench                      benchmark programs: <name>.sfr, rust/<name>.rs, suite.json (sizes and checksums), results/ (v0.49), serve/load.py (`sarfar serve` under load, v0.85)
 ├── crates
 │   ├── sarfar                 CLI binary `sarfar`
 │   │   ├── src/main.rs
 │   │   ├── src/lsp.rs         `sarfar lsp`, the language server
 │   │   ├── src/mcp.rs         `sarfar mcp`, the Model Context Protocol server (v0.44)
+│   │   ├── src/serve.rs       `sarfar serve` (v0.85): the server, its connections, places for calls, and workers kept ready; serve/config.rs (its command line), serve/worker.rs (the workers that check the program and make a call), serve/openapi.rs
+│   │   ├── src/http.rs        reading one HTTP/1.1 request, strictly and within limits, and writing one answer (v0.85)
 │   │   ├── src/uri.rs         `file://` URIs to paths and back, for Unix and Windows (v0.55)
 │   │   ├── src/strict.rs      the strict first reading of an MCP request: a key written twice refused, the text of `arguments` kept (v0.78)
 │   │   ├── src/hard.rs        hard limits and the worker process (v0.80): the limits and how `--strict` derives them, the supervisor that starts a worker, passes its output on within a cap, and watches the clock, every end of a worker as an exit code or `SFR-E0112` / `SFR-E0113`, and the `aborted` record of an audit log
 │   │   ├── src/os.rs          what a worker asks of the operating system, and the only `unsafe` code of the CLI (v0.80): `setrlimit`, `alarm`, `prctl` declared by hand, and the allocator that counts a worker's heap
 │   │   ├── src/scan.rs        finding a request's `id` and a tool's name in a line of JSON without building it, for the answer to a request whose worker was stopped (v0.80)
-│   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs, tests/hard.rs, tests/hard_mcp.rs, tests/hard_lsp.rs (v0.80: each limit hit by a real program)
+│   │   └── tests/cli.rs, tests/lsp.rs, tests/mcp.rs, tests/hard.rs, tests/hard_mcp.rs, tests/hard_lsp.rs (v0.80: each limit hit by a real program), tests/serve.rs (v0.85: a real server and clients over plain sockets)
 │   ├── sarfar-bench           `cargo run --release -p sarfar-bench`, the benchmark runner (v0.49); tests/runner.rs, tests/smoke.rs
 │   └── sarfarc                compiler library `sarfarc`
 │       ├── src
 │       │   ├── lib.rs         pipeline: load files → lex → parse → types → moves → interpret (or run the tests)
 │       │   ├── testing.rs     the `sarfar test` report, and test runs over a directory (v0.40)
-│       │   ├── sources.rs     imports: loading files and mapping errors back to them
+│       │   ├── sources.rs     imports: loading files and mapping errors back to them; a loaded program as text, to load again without its files (`Snapshot`, v0.85)
 │       │   ├── paths.rs       resolved paths, without Windows' `\\?\` prefix where the plain path names the same file (v0.55)
 │       │   ├── namespaces.rs  import aliases and `pub`: a module's items renamed before any check (v0.53); import lists and re-exports (v0.60)
 │       │   ├── capabilities.rs `@allow` declarations: the check against the code, and the grant before a run (v0.52); environment variables (v0.67)
@@ -60,6 +62,7 @@
 ├── examples                   runnable programs
 │   ├── payment_split.sfr          the README's example: a payment split with a contract
 │   ├── secrets.sfr                totals per customer with masked accounts (v0.76)
+│   ├── serving.sfr                a small billing service for `sarfar serve` (v0.85)
 │   ├── calling.sfr                rules a host calls with JSON: VAT and a payment allocation, `@entry` (v0.78)
 │   ├── audited_invoice.sfr        an invoice run with `--audit`: the worked example of docs/audit.md (v0.79)
 │   ├── json_invoice.sfr           an invoice file in, its totals and the VAT of each rate out, both JSON (v0.77); data/invoice.json and data/invoice-wrong.json are its documents

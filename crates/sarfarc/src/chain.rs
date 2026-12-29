@@ -82,7 +82,7 @@ impl AuditKey {
     /// The key `bytes`, which the host read from `file`.
     pub fn of(bytes: &[u8], file: &Path) -> Result<AuditKey, String> {
         // Withheld whatever its length: it was meant as a key.
-        crate::paths::withhold(file);
+        crate::paths::withhold(file, crate::paths::Withheld::Key);
         if bytes.len() < MIN_KEY {
             return Err(format!(
                 "it holds {} bytes, and a key has at least {MIN_KEY}",
@@ -95,7 +95,7 @@ impl AuditKey {
             ));
         }
         let shared: Arc<[u8]> = bytes.into();
-        crate::paths::withhold_bytes(&shared);
+        crate::paths::withhold_bytes(&shared, crate::paths::Withheld::Key);
         let mut block = [0u8; 64];
         if bytes.len() > 64 {
             let mut hash = Sha256::new();
