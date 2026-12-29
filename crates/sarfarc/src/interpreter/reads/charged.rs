@@ -308,7 +308,8 @@ impl<'a> Vm<'a> {
                 bill.steps += weight(&result);
             }
             if self.budget.on {
-                bill.bytes += extra(&result);
+                // `to_string` asks for a place of its own, too.
+                bill.bytes += VALUE_BYTES + extra(&result);
             }
             if !self.may(bill) {
                 return None;

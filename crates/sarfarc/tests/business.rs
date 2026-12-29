@@ -1197,3 +1197,29 @@ fn very_many_matches_and_functions() {
     let took = begun.elapsed();
     assert!(took < Duration::from_secs(60), "{took:?}");
 }
+
+/// `to_string` of an operand asks for a place of the text while its argument's
+/// place is still there: no run needs less memory than in v0.91.
+#[test]
+fn a_text_made_near_the_memory_limit() {
+    let src = r#"const C0: (int, string) := (3 * 4 + 1, "const")
+struct S0 {
+    kind: (int, int)
+}
+impl S0 {
+    change(self: &mut S0, long_name_13: money) -> string {
+        return to_string((if self.kind.0 <= 12 { 12.345d } else { 2.5d }))
+    }
+}
+main {
+    mut i := S0(kind: (3, 7))
+    echo(i.change((money(1d, "EUR") * 3)))
+}
+"#;
+    let least = 3401;
+    for limit in least - 80..least {
+        let report = run(src, None, Some(limit), false);
+        assert_eq!(place(&report).0, "SFR-E0109", "limit {limit}");
+    }
+    assert_eq!(run(src, None, Some(least), false).stdout, "12.345\n");
+}
