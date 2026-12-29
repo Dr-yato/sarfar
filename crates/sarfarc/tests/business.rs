@@ -1355,3 +1355,33 @@ main {
     prints(&src, "80202 400\n", (14_847, 14_921));
     under_memory_limits(&src, 6007, &[(5220, 1604), (5267, 2492), (5282, 2714)]);
 }
+
+/// A struct gets the text that a variable had before the call in its next field
+/// changed it: the copy was put off, and no call that takes a frame may pass it.
+#[test]
+fn a_text_that_a_call_in_the_next_field_changes() {
+    let src = r#"struct Noted {
+    text: string,
+    size: int
+}
+longer(text: &mut string) -> int {
+    text = text + "ab"
+    return len(text)
+}
+main {
+    mut text := "x"
+    mut seen := 0
+    for i in 0..90 {
+        noted := Noted(text: text, size: longer(&mut text))
+        if len(noted.text) + 2 == noted.size {
+            seen = seen + 1
+        }
+        if noted.size > 40 {
+            text = ""
+        }
+    }
+    echo("{seen} {text}")
+}
+"#;
+    prints(src, "90 ababababababab\n", (3461, 3461));
+}
