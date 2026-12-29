@@ -26,7 +26,9 @@ fn value(text: &str) -> String {
         "formatted twice"
     );
     assert!(
-        !formatted.lines().any(|l| l.trim().is_empty() && !l.is_empty()),
+        !formatted
+            .lines()
+            .any(|l| l.trim().is_empty() && !l.is_empty()),
         "spaces on an empty line:\n{formatted}"
     );
     first

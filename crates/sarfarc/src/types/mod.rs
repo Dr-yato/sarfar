@@ -2039,6 +2039,10 @@ impl Checker {
         if contracts::hidden_name(name).is_some() {
             return self.undefined(name, span);
         }
+        // The names are not compared for an error that is not told.
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+            return;
+        }
         let fix = match name {
             "println" | "printf" | "puts" => "Write `echo(value)`, which ends the line, or `print(text)`, which does not.".to_string(),
             "format" | "sprintf" | "fmt" => "Write the values into the text, `\"{name}: {amount}\"`; `pad_start`, `to_fixed`, and `group_digits` give them a form.".to_string(),

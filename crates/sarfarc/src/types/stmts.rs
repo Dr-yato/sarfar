@@ -16,37 +16,43 @@ impl Checker {
     /// nothing at all, such as the second line of `x := a` and `- b`, or a
     /// `Result` whose `Err` would be lost without a sound.
     fn unused_value(&mut self, expr: &Expr, ty: &Type) {
-        if ty.contains_error() || crate::prelude::in_prelude(expr.span().start.line) {
+        let called = matches!(
+            expr,
+            Expr::Call { .. }
+                | Expr::Apply { .. }
+                | Expr::Try { .. }
+                | Expr::If { .. }
+                | Expr::Match { .. }
+        );
+        let dropped = matches!(ty, Type::Enum(name, _) if name == "Result");
+        if (called && !dropped)
+            || matches!(expr, Expr::Error { .. })
+            || ty.contains_error()
+            || crate::prelude::in_prelude(expr.span().start.line)
+            || self.diagnostics.len() >= MAX_DIAGNOSTICS
+        {
             return;
         }
-        let text = expr_text(expr);
-        let short = crate::db::shown(text.lines().next().unwrap_or_default(), 60);
-        let (message, fix) = match expr {
-            Expr::Call { .. }
-            | Expr::Apply { .. }
-            | Expr::Try { .. }
-            | Expr::If { .. }
-            | Expr::Match { .. } => {
-                if !matches!(ty, Type::Enum(name, _) if name == "Result") {
-                    return;
-                }
-                (
-                    format!("`{short}` returns a `Result`, and nothing looks at it: an `Err` would be lost"),
-                    "Pass the error on with `?` after the call, or `match` on the `Result`. Where an `Err` does not matter, say so: bind it to a name, `ignored := ...`.".to_string(),
-                )
-            }
-            Expr::Error { .. } => return,
-            _ => {
-                let fix = match expr {
-                    Expr::Unary { op: UnaryOp::Neg, .. } => "If it belongs to the line before, put the whole expression in `(...)`, inside which it can go over several lines: `total := (net` and in the next line `- discount)`. If not, bind the value to a name or remove the line.".to_string(),
-                    Expr::Binary { op: BinOp::Eq, left, right, .. } => format!("`==` compares. To give `{0}` a new value write `{0} = {1}`; to check that the two are equal, `assert_eq({0}, {1})`.", expr_text(left), expr_text(right)),
-                    _ => format!("Use it, or remove the line. A function gives back what `return` says: `return {short}`."),
-                };
-                (
-                    format!("nothing uses the value of `{short}`, so this statement does nothing"),
-                    fix,
-                )
-            }
+        let text = |expr: &Expr| {
+            let text = expr_text(expr);
+            crate::db::shown(text.lines().next().unwrap_or_default(), 60)
+        };
+        let short = text(expr);
+        let (message, fix) = if called {
+            (
+                format!("`{short}` returns a `Result`, and nothing looks at it: an `Err` would be lost"),
+                "Pass the error on with `?` after the call, or `match` on the `Result`. Where an `Err` does not matter, say so: bind it to a name, `ignored := ...`.".to_string(),
+            )
+        } else {
+            let fix = match expr {
+                Expr::Unary { op: UnaryOp::Neg, .. } => "If it belongs to the line before, put the whole expression in `(...)`, inside which it can go over several lines: `total := (net` and in the next line `- discount)`. If not, bind the value to a name or remove the line.".to_string(),
+                Expr::Binary { op: BinOp::Eq, left, right, .. } => format!("`==` compares. To give `{0}` a new value write `{0} = {1}`; to check that the two are equal, `assert_eq({0}, {1})`.", text(left), text(right)),
+                _ => format!("Use it, or remove the line. A function gives back what `return` says: `return {short}`."),
+            };
+            (
+                format!("nothing uses the value of `{short}`, so this statement does nothing"),
+                fix,
+            )
         };
         self.emit(
             ErrorId::UnusedValue,

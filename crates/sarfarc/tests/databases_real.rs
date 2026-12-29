@@ -1344,7 +1344,7 @@ steps() {
     let mut tested = real.database("test_test", &setup);
     tested.databases.granted[0].writes = true;
     let source = writes(&format!(
-        "{steps}\ntest \"one\" {{\n    steps()\n}}\n\ntest \"two\" {{\n    steps()\n    parent(50, \"z\")\n    panic(\"stop\")\n}}\n\ntest \"three\" {{\n    steps()\n}}\n"
+        "{steps}\ntest \"one\" {{\n    steps()\n}}\n\ntest \"two\" {{\n    steps()\n    kept := parent(50, \"z\")\n    panic(\"stop\")\n}}\n\ntest \"three\" {{\n    steps()\n}}\n"
     ));
     let report = test_source_with("t.sfr", &source, &tested, None);
     let ended: Vec<bool> = report.tests.iter().map(|t| t.ok).collect();

@@ -97,6 +97,11 @@ fn what_the_checker_refuses() {
             "written out",
         ),
         (
+            "db_execute(\"shop\", \"delete from t\" + \" where a = 1\" + \"\")",
+            "SFR-E0124",
+            "several with `+`",
+        ),
+        (
             "db_execute(\"shop\", \"delete from t where a = \" + s)",
             "SFR-E0124",
             "written out",
