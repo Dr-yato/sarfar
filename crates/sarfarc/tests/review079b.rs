@@ -361,7 +361,11 @@ fn a_long_string_literal_costs_steps_for_its_bytes() {
         200_000,
         1_200_000,
     );
-    same_cost("a 1 MiB literal", short, long, 8.0);
+    // A step of the short one is a turn in registers since v0.89, and one of
+    // the long one the copy of 1 KiB into memory that the system hands out
+    // anew each time, which took 510 ns on a slow Windows machine beside 52.
+    // Without the charge a step of it would take a hundred times as long.
+    same_cost("a 1 MiB literal", short, long, 30.0);
     // Deterministically: each run of the literal costs a step per 1,024
     // bytes.
     let once = |len: usize| {
