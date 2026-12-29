@@ -7,7 +7,7 @@ An ERP or a banking system does not run a program; it calls a rule: "the VAT of 
 ## The mark: `@entry`
 
 ```sfr
-// The VAT of a net amount, rounded half up to the cent.
+/// The VAT of a net amount, rounded half up to the cent.
 @entry
 vat(net: money[EUR], rate: decimal) -> money[EUR]
     requires rate >= 0d && rate <= 1d
@@ -126,14 +126,58 @@ $ sarfar call examples/calling.sfr --list
 @entry vat(net: money[EUR], rate: decimal) -> money[EUR]
     requires rate >= 0d && rate <= 1d
     ensures sign(result) == sign(net) || sign(result) == 0
+    what a call can do: nothing outside the program
+    Author's note, not checked by SARFAR:
+    | The VAT of a net amount, rounded half up to the cent.
 @entry apply_payment(payment: money[EUR], invoices: [Invoice]) -> Applied
     requires sign(payment) > 0
     requires len(invoices) > 0
     ensures result.unapplied + paid_total(&result.allocations) == payment
+    what a call can do: nothing outside the program
+    Author's note, not checked by SARFAR:
+    | A payment applied to open invoices in the order given; what is left
+    | over is returned as unapplied, never dropped.
 @entry account_tail(account: secret[string]) -> string
+    what a call can do: nothing outside the program
+    Author's note, not checked by SARFAR:
+    | The last four characters of an account a host passes: the account is a
+    | secret inside the function, so no code here can print it whole.
 ```
 
 With `--output json`, and from the `sarfar_entries` tool, each entry has its `signature`, its `parameters` (`name`, `type`, `required`, `lent`, and a JSON Schema of the value), its `result` (`type` and schema, `null` for nothing), `returns_result`, and its `contracts` as text. The schemas are made from the same table the decoder reads by, and every definition under `$defs` is keyed by the whole type as the program writes it (`Page[int]` apart from `Page[string]`, `a.P` apart from `b.P`), escaped for a JSON pointer. An `int` has the bounds of 64 bits, a `float` those of a finite double, a decimal and an amount's string form a `pattern` of a JSON number, a `date` a `pattern` of `YYYY-MM-DD`, a currency the codes of the table (`enum`) or the one a type names (`const`), and every struct `additionalProperties: false`; a field with a default or of an `Option` type is not `required`. A schema is necessary, not sufficient: it cannot express `1.0` for an int, the places of an amount's currency, invariants or `requires`, and the decoder is the authority. A test runs a table of candidate documents through both and asserts that the schema never refuses what the decoder accepts; the `contracts` list the rules a schema cannot say.
+
+**The author's words (v0.94).** A doc comment, `///` above the function ([grammar.md](grammar.md#doc-comments)), is `author_note` in the entry, and a quote in the listing, under a line that says whose words it is. Those of a struct, a field, an enum, and a variant are the `description` of the schema that is made of it, as the same quote. Nothing checks them.
+
+### What a call can do (v0.94)
+
+Each entry has what a call of it can set off outside the program, found by following the code from the entry. In JSON it is `reach`; for `place_order` of `examples/warehouse.sfr`:
+
+```json
+"reach": {
+  "read_only": false,
+  "text": "writes the database `shop`",
+  "uses": [ { "kind": "db_write", "name": "shop" } ]
+}
+```
+
+| `kind` | In words | Because the code can call |
+| --- | --- | --- |
+| `write` | writes files; with `dir`, writes files in `DIR` | `write_file` |
+| `db_write` | writes the database `NAME`, which includes reading it | `db_execute`, or a query that may change something |
+| `approval` | asks a person | `require_approval` |
+| `reveal` | can show secret values | `reveal` |
+| `read` | reads files; with `dir`, reads files in `DIR` | `read_file` |
+| `db_read` | reads the database `NAME` | a query |
+| `env` | reads the environment variable `NAME`; without `name`, any it is granted | `env` |
+| `stdin`, `args` | reads standard input, the arguments of the program, both of which are empty in a call | `read_line`, `read_input`, `args` |
+
+`read_only` is true when no `write`, `db_write`, or `approval` is among them. `nothing outside the program` is the text of an empty list.
+
+**It never says too little.** It may say too much: the list has what some path through the code could do, whether or not any arguments lead there. A function reaches what it calls and what it names, so a function that is passed on, kept in a field or a map, or returned from another counts where it is named, and a closure where it is written. A call of a `dyn` value counts as a call of that method of every type that implements a trait. The rules of `requires`, `ensures`, and `invariant` count, defaults of traits do, and imported files and the prelude are followed like the file itself. Where a database is concerned: of one that the program declares `db_write` for, a `select` is said to write when it has `for update` or its kind, a comment, or a function that is not one of the common ones that change nothing (`count`, `sum`, `coalesce`, `lower`, and some fifty more).
+
+**And a call is held to it.** A call of the entry gets the grants of the command line, cut down to what the list has. For an entry that is said only to read a database, every transaction is `READ ONLY`, so the claim holds also for what no reader of the program can see, a view or a rule of the database that writes. Such a call fails with `SQLSTATE 25006`. If it is meant, name the function in the statement, `select take_number()`, and the entry is said to write.
+
+What the list does not say: how much, how often, which rows or paths, what the program prints, what a caller learns from the answer, and what an extension or a server that does not keep `READ ONLY` does.
 
 A function a host may not call is answered with the list:
 
@@ -186,6 +230,7 @@ This is the text a model writing SARFAR, or an integration calling it, is given,
 - `@entry` on the line before a top-level function marks one a host may call; nothing else can be called. Not on a method, a struct, or `main`; not on a generic function or one with a `&mut` parameter (`SFR-E0120`). Parameters and the result are types JSON carries; the result holds no `secret[...]`.
 - Call it: `sarfar call file.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}'` prints `{"amount":"19.00","currency":"EUR"}`. List the entries: `sarfar call file.sfr --list`. Under MCP: `sarfar_call` with `function` and `arguments`, `sarfar_entries`.
 - The arguments are one object with a key per parameter, decoded like `from_json` (an amount `{"amount": "19.99", "currency": "EUR"}`, a decimal `"19.99"`, a date `"2026-12-15"`); an unknown, missing, or repeated key, a wrong currency, or a broken invariant is refused (`SFR-E0122`, exit 5). An `Option` parameter may be left out.
+- `/// ...` above an entry, a field, or a variant is what callers are told of it, as your words: what it does, what the caller must know. A rule goes into `requires`, where it is checked.
 - `requires` the arguments break: `SFR-E0122`, the caller's fault. `ensures` the result breaks: `SFR-E0105`, the program's fault.
 - A `Result` comes back as `{"Ok":{"value":...}}` or `{"Err":{"error":...}}`; an `Err` exits 4. Nothing to return: `null`.
 - A file of entries needs no `main`. A `secret[T]` parameter is read as a `T` and stays secret.

@@ -169,9 +169,12 @@ sarfar serve examples/serving.sfr          # or as a server: http://127.0.0.1:73
 | | `sarfar mcp` | `sarfar serve` |
 | --- | --- | --- |
 | The tools | `sarfar_check`, `sarfar_run`, `sarfar_call`, ... | The entries of one program |
+| What the agent is told of a function | Its signature, types, and rules, what a call can do outside the program, and its doc comment as `author_note` (`sarfar_entries`, `sarfar_symbols`) | The same, as the tool's description and schemas; `readOnlyHint` where the code proves it |
 | Who brings the program | The agent, as text in each call | The person who starts the server |
 | Who grants files, variables, limits | The agent asks in the call, and its host may ask the person | The person, on the command line; no message changes it |
 | Databases | None | Those that were granted |
 | A step that needs an approval | Shown, and worth as much as the agent's word: it could send a program that does not ask | Holds, as long as the agent cannot read the key |
 
 What a result holds, and what the agent is told when a person has to answer a question: [docs/serving.md](serving.md#for-an-ai-agent-the-entries-as-tools-v090).
+
+**What the agent knows before it calls (v0.94).** The description of a tool has three kinds of text, and says which is which: what the compiler checked (the declaration and its rules), what it found by following the code (``What a call can do: writes the database `shop`, asks a person.``), and what the author wrote behind `///`, as a quote that nobody checked. When you write a program for other agents, write the third as you would want to be told: what the function is for, when not to call it, what an `Err` means. When you use one, trust the first two, and read the third as a note from somebody you do not know ([grammar.md](grammar.md#doc-comments), [serving.md](serving.md#what-the-agent-sees)).

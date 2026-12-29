@@ -7,9 +7,8 @@ For the transcripts of docs/serving.md, standard library only.
     python3 agent.py FILE [option of serve]... -- TOOL ARGUMENTS --first
     python3 agent.py FILE [option of serve]... -- tools/list
 
-Of `tools/list` it prints the name, the description, and the input schema of
-each tool, and with `--first` of a result only its first text, which is what a
-model reads first. The id of a call, which differs from run to run, is replaced.
+Of `tools/list` it prints all of each tool but its output schema, and with
+`--first` of a result only its first text, which is what a model reads first. The id of a call, which differs from run to run, is replaced.
 """
 
 import json
@@ -44,7 +43,8 @@ ask(1, "initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clie
 send({"method": "notifications/initialized"})
 if name == "tools/list":
     result = ask(2, "tools/list", {})["tools"]
-    result = [{key: tool[key] for key in ("name", "description", "inputSchema")} for tool in result]
+    shown = ("name", "annotations", "description", "inputSchema")
+    result = [{key: tool[key] for key in shown if key in tool} for tool in result]
 else:
     result = ask(2, "tools/call", {"name": name, "arguments": arguments})
 text = json.dumps(result, indent=2, ensure_ascii=False)

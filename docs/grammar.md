@@ -56,7 +56,7 @@ A block opened inside such a group, which only an `if` or `match` used as a valu
 
 A break between a binary operator and its operand is not a continuation. Put the operator's operands on the same line, or wrap the expression in parentheses.
 
-`//` comments run to the end of the line and do not consume the newline.
+`//` comments run to the end of the line and do not consume the newline. One that begins with exactly three slashes and stands above a declaration is its doc comment (v0.94, [below](#doc-comments)); to the grammar it is a comment like any other.
 
 A name is at most 255 bytes long (v0.79): a longer one is `SFR-E0005`. Every use of a name hashes or copies it while the program runs, so its length must not be the program's to choose.
 
@@ -1082,6 +1082,50 @@ vat(net: money[EUR], rate: decimal) -> money[EUR]
 ```
 
 `@entry` before a top-level function (on its own line, as the formatter writes it, or on the function's line, before or after `pub`) marks it as one a host may call with its arguments as one JSON object (`sarfar call`, the `sarfar_call` tool; `calling.md`). It is purely additive: a function without it is what it was. `@allow(...)` between the mark and its function is `SFR-E0120`, whose fix says to write the declaration first. `entry` stays an ordinary name everywhere else. On anything but a top-level function, on a method in an `impl`, on a generic function, on one with a `&mut` parameter, or twice, it is `SFR-E0120`; a parameter or a result whose type JSON cannot carry is `SFR-E0114`, and a result that holds a secret `SFR-E0117`. A comment after the mark, or between it and the function, is written above it. A file whose top-level functions include an entry needs no `main`.
+
+## Doc comments
+
+```sfr
+/// How a customer pays.
+enum Method {
+    /// Taken from the account on the due date.
+    Debit,
+    Transfer
+}
+
+struct Payment {
+    /// The number the vendor wrote on the invoice.
+    invoice: string,
+    amount: money[EUR]
+}
+
+/// Pays a vendor once. An `invoice` that is paid already is an `Err`.
+@entry
+pay(payment: Payment, how: Method) -> Result[int, string] {
+    return Result.Err(error: "not yet")
+}
+```
+
+Since v0.94 a `///` line above a declaration is the author's text about it. It is told to whoever uses the declaration without opening the file: an agent that is offered the entry as a tool (`serving.md`), a client that reads the OpenAPI document, a host that lists the entries (`calling.md`), an editor (`editors.md`), and a reviewer (`audit.md`).
+
+**What is one.** A comment of exactly three slashes, on a line of its own, in the unbroken block of comment lines directly above a function, a method of a trait or an `impl`, a trait, a struct, a field, an enum, a variant, or a constant. `////` is an ordinary comment, so a line of slashes stays a line. An empty line ends the block. `//` lines may stand in the block, and are notes for the readers of the source that nobody else is told. For an entry the block may stand above `@entry` or between it and the function, and both are its text. The text is what follows the slashes and one space; `///` alone is an empty line, which begins a paragraph.
+
+**What is not.** Anywhere else, behind code, above an empty line, above `main`, a `test`, an `impl`, an `import`, `@allow`, a clause, a statement, a parameter, or a field of a variant, `///` is the ordinary comment it was before v0.94. It is no error, since programs exist that have one. `sarfar check` warns of it (`SFR-E0145`: nobody is told this text), without a change of the exit code, and `sarfar fmt` writes it as `//`. After formatting, every `///` is told.
+
+**What it means.** Nothing: a program with and without its doc comments is checked and run the same. A rule that has to hold is a `requires`, an `ensures`, or an `invariant`, which is told too and is checked.
+
+**How it is told.** As the author's words, which nothing checks. Text and Markdown (a description, a hover) have it as a quote, under a line that is SARFAR's:
+
+```text
+Author's note, not checked by SARFAR:
+> Pays a vendor once. An `invoice` that is paid already is an `Err`.
+```
+
+Every line of it begins with `> `, so none passes for the server's words, a contract, or the line that says what a call can do. In JSON it is a field of its own, `author_note`, without the heading. Of Markdown only code in single backticks works; a link, an image, and an HTML tag are shown as the characters they are written with. A character that a reader does not see, or that turns the direction of a line, is told as its number, `\u{202e}`, with a warning. At most 2,000 characters are told, and of a longer text its beginning, which the heading then says, with a warning: a tool's description is read by a model in every conversation that has the tool.
+
+A name in backticks that the program does not have is not checked. The files of this repository have 2,243 names in backticks in comments above functions; 7 of them are not in their file, and all 7 are right.
+
+`sarfar fmt` keeps a doc comment where it is and writes one space after the slashes; it does not break or join its lines.
 
 ## Nesting limit
 

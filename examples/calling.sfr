@@ -24,7 +24,7 @@ struct Applied {
     unapplied: money[EUR]
 }
 
-// The VAT of a net amount, rounded half up to the cent.
+/// The VAT of a net amount, rounded half up to the cent.
 @entry
 vat(net: money[EUR], rate: decimal) -> money[EUR]
     requires rate >= 0d && rate <= 1d
@@ -33,8 +33,8 @@ vat(net: money[EUR], rate: decimal) -> money[EUR]
     return mul(net, rate, Rounding.HalfUp)
 }
 
-// A payment applied to open invoices in the order given; what is left
-// over is returned as unapplied, never dropped.
+/// A payment applied to open invoices in the order given; what is left
+/// over is returned as unapplied, never dropped.
 @entry
 apply_payment(payment: money[EUR], invoices: [Invoice]) -> Applied
     requires sign(payment) > 0
@@ -61,8 +61,8 @@ paid_total(allocations: &[Allocation]) -> money[EUR] {
     return total
 }
 
-// The last four characters of an account a host passes: the account is a
-// secret inside the function, so no code here can print it whole.
+/// The last four characters of an account a host passes: the account is a
+/// secret inside the function, so no code here can print it whole.
 @entry
 account_tail(account: secret[string]) -> string {
     return mask(account, 4)

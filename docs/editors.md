@@ -11,6 +11,7 @@ What it does:
 | Format document (the same output as `sarfar fmt`) | `textDocument/formatting` |
 | The type of the expression under the cursor, of a name a pattern binds, such as `age` in `for (name, age) in &people`, of a loop's names, such as `&mut decimal` for `price` and `string` for `name` in `for name, price in &mut prices` (v0.51), or of a closure parameter, including types a closure leaves out (v0.45). On a closure's `fn`, its parameter list, or its braces, the closure's own type, also when it spans several lines (v0.47). Of a method named as a value, `Point.norm`, its own function type, `fn(&Point) -> int` (v0.50). A trait object shows as written, `dyn Shape` or `&dyn Shape` (v0.56), and a value converted to one shows its own type where it is written | `textDocument/hover` |
 | What an `@allow(...)` declaration lets the file do, and the flag a run needs for it (v0.52; `@allow(env...)` since v0.67) | `textDocument/hover` |
+| The doc comment of the function, type, field, variant, or constant under the cursor, below its type or signature, as a quote of the author (v0.94, [grammar.md](grammar.md#doc-comments)) | `textDocument/hover` |
 | Go to the declaration of the name under the cursor, also in an imported file (v0.39) | `textDocument/definition` |
 | Complete names, and fields and methods after `.` (v0.39), also in a call opened on an earlier line (v0.57) | `textDocument/completion` |
 | An outline of the file: types with their fields, variants, and methods, functions, constants, `main`, and tests (v0.39); each with its signature, and import aliases with the items they reach (v0.57) | `textDocument/documentSymbol` |
@@ -77,6 +78,8 @@ Definition and completion read the program with its imports and run the type che
 
 completes the fields and methods of `p`. What is closed is every bracket opened after the last `{` that an earlier line opens and leaves open, which is a block the rest of the file closes; so a closure opened on the cursor's line, `map(xs, fn(x) { x.`, is closed with `})`, as before. The rest of the cursor's line is left out of the copy, and the lines after it are kept, so another line that does not parse still stops completion. Document symbols need only the open file to parse. When it does not, the server answers with nothing rather than a guess. Since v0.64 a file parses when the parser read it whole, even if it reported a mistake in it that is not a syntax error, such as an open range used as a value (`r := 1..`, `SFR-E0082`): the outline and workspace symbols list its declarations, while the diagnostic shows as usual. Only a syntax error (`SFR-E0005`), code nested too deeply (`SFR-E0046`), or a lexer error leaves a file out.
 
+**Doc comments** (v0.94). Hover on a name shows the text that stands behind `///` above its declaration, in this file or an imported one, under `Author's note, not checked by SARFAR:`; completion items and signatures have the same text as their `documentation`, and the symbols of `sarfar_symbols` have it as `author_note`. A `///` that documents nothing, a text of more than 2,000 characters, and a character that a reader does not see are shown as warnings (`SFR-E0145`, severity 2). What an entry can do outside the program is not shown in the editor; `sarfar call FILE --list` says it.
+
 ## Symbols and signature help (v0.57)
 
 **Signatures.** Every document symbol, and every symbol `sarfar_symbols` returns under `sarfar mcp`, carries the head of its declaration as SARFAR writes it, without the body:
@@ -113,7 +116,7 @@ Each file is read once, by its resolved path: an open file's text wins over the 
 - struct and variant literals (`Point(x: int, y: int)`, `Shape.Rect(w: int, h: int)`), whose active parameter is the field being written, since fields are named and may come in any order;
 - any other callee of a function type, such as a closure in a local, shown with its parameter types (`f(int, string) -> bool`).
 
-The active parameter is past the last one when the call has more arguments than the callee takes. SARFAR has no doc comments (a `//` comment is not attached to a declaration, see `grammar.md`), so signatures come without documentation. The library calls are `sarfarc::signature_help_at` and `signature_help_at_open`, whose `label` and `parameters` are the active signature's, with every one in `signatures` and its index in `active_signature` (v0.63).
+The active parameter is past the last one when the call has more arguments than the callee takes. Since v0.94 a signature has the doc comment of what is called as its `documentation`; its parameters have none. The library calls are `sarfarc::signature_help_at` and `signature_help_at_open`, whose `label` and `parameters` are the active signature's, with every one in `signatures` and its index in `active_signature` (v0.63).
 
 ## References and rename (v0.43)
 

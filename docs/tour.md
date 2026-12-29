@@ -5429,18 +5429,29 @@ error[SFR-E0122]: the arguments of `account_tail` are refused: $.account: expect
    = docs: docs/diagnostics.md#sfr-e0122
 ```
 
-`--list` (and the tool `sarfar_entries`, with JSON Schemas) says what may be called, under which rules:
+`--list` (and the tool `sarfar_entries`, with JSON Schemas) says what may be called, under which rules, what a call can do outside the program, and (v0.94) what its author says of it in the `///` lines above it:
 
 ```console
 $ sarfar call examples/calling.sfr --list
 @entry vat(net: money[EUR], rate: decimal) -> money[EUR]
     requires rate >= 0d && rate <= 1d
     ensures sign(result) == sign(net) || sign(result) == 0
+    what a call can do: nothing outside the program
+    Author's note, not checked by SARFAR:
+    | The VAT of a net amount, rounded half up to the cent.
 @entry apply_payment(payment: money[EUR], invoices: [Invoice]) -> Applied
     requires sign(payment) > 0
     requires len(invoices) > 0
     ensures result.unapplied + paid_total(&result.allocations) == payment
+    what a call can do: nothing outside the program
+    Author's note, not checked by SARFAR:
+    | A payment applied to open invoices in the order given; what is left
+    | over is returned as unapplied, never dropped.
 @entry account_tail(account: secret[string]) -> string
+    what a call can do: nothing outside the program
+    Author's note, not checked by SARFAR:
+    | The last four characters of an account a host passes: the account is a
+    | secret inside the function, so no code here can print it whole.
 ```
 
 A function returning `Result` gives `{"Ok":{"value":...}}` or `{"Err":{"error":...}}`, and an `Err` exits with 4. The contract between a host and a file, the status of each outcome, and what is and is not guaranteed are in [docs/calling.md](calling.md).
@@ -5571,8 +5582,8 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-audit seal: 565a4fcc2b4224d4473762f26635987f6d774731720d472ee74096e0b4248967
-{"record":"header","seq":1,"sarfar":"0.91.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"648d8c57506fbc49d1d9176bc1a1a6276c27be4924fcfecc6fb82051318b5242"}
+audit seal: 4ea97f3806b0f2ff7b9f5876b644121bdeea816e4cb9a63e1a3beef0b5063d6a
+{"record":"header","seq":1,"sarfar":"0.91.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2072,"sha256":"4e11d7277d4e38f1447e146e94ff6958968697ae33d675219694940b1d41b8ab"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"851d731b78b6cc314eaed04ef3b91e9203bb5e459986bcb1cb25a280146d6664"}
 ```
 
 The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).
@@ -5838,6 +5849,11 @@ $ python3 request.py examples/serving.sfr GET /openapi.json | tail -n +2 | pytho
 `ensures len(result) == count`
 
 `ensures sum(result) == total`
+
+What a call can do: nothing outside the program.
+
+Author's note, not checked by SARFAR:
+> An amount in monthly parts that add up to it, to the cent.
 ```
 
 **What a client cannot do.** Call a function without the mark, or learn that there is one. Change a limit or a grant: both are the server's flags. Stop the server or see another call: each call runs in a worker process of its own under hard limits. Get code served that nobody checked: the program is loaded once, when the server starts, and a file that changes later is served by the next server.

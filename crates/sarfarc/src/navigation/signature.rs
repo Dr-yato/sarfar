@@ -19,8 +19,8 @@
 //! the first is active; then the form of that type is active, with its
 //! types (`len(xs: [int]) -> int`).
 //!
-//! SARFAR has no doc comments (`//` comments are not attached to
-//! declarations), so a signature comes without documentation.
+//! With a signature comes the doc comment of what is called, its author's
+//! words as a quote (v0.94).
 
 use serde::Serialize;
 

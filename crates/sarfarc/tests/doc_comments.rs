@@ -250,6 +250,7 @@ fn the_text_is_what_stands_directly_above() {
         ("//// a\n", None),
         ("///\n", None),
         ("/// a\npub ", Some("a")),
+        ("/// a\npub @entry ", Some("a")),
         ("    /// a\n", Some("a")),
         ("/// a\r\n", Some("a")),
         ("/// `f` ends a line \\\n", Some("`f` ends a line \\")),

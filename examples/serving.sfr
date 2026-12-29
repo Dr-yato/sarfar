@@ -22,7 +22,7 @@ struct Quote {
     invariant net + vat == total
 }
 
-// The price of a seat for a month.
+/// The price of a seat for a month.
 seat_price(plan: Plan) -> money[EUR] {
     match plan {
         Starter {
@@ -37,8 +37,8 @@ seat_price(plan: Plan) -> money[EUR] {
     }
 }
 
-// What a month costs. A plan that does not fit is an answer, not a fault:
-// the client gets it as the `Err` of the result.
+/// What a month costs. A plan that does not fit is an answer, not a fault:
+/// the client gets it as the `Err` of the result.
 @entry
 quote(plan: Plan, seats: int, vat: decimal) -> Result[Quote, string]
     requires seats > 0 && seats <= 10000
@@ -52,7 +52,7 @@ quote(plan: Plan, seats: int, vat: decimal) -> Result[Quote, string]
     return Result.Ok(value: Quote(seats: seats, net: net, vat: tax, total: net + tax))
 }
 
-// An amount in monthly parts that add up to it, to the cent.
+/// An amount in monthly parts that add up to it, to the cent.
 @entry
 instalments(total: money[EUR], count: int) -> [money[EUR]]
     requires sign(total) > 0

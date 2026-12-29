@@ -30,7 +30,7 @@ $ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Team", "se
 | Request | Answer |
 | --- | --- |
 | `POST /call/NAME` | One call of the entry `NAME`. The body is the object of its arguments; the answer is the report `sarfar call --output json` prints, byte for byte. |
-| `GET /entries` | The entries with their types, JSON Schemas, and contracts, as `sarfar call FILE --list --output json` lists them. |
+| `GET /entries` | The entries with their types, JSON Schemas, contracts, their author's note, and what a call of each can do (`reach`, v0.94), as `sarfar call FILE --list --output json` lists them. |
 | `GET /openapi.json` | The same as an OpenAPI 3.1 document, which many clients, gateways, and agents can read. Its `info.version` is a hash of the program, so it changes when the program does. |
 | `POST /mcp` | The same calls for an AI agent, as tools of the Model Context Protocol (v0.90, [below](#for-an-ai-agent-the-entries-as-tools-v090)). |
 | `GET /health` | `{"ok":true}` while the server takes calls, 503 when it is ending. The only route that needs no token. |
@@ -275,7 +275,7 @@ $ python3 agent.py examples/approval.sfr -- tools/list
 [
   {
     "name": "pay",
-    "description": "`pay(payment: Payment) -> Order`\n\n`requires payment.amount > money(0d, \"EUR\")`",
+    "description": "`pay(payment: Payment) -> Order`\n\n`requires payment.amount > money(0d, \"EUR\")`\n\nWhat a call can do: asks a person.",
     "inputSchema": {
       "$defs": {
         "Payment": {
@@ -337,9 +337,36 @@ $ python3 agent.py examples/approval.sfr -- tools/list
 ```
 
 - **The name** is the entry's. A function that is not marked is not in the list, and calling it is answered like a name that nobody declared.
-- **The description** is the declaration and its contracts, as in the OpenAPI document. A comment above the function is a note to the readers of the source, and is not shown: write a rule as `requires`, where it is also checked. The declaration and each rule stand as code, and a character that a reader does not see, or that turns the direction of a line, as its number (`\u{202e}`): a text in a rule cannot go on as if the server said it, nor say to a model what the person who looks at the tool does not see. It is still the text of the program's author.
+- **The description** is the declaration, its contracts, what a call can do (v0.94, below), and the entry's doc comment, as in the OpenAPI document. The declaration and each rule stand as code, and a character that a reader does not see, or that turns the direction of a line, as its number (`\u{202e}`): a text in a rule cannot go on as if the server said it, nor say to a model what the person who looks at the tool does not see. It is still the text of the program's author.
+- **The doc comment** (v0.94, [grammar.md](grammar.md#doc-comments)) is what the author says of the function in words. It comes last, as a quote under a line of the server's, `Author's note, not checked by SARFAR:`, and the instructions of the server say what such lines are. Those of structs, fields, enums, and variants are the descriptions in the schemas. `//` is still a note to the readers of the source and is not shown. A rule belongs into `requires`, where it is checked.
 - **The schemas** are made of the declared types, as those of `GET /entries`: `inputSchema` of the parameters, `outputSchema` of the whole report with the type of the result in it.
-- **`annotations.readOnlyHint`** is there, and `true`, only where the program proves it: it declares what it uses with `@allow` and no `write` or `db_write` is among it, or the server was started with `--strict`, under which everything has to be declared; and it asks for no approval. A run is held to those declarations, so this is not a promise of the program's author. Of any other program nothing is said, and a host then takes its tools for ones that may change things. The hint is about files and databases, and one for the whole program.
+- **`annotations.readOnlyHint`** is there, and `true`, for each tool of which the code proves it (v0.94; before, there was one answer for the whole program, taken from its `@allow` declarations): nothing that a call of this entry can reach writes a file or a database or asks a person. Of the other tools nothing is said, and a host then takes them for ones that may change things.
+
+The description of `quote`, whose author's note stands in the file behind `///`, and its annotations:
+
+```console
+$ python3 agent.py examples/serving.sfr -- tools/list | python3 -c 'import json, sys; tool = json.load(sys.stdin)[0]; print(tool["description"]); print(tool["annotations"])'
+`quote(plan: Plan, seats: int, vat: decimal) -> Result[Quote, string]`
+
+`requires seats > 0 && seats <= 10000`
+
+`requires vat >= 0d && vat <= 1d`
+
+What a call can do: nothing outside the program.
+
+Author's note, not checked by SARFAR:
+> What a month costs. A plan that does not fit is an answer, not a fault:
+> the client gets it as the `Err` of the result.
+{'readOnlyHint': True}
+```
+
+### What a call can do (v0.94)
+
+The line `What a call can do: ...` and the hint are made from the program, not from what its author says: the compiler follows the code from the entry through every function, method, `dyn` value, closure, and rule that a call can reach, and lists the ways out of the program that it meets ([calling.md](calling.md#what-a-call-can-do-v094)). It may list too much, never too little.
+
+It is also enforced. A call gets the server's grants cut down to what its entry's list has: an entry that is said to read a database gets `READ ONLY` transactions, whatever the server was granted and whatever the other entries do. So a mistake in the analysis, or a view of the database that writes when it is read, is a failed call (`SQLSTATE 25006`), and not a tool that changed something behind the hint.
+
+What the hint does not cover: a text the program returns can still ask the model to do something, reading can be expensive or tell a caller what it should not know, and `call` leaves its audit log and its line in the server's log.
 
 ### What the agent gets back
 
@@ -448,7 +475,8 @@ A request that makes a call takes a few milliseconds, and nearly all of it is th
 
 - `sarfar serve file.sfr` serves the `@entry` functions of the file on http://127.0.0.1:7370. The last line of its start names the address; `--listen 127.0.0.1:0` takes a free port.
 - Call one: `POST /call/NAME`, `Content-Type: application/json`, body `{"param": value, ...}` as for `sarfar call --args`. The answer is the report of `sarfar call --output json`: read `ok`, `status`, `result`, `diagnostics`.
-- `GET /openapi.json` or `GET /entries` lists what can be called, with JSON Schemas.
+- `GET /openapi.json` or `GET /entries` lists what can be called, with JSON Schemas, what each call can do outside the program (`reach`), and the author's note.
+- Write `/// ...` above an entry and above fields whose names do not say enough: the agent that is offered the tool reads it.
 - 200: returned, also an `Err` (`"status": "returned_err"`). 400: the body is not JSON. 422: the arguments are refused; `diagnostics[0].message` says which one, and nothing ran. 404: no such entry. 401: send `Authorization: Bearer TOKEN`. 500: the program stopped, and it may have done some of its work. 503: nothing ran; send it again after `Retry-After` seconds.
 - After you change the file, start the server again: it serves the program as it was when it started.
 - For an agent that speaks MCP: `http://ADDR/mcp`, or let its host start `sarfar serve file.sfr --stdio`. Each entry is a tool; a result's `structuredContent` is the same report. After `needs_approval` show the person the question and wait: no tool can answer it.
