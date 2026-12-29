@@ -326,8 +326,11 @@ fn reading_the_last_of_many_fields_costs_what_the_first_does() {
             names.last().unwrap()
         )
     };
-    let few = ns_per_step(&program(4), &RunOptions::default(), 200_000, 1_200_000);
-    let many = ns_per_step(&program(5000), &RunOptions::default(), 200_000, 1_200_000);
+    // Reading the 5,000 long names takes about 900 ms before the first step,
+    // and the 1,000,000 steps that were timed until v0.89 take 16 ms now, so
+    // what was measured was how evenly a busy machine reads.
+    let few = ns_per_step(&program(4), &RunOptions::default(), 200_000, 20_200_000);
+    let many = ns_per_step(&program(5000), &RunOptions::default(), 200_000, 20_200_000);
     same_cost("5,000 fields", few, many, 8.0);
 }
 
