@@ -39,9 +39,9 @@ use sarfarc::lines::LineIndex;
 use sarfarc::sources::resolve;
 use sarfarc::{
     allow_at, check_source_open, completions_at_open, contracts_at, definition_at_open,
-    file_symbols_open, format_source, import_hover_at, prepare_rename_at_open, references_at,
-    rename_at, signature_help_at_open, type_at_open, workspace_symbols, CompletionKind, Diagnostic,
-    FileSymbol, Pos, Report, Span, SymbolKind,
+    file_symbols_open, format_source, import_hover_at, note_at, prepare_rename_at_open,
+    references_at, rename_at, signature_help_at_open, type_at_open, workspace_symbols,
+    CompletionKind, Diagnostic, FileSymbol, Pos, Report, Severity, Span, SymbolKind,
 };
 use serde_json::{json, Value};
 
@@ -528,7 +528,31 @@ impl Server {
         (path_to_uri(&spelled), None)
     }
 
+    /// What the name under the cursor is, and below it the author's text
+    /// about it (v0.94), marked as theirs.
     fn hover(&self, params: &Value) -> Value {
+        let mut hover = self.hover_facts(params);
+        let Some((uri, text, pos)) = self.position(params) else {
+            return hover;
+        };
+        // Nothing has one in a program without any.
+        let open = self.others(uri);
+        let path = uri_to_path(uri);
+        let Some(note) = note_at(&path, text, pos.line, pos.column, &open) else {
+            return hover;
+        };
+        if hover.is_null() {
+            hover = json!({
+                "contents": {"kind": "markdown", "value": format!("```sarfar\n{}\n```", note.head)}
+            });
+        }
+        let facts = hover["contents"]["value"].as_str().unwrap_or_default();
+        hover["contents"]["value"] = json!(format!("{facts}\n\n{}", note.text));
+        hover["range"] = Lines::new(text).range(note.span);
+        hover
+    }
+
+    fn hover_facts(&self, params: &Value) -> Value {
         let Some((uri, text, pos)) = self.position(params) else {
             return Value::Null;
         };
@@ -610,6 +634,9 @@ impl Server {
                 let mut out = json!({"label": item.label, "kind": completion_kind(item.kind)});
                 if !item.detail.is_empty() {
                     out["detail"] = json!(item.detail);
+                }
+                if let Some(note) = item.note {
+                    out["documentation"] = json!({"kind": "markdown", "value": note});
                 }
                 out
             })
@@ -705,11 +732,15 @@ impl Server {
                     .iter()
                     .map(|p| json!({"label": [units(p.start), units(p.end)]}))
                     .collect();
-                json!({
+                let mut out = json!({
                     "label": signature.label,
                     "parameters": parameters,
                     "activeParameter": help.active
-                })
+                });
+                if let Some(note) = &signature.note {
+                    out["documentation"] = json!({"kind": "markdown", "value": note});
+                }
+                out
             })
             .collect();
         json!({
@@ -953,7 +984,7 @@ fn to_lsp(diag: &Diagnostic, text: Option<&str>) -> Value {
     }
     json!({
         "range": range,
-        "severity": 1,
+        "severity": if diag.severity == Severity::Warning { 2 } else { 1 },
         "code": diag.id,
         "source": "sarfar",
         "message": message

@@ -228,7 +228,7 @@ pub fn work_load() -> i32 {
             Loaded {
                 names: service.entries.iter().map(|e| e.name.clone()).collect(),
                 openapi: format!("{openapi:#}\n"),
-                tools: tools(&service.entries, service.read_only).to_string(),
+                tools: tools(&service.entries).to_string(),
                 entries: serde_json::to_string_pretty(&EntriesReport {
                     ok: true,
                     entries: service.entries,

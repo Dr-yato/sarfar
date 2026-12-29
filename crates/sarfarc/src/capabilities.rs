@@ -160,27 +160,23 @@ impl Declared {
             })
     }
 
+    /// The directories, or for `env` the variables, that the file you run
+    /// declares of `kind` (v0.94), as written: none when it declares the
+    /// kind without one, or not at all.
+    pub(crate) fn named(&self, kind: AllowKind) -> Vec<String> {
+        let decls = self.main().filter(|decl| decl.kind == kind);
+        let names: Option<Vec<String>> = decls
+            .map(|decl| decl.dir.as_ref().map(|(name, _)| name.clone()))
+            .collect();
+        names.unwrap_or_default()
+    }
+
     /// The declarations of the file you run, which are the program's.
     fn main(&self) -> impl Iterator<Item = &AllowDecl> {
         self.decls
             .iter()
             .filter(|(file, _)| *file == 0)
             .map(|(_, decl)| decl)
-    }
-
-    /// Whether the declarations prove that the program changes nothing: no
-    /// file and no database. They do when the file you run declares
-    /// something and no `write` or `db_write`, since a run is then narrowed
-    /// to what is declared; under `strict` also when it declares nothing,
-    /// since every use must be declared. A program that declares nothing
-    /// takes whatever the run grants, so nothing is proved of it.
-    pub(crate) fn prove_read_only(&self, strict: bool) -> bool {
-        let writes = |kind: AllowKind| matches!(kind, AllowKind::Write | AllowKind::DbWrite);
-        (self.any() || strict)
-            && !self
-                .main()
-                .chain(self.main_databases())
-                .any(|decl| writes(decl.kind))
     }
 
     /// The program's declarations as `sarfar check --output json` lists

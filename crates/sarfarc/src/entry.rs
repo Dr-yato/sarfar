@@ -21,7 +21,9 @@ use serde::{Serialize, Serializer};
 use crate::ast::*;
 use crate::builtins::{ENTRY_INPUT, ENTRY_OUTPUT};
 use crate::diagnostics::{Diagnostic, ErrorId};
+use crate::docs::{Doc, TypeDocs};
 use crate::json::{Codec, Shape};
+use crate::reach::Reach;
 use crate::span::{Pos, Span};
 
 /// The first line of the code the compiler writes for a call: past the
@@ -386,6 +388,18 @@ pub struct EntryInfo {
     /// ...}}` or `{"Err": {"error": ...}}`.
     pub returns_result: bool,
     pub contracts: Vec<String>,
+    /// What a call can set off outside the program (v0.94), found in the
+    /// program and not said by its author.
+    pub reach: Reach,
+    /// The doc comment (v0.94): the words of the program's author, which
+    /// nothing checks, as [`crate::docs::Doc::told`] gives them. Left out of
+    /// the JSON without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author_note: Option<String>,
+    /// The same as a quote under a heading that says whose words it is
+    /// ([`crate::docs::Doc::quoted`]), for a text that has other parts.
+    #[serde(skip)]
+    pub quoted_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -408,7 +422,13 @@ pub struct TypeInfo {
 }
 
 impl EntryInfo {
-    pub(crate) fn of(sig: &EntrySig, file: &str) -> EntryInfo {
+    pub(crate) fn of(
+        sig: &EntrySig,
+        file: &str,
+        reach: Reach,
+        doc: Option<&Doc>,
+        docs: &TypeDocs,
+    ) -> EntryInfo {
         EntryInfo {
             name: sig.name.clone(),
             signature: sig.signature.clone(),
@@ -422,15 +442,18 @@ impl EntryInfo {
                     ty: p.ty.clone(),
                     required: !p.optional,
                     lent: p.lent,
-                    schema: schema(&p.codec),
+                    schema: schema_with(&p.codec, docs),
                 })
                 .collect(),
             result: sig.result.as_ref().map(|(ty, codec)| TypeInfo {
                 ty: ty.clone(),
-                schema: schema(codec),
+                schema: schema_with(codec, docs),
             }),
             returns_result: sig.returns_result,
             contracts: sig.contracts.clone(),
+            reach,
+            author_note: doc.map(Doc::told),
+            quoted_note: doc.map(Doc::quoted),
         }
     }
 }
@@ -499,9 +522,16 @@ impl Json {
 /// table the decoder reads by, so the two cannot disagree. A struct or an
 /// enum is described once, under `$defs`, by its name.
 pub fn schema(codec: &Codec) -> Json {
+    schema_with(codec, &TypeDocs::default())
+}
+
+/// [`schema`], in which each type, field, and variant with a doc comment
+/// (v0.94) has it as its `description`: the author's words, marked as such
+/// ([`crate::docs::Doc::quoted`]), after what SARFAR itself says there.
+pub fn schema_with(codec: &Codec, docs: &TypeDocs) -> Json {
     let mut defs: Vec<(String, Json)> = Vec::new();
     let mut seen: Vec<usize> = Vec::new();
-    let root = shape_schema(codec, codec.root, &mut defs, &mut seen);
+    let root = shape_schema(codec, codec.root, docs, &mut defs, &mut seen);
     if defs.is_empty() {
         return root;
     }
@@ -510,6 +540,22 @@ pub fn schema(codec: &Codec) -> Json {
         other => vec![("allOf".to_string(), Json::Array(vec![other]))],
     };
     members.push(("$defs".to_string(), Json::Object(defs)));
+    Json::Object(members)
+}
+
+/// `schema` with the doc comment of `name`, if it has one.
+fn described(schema: Json, docs: &TypeDocs, name: &str) -> Json {
+    let (Some(doc), Json::Object(mut members)) = (docs.get(name), schema.clone()) else {
+        return schema;
+    };
+    let note = doc.quoted();
+    match members.iter_mut().find(|(key, _)| key == "description") {
+        Some((_, Json::Str(text))) => {
+            text.push_str("\n\n");
+            text.push_str(&note);
+        }
+        _ => members.push(("description".to_string(), Json::Str(note))),
+    }
     Json::Object(members)
 }
 
@@ -548,6 +594,7 @@ fn decimal_schema() -> Json {
 fn shape_schema(
     codec: &Codec,
     at: usize,
+    docs: &TypeDocs,
     defs: &mut Vec<(String, Json)>,
     seen: &mut Vec<usize>,
 ) -> Json {
@@ -601,17 +648,17 @@ fn shape_schema(
         Shape::Bool => Json::obj(vec![("type", Json::str("boolean"))]),
         Shape::Array(elem) => Json::obj(vec![
             ("type", Json::str("array")),
-            ("items", shape_schema(codec, *elem, defs, seen)),
+            ("items", shape_schema(codec, *elem, docs, defs, seen)),
         ]),
         Shape::Set(elem) => Json::obj(vec![
             ("type", Json::str("array")),
-            ("items", shape_schema(codec, *elem, defs, seen)),
+            ("items", shape_schema(codec, *elem, docs, defs, seen)),
             ("uniqueItems", Json::Bool(true)),
         ]),
         Shape::Tuple(parts) => {
             let items = parts
                 .iter()
-                .map(|part| shape_schema(codec, *part, defs, seen))
+                .map(|part| shape_schema(codec, *part, docs, defs, seen))
                 .collect();
             let n = Json::Number(parts.len() as u64);
             Json::obj(vec![
@@ -627,7 +674,7 @@ fn shape_schema(
                 ("type", Json::str("object")),
                 (
                     "additionalProperties",
-                    shape_schema(codec, *value, defs, seen),
+                    shape_schema(codec, *value, docs, defs, seen),
                 ),
             ];
             if codec.shapes[*key] == Shape::Date {
@@ -641,14 +688,14 @@ fn shape_schema(
         Shape::Option(inner) => Json::obj(vec![(
             "anyOf",
             Json::Array(vec![
-                shape_schema(codec, *inner, defs, seen),
+                shape_schema(codec, *inner, docs, defs, seen),
                 Json::obj(vec![("type", Json::str("null"))]),
             ]),
         )]),
         Shape::Secret(inner) => Json::obj(vec![
             (
                 "allOf",
-                Json::Array(vec![shape_schema(codec, *inner, defs, seen)]),
+                Json::Array(vec![shape_schema(codec, *inner, docs, defs, seen)]),
             ),
             (
                 "description",
@@ -662,9 +709,10 @@ fn shape_schema(
                 let mut properties = Vec::new();
                 let mut required = Vec::new();
                 for field in &record.fields {
+                    let schema = shape_schema(codec, field.shape, docs, defs, seen);
                     properties.push((
                         field.name.clone(),
-                        shape_schema(codec, field.shape, defs, seen),
+                        described(schema, docs, &format!("{}.{}", record.name, field.name)),
                     ));
                     let optional = field.default.is_some()
                         || matches!(codec.shapes[field.shape], Shape::Option(_));
@@ -678,7 +726,7 @@ fn shape_schema(
                     ("required", Json::Array(required)),
                     ("additionalProperties", Json::Bool(false)),
                 ]);
-                defs.push((name.clone(), def));
+                defs.push((name.clone(), described(def, docs, &record.name)));
             }
             reference(&name)
         }
@@ -688,10 +736,8 @@ fn shape_schema(
                 let mut options = Vec::new();
                 for variant in variants {
                     if variant.fields.is_empty() {
-                        options.push(Json::obj(vec![(
-                            "const",
-                            Json::Str(variant.display.clone()),
-                        )]));
+                        let option = Json::obj(vec![("const", Json::Str(variant.display.clone()))]);
+                        options.push(described(option, docs, &variant.name));
                         continue;
                     }
                     let mut properties = Vec::new();
@@ -699,7 +745,7 @@ fn shape_schema(
                     for field in &variant.fields {
                         properties.push((
                             field.name.clone(),
-                            shape_schema(codec, field.shape, defs, seen),
+                            shape_schema(codec, field.shape, docs, defs, seen),
                         ));
                         if !matches!(codec.shapes[field.shape], Shape::Option(_)) {
                             required.push(Json::Str(field.name.clone()));
@@ -711,7 +757,7 @@ fn shape_schema(
                         ("required", Json::Array(required)),
                         ("additionalProperties", Json::Bool(false)),
                     ]);
-                    options.push(Json::obj(vec![
+                    let option = Json::obj(vec![
                         ("type", Json::str("object")),
                         (
                             "properties",
@@ -722,9 +768,15 @@ fn shape_schema(
                             Json::Array(vec![Json::Str(variant.display.clone())]),
                         ),
                         ("additionalProperties", Json::Bool(false)),
-                    ]));
+                    ]);
+                    options.push(described(option, docs, &variant.name));
                 }
-                defs.push((ty.clone(), Json::obj(vec![("oneOf", Json::Array(options))])));
+                let name = variants.first().and_then(|variant| variant.owner());
+                let def = Json::obj(vec![("oneOf", Json::Array(options))]);
+                defs.push((
+                    ty.clone(),
+                    described(def, docs, name.as_deref().unwrap_or("")),
+                ));
             }
             reference(ty)
         }

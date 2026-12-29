@@ -27,6 +27,7 @@ pub mod db;
 pub mod decimal;
 mod declared;
 pub mod diagnostics;
+pub mod docs;
 pub mod entry;
 pub mod exact;
 pub mod interpreter;
@@ -43,6 +44,7 @@ pub mod parser;
 pub mod paths;
 pub mod prelude;
 pub mod pretty;
+pub mod reach;
 pub mod review;
 pub mod run_options;
 pub mod sources;
@@ -55,12 +57,12 @@ pub use diagnostics::{
     io_diagnostic, render_human, report_exit_code, Category, Diagnostic, Report, Severity,
 };
 pub use diagnostics::{MAX_NAME_BYTES, MAX_NESTING, MAX_PROGRAM_TYPE_PARTS, MAX_TYPE_PARTS};
-pub use navigation::contracts_at;
 pub use navigation::{
     completions_at, completions_at_open, definition_at, definition_at_open, document_symbols,
     prepare_rename_at, prepare_rename_at_open, references_at, rename_at, Completion,
     CompletionKind, Location, Symbol, SymbolKind, TextEdit,
 };
+pub use navigation::{contracts_at, note_at, Note};
 // The symbols of a file and of a workspace, signature help, and the calls
 // `sarfar mcp` makes with its own imports (v0.57).
 pub use navigation::{
@@ -205,6 +207,15 @@ pub fn check_source_with(path: &str, source: &str, options: &RunOptions) -> Repo
     })
 }
 
+/// The report of a program that checks: with a warning for each doc comment
+/// that nobody is told, or not as it is written (v0.94).
+fn checked(map: &sources::SourceMap) -> Report {
+    Report {
+        diagnostics: map.fix_all(map.docs().warnings().to_vec()),
+        ..Report::success("")
+    }
+}
+
 fn check_source_here(
     path: &str,
     source: &str,
@@ -213,7 +224,7 @@ fn check_source_here(
 ) -> Report {
     let compiled = compile_as(path, source, Mode::Check, imports, &|_| None, strict);
     let mut report = match compiled.result {
-        Ok(_) => Report::success(""),
+        Ok(_) => checked(&compiled.map),
         Err(diagnostics) => Report::failure("", diagnostics),
     };
     report.review = compiled.review.map(Box::new);
@@ -275,7 +286,7 @@ pub fn check_package_source(path: &str, source: &str) -> Report {
             None,
         );
         let report = match compiled.result {
-            Ok(_) => Report::success(""),
+            Ok(_) => checked(&compiled.map),
             Err(diagnostics) => Report::failure("", diagnostics),
         };
         let listed = compiled.declared.listed(path, &Imports::FileDir);
@@ -314,7 +325,7 @@ pub fn check_source_open(
             .map(|(file, _, _)| file.to_string())
             .collect();
         let report = match compiled.result {
-            Ok(_) => Report::success(""),
+            Ok(_) => checked(&compiled.map),
             Err(diagnostics) => Report::failure("", diagnostics),
         };
         // As for `check` (v0.52).
@@ -637,6 +648,12 @@ fn prepare_call(
             return Err(out);
         }
     };
+    // The call gets no more than what the entry was found to use (v0.94), so
+    // what is said of an entry holds also where the finding were wrong.
+    let granted = match compiled.reaches.get(function) {
+        Some(reach) => reach.narrow(granted),
+        None => granted,
+    };
     let returns_result = sig.returns_result;
     Ok(ReadyCall {
         function: function.to_string(),
@@ -811,6 +828,32 @@ pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> en
     })
 }
 
+/// What each entry of the main file can set off (v0.94). `program` is what
+/// the type checker was given.
+fn reaches_of(
+    program: &Program,
+    typed: &TypeCheck,
+    declared: &capabilities::Declared,
+    files: &[String],
+) -> std::collections::HashMap<String, reach::Reach> {
+    let own = |e: &&entry::EntrySig| sources::in_main_file(e.name_span.start.line);
+    let mut entries = typed.entries.iter().filter(own).peekable();
+    if entries.peek().is_none() {
+        return Default::default();
+    }
+    let paths = reach::Paths::new(program, &typed.lowered, declared);
+    entries
+        .map(|e| {
+            let shapes = |c: &json::Codec| {
+                let holds = |s: &json::Shape| matches!(s, json::Shape::Struct(_));
+                c.shapes.iter().any(holds)
+            };
+            let decodes = e.params.iter().any(|p| shapes(&p.codec));
+            (e.name.clone(), paths.reach(&e.name, decodes, files))
+        })
+        .collect()
+}
+
 /// The entries of the file at `path` itself, in a program that checked,
 /// with types as the file writes them (v0.78): a name an import list
 /// brings in, `Q` for `(P as Q)`, not `lib.P`.
@@ -821,7 +864,9 @@ fn entries_of(compiled: &Compilation, path: &str) -> Vec<entry::EntryInfo> {
         .filter(|e| sources::in_main_file(e.name_span.start.line))
         .map(|e| {
             let named = |text: &str| compiled.map.namespaces().listed_names(0, text);
-            let mut info = entry::EntryInfo::of(e, path);
+            let reach = compiled.reaches.get(&e.name).cloned().unwrap_or_default();
+            let doc = compiled.map.docs().of(e.name_span);
+            let mut info = entry::EntryInfo::of(e, path, reach.outside(), doc, &compiled.type_docs);
             info.signature = named(&info.signature);
             for param in &mut info.parameters {
                 param.ty = named(&param.ty);
@@ -842,10 +887,6 @@ pub struct Service {
     /// The program as it was checked. Every call is made of it
     /// ([`call_when_asked`]), never of its files again.
     pub snapshot: sources::Snapshot,
-    /// The program's `@allow` declarations prove that no call changes a
-    /// file or a database (v0.90), and no file of it names
-    /// `require_approval`, which leaves a question behind.
-    pub read_only: bool,
 }
 
 /// Load and check the program at `path` once, for `sarfar serve`: like
@@ -884,13 +925,9 @@ pub fn load_service(
             )]);
         }
         capabilities::grant(path, source, &compiled.declared, options, false)?;
-        let snapshot = compiled.map.snapshot();
-        let asks = ast::Builtin::RequireApproval.name();
         Ok(Service {
             entries,
-            read_only: compiled.declared.prove_read_only(options.strict)
-                && !snapshot.files().any(|(_, text)| text.contains(asks)),
-            snapshot,
+            snapshot: compiled.map.snapshot(),
         })
     })
 }
@@ -1424,6 +1461,10 @@ struct Compilation {
     declared: capabilities::Declared,
     /// Its `@entry` functions (v0.78), when it checked.
     entries: Vec<entry::EntrySig>,
+    /// What each of the entries of the main file can set off (v0.94), by its
+    /// name, and what the program's types say of themselves.
+    reaches: std::collections::HashMap<String, reach::Reach>,
+    type_docs: docs::TypeDocs,
     /// The review of a strict check (limits), for a program that checked.
     review: Option<review::Review>,
     /// The statements it sends to databases (v0.91), for
@@ -1526,6 +1567,8 @@ fn compile_loaded(
         map,
         declared,
         entries: Vec::new(),
+        reaches: Default::default(),
+        type_docs: Default::default(),
         review: None,
         statements: Vec::new(),
     };
@@ -1600,10 +1643,12 @@ fn compile_loaded(
         let diagnostics = map.fix_all(undeclared);
         return done(Err(diagnostics), map, declared);
     }
+    let files: Vec<String> = map.files().map(|(file, _, _)| file.to_string()).collect();
+    let files = audit::review_paths(path, &files, imports);
+    let reaches = reaches_of(&program, &typed, &declared, &files);
+    let type_docs = map.docs().types(&program);
     let review = match (strict, loaded_program) {
         (Some(options), Some(loaded)) => {
-            let files: Vec<String> = map.files().map(|(file, _, _)| file.to_string()).collect();
-            let files = audit::review_paths(path, &files, imports);
             let listed = declared.listed(path, imports);
             Some(review::review(
                 &loaded,
@@ -1611,6 +1656,12 @@ fn compile_loaded(
                 &typed.types_by_span,
                 &files,
                 listed,
+                &review::Told {
+                    reaches: &reaches,
+                    docs: map.docs(),
+                    types: &type_docs,
+                    entries: &typed.entries,
+                },
                 options,
             ))
         }
@@ -1630,6 +1681,8 @@ fn compile_loaded(
         map,
         declared,
         entries: typed.entries,
+        reaches,
+        type_docs,
         review,
         statements,
     }

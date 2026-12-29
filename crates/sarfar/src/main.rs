@@ -1063,6 +1063,11 @@ fn emit_entries(report: &sarfarc::entry::EntriesReport, output: Output) -> i32 {
                 for clause in &entry.contracts {
                     out.push_str(&format!("    {clause}\n"));
                 }
+                out.push_str(&format!("    what a call can do: {}\n", entry.reach.text));
+                for line in entry.author_note.iter().flat_map(|note| note.split('\n')) {
+                    out.push_str(format!("    | {line}").trim_end());
+                    out.push('\n');
+                }
             }
             if report.ok && report.entries.is_empty() {
                 out.push_str("no entries: no function of this file is marked `@entry`\n");

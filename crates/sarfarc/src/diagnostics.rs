@@ -277,6 +277,9 @@ pub enum ErrorId {
     StatementWrites,
     /// A database that could not be asked about a statement (v0.91).
     DatabaseNotAsked,
+    /// A doc comment that nobody is told, or not as it is written (v0.94).
+    /// Always a warning.
+    DocComment,
 }
 
 impl ErrorId {
@@ -404,6 +407,7 @@ impl ErrorId {
         ErrorId::MayBeNull,
         ErrorId::StatementWrites,
         ErrorId::DatabaseNotAsked,
+        ErrorId::DocComment,
     ];
 
     pub fn code(self) -> &'static str {
@@ -531,6 +535,7 @@ impl ErrorId {
             ErrorId::MayBeNull => "SFR-E0135",
             ErrorId::StatementWrites => "SFR-E0136",
             ErrorId::DatabaseNotAsked => "SFR-E0137",
+            ErrorId::DocComment => "SFR-E0145",
         }
     }
 
@@ -659,6 +664,7 @@ impl ErrorId {
             ErrorId::MayBeNull => "sfr-e0135",
             ErrorId::StatementWrites => "sfr-e0136",
             ErrorId::DatabaseNotAsked => "sfr-e0137",
+            ErrorId::DocComment => "sfr-e0145",
         }
     }
 
@@ -762,7 +768,7 @@ impl ErrorId {
             ErrorId::ContractBroken | ErrorId::ContractNotAllowed => Category::Contract,
             ErrorId::MemoryLimit | ErrorId::OutputLimit | ErrorId::HardLimit => Category::Limit,
             ErrorId::AuditLog => Category::Audit,
-            ErrorId::EntryMark => Category::Structure,
+            ErrorId::EntryMark | ErrorId::DocComment => Category::Structure,
             ErrorId::NotAnEntry | ErrorId::EntryArguments => Category::Call,
             ErrorId::WorkerEnded => Category::Internal,
             ErrorId::DatabaseCall
@@ -786,7 +792,8 @@ impl ErrorId {
 }
 
 /// Diagnostic severity. Every id is an error but for `SFR-E0135`, which
-/// `sarfar db check` gives as a warning (v0.91), as it can `SFR-E0137`.
+/// `sarfar db check` gives as a warning (v0.91), as it can `SFR-E0137`, and
+/// `SFR-E0145` (v0.94), which is about a comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -1208,7 +1215,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 123);
+        assert_eq!(seen.len(), 124);
     }
 
     #[test]

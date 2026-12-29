@@ -64,6 +64,10 @@ pub struct Signature {
     pub label: String,
     /// Each parameter, with where its text is in `label`.
     pub parameters: Vec<ParameterLabel>,
+    /// The author's text about the callee (v0.94), a quote in Markdown
+    /// ([`crate::docs::Doc::quoted`]). Left out of the JSON without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A parameter of a [`SignatureHelp`].
@@ -120,7 +124,12 @@ fn help_here(
     let (word, after_dot) = callee_before(source, call.at)?;
     let cx = analysis(path, source, line, cursor, &scanned, index, open)?;
     let callee = Callee::find(&cx, &word, after_dot)?;
-    Some(callee.help(&scanned, call))
+    let mut help = callee.help(&scanned, call);
+    let doc = cx.resolve(&word).and_then(|decl| cx.map.docs().of(decl));
+    if let (Some(doc), [signature]) = (doc, help.signatures.as_mut_slice()) {
+        signature.note = Some(doc.quoted());
+    }
+    Some(help)
 }
 
 /// The name just before the `(` at `paren`, and whether a `.` comes before
@@ -390,7 +399,11 @@ fn signature(head: &str, params: Vec<String>, tail: &str) -> Signature {
     }
     label.push(')');
     label.push_str(tail);
-    Signature { label, parameters }
+    Signature {
+        label,
+        parameters,
+        note: None,
+    }
 }
 
 /// The callee a declaration span stands for: a function, a method of an

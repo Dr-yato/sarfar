@@ -120,6 +120,13 @@ impl Record {
             by_name,
         }
     }
+
+    /// For a variant, the run-time name of its enum: `lib.Shape` of
+    /// `lib.Shape.Circle`.
+    pub(crate) fn owner(&self) -> Option<String> {
+        let rest = self.name.strip_suffix(self.display.as_str())?;
+        rest.strip_suffix('.').map(str::to_string)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

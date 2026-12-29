@@ -22,6 +22,7 @@ use std::path::Path;
 use crate::ast::*;
 use crate::builtins::Builtin;
 use crate::diagnostics::Diagnostic;
+use crate::docs::Doc;
 use crate::lexer::{lex, StringPiece, Token, TokenKind};
 use crate::lines::LineIndex;
 use crate::namespaces::Mark;
@@ -79,6 +80,9 @@ pub struct Completion {
     pub label: String,
     pub kind: CompletionKind,
     pub detail: String,
+    /// The author's text about it (v0.94), a quote in Markdown
+    /// ([`crate::docs::Doc::quoted`]).
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -211,6 +215,48 @@ pub fn contracts_at(
         let text = cx.contract_text(decl)?;
         let end = word.start.column + word.text.chars().count() as u32;
         Some((Span::new(word.start, Pos::new(word.start.line, end)), text))
+    })
+}
+
+/// What the author wrote about a declaration (v0.94), for hover.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// The name at the position asked about.
+    pub span: Span,
+    /// The head of the declaration as the symbols write it.
+    pub head: String,
+    /// The doc comment, a quote in Markdown ([`crate::docs::Doc::quoted`]).
+    pub text: String,
+}
+
+/// The doc comment of what the name at `line`, `column` names. `None` for a
+/// name without one.
+pub fn note_at(
+    path: &str,
+    source: &str,
+    line: u32,
+    column: u32,
+    open: &[(String, String)],
+) -> Option<Note> {
+    crate::on_compiler_stack(|| {
+        let word = word_at(source, line, column)?;
+        if !ident_starts_at(&lex(path, source).tokens, word.start) {
+            return None;
+        }
+        // Most programs have none, and that needs no types.
+        let buffers = sources::Buffers::new(open);
+        let from = |p: &Path| buffers.text(p);
+        let (_, map) = sources::load_with(path, source, &Imports::FileDir, &from);
+        if map.docs().is_empty() {
+            return None;
+        }
+        let cx = Analysis::open(path, source, open)?;
+        let decl = cx.resolve(&word)?;
+        let text = cx.map.docs().of(decl)?.quoted();
+        let head = cx.head_of(decl)?;
+        let end = word.start.column + word.text.chars().count() as u32;
+        let span = Span::new(word.start, Pos::new(word.start.line, end));
+        Some(Note { span, head, text })
     })
 }
 
@@ -1653,6 +1699,7 @@ fn completions_here(
                         0 => "currency, no minor unit".to_string(),
                         places => format!("currency, {places} places"),
                     },
+                    note: None,
                 })
                 .collect();
         }
@@ -1916,10 +1963,18 @@ fn completion(label: &str, kind: CompletionKind, detail: String) -> Completion {
         label: label.to_string(),
         kind,
         detail,
+        note: None,
     }
 }
 
 impl Analysis {
+    /// The completion of what is declared at `name`, with its doc comment
+    /// (v0.94).
+    fn noted(&self, name: Span, mut completion: Completion) -> Completion {
+        completion.note = self.map.docs().of(name).map(Doc::quoted);
+        completion
+    }
+
     /// Locals first, then the program's items, import aliases, built-ins,
     /// and keywords. The items of a file imported only with an alias are
     /// offered in that file alone; elsewhere, after its alias (v0.53).
@@ -1972,14 +2027,15 @@ impl Analysis {
 
     /// The completion for a top-level item, under `label`.
     fn item_completion(&self, item: &Item, label: &str) -> Option<Completion> {
-        Some(match item {
-            Item::Function(f) => completion(label, CompletionKind::Function, function_signature(f)),
-            Item::Struct(_) => completion(label, CompletionKind::Struct, "struct".into()),
-            Item::Enum(_) => completion(label, CompletionKind::Enum, "enum".into()),
-            Item::Trait(_) => completion(label, CompletionKind::Trait, "trait".into()),
-            Item::Const(c) => completion(label, CompletionKind::Constant, self.const_type(c)),
+        let (kind, detail, name) = match item {
+            Item::Function(f) => (CompletionKind::Function, function_signature(f), f.name_span),
+            Item::Struct(s) => (CompletionKind::Struct, "struct".into(), s.name_span),
+            Item::Enum(e) => (CompletionKind::Enum, "enum".into(), e.name_span),
+            Item::Trait(t) => (CompletionKind::Trait, "trait".into(), t.name_span),
+            Item::Const(c) => (CompletionKind::Constant, self.const_type(c), c.name_span),
             _ => return None,
-        })
+        };
+        Some(self.noted(name, completion(label, kind, detail)))
     }
 
     /// Inside the list of the import of `path` on line `line` of this file
@@ -2165,7 +2221,7 @@ impl Analysis {
                 let mut out = Vec::new();
                 for name in self.bounds_at(param, pos) {
                     if let Some(decl) = self.trait_decl(name) {
-                        out.extend(decl.methods.iter().map(trait_method_completion));
+                        out.extend(self.trait_methods(decl));
                     }
                 }
                 out
@@ -2175,7 +2231,7 @@ impl Analysis {
                 let mut out = Vec::new();
                 for name in traits {
                     if let Some(decl) = self.trait_decl(name) {
-                        out.extend(decl.methods.iter().map(trait_method_completion));
+                        out.extend(self.trait_methods(decl));
                     }
                 }
                 out
@@ -2195,16 +2251,24 @@ impl Analysis {
         }
     }
 
+    fn trait_methods(&self, decl: &TraitDecl) -> Vec<Completion> {
+        let method = |m: &TraitMethod| {
+            let head = signature(&m.name, &[], &[], &m.params, &m.ret);
+            let completion = completion(&m.name, CompletionKind::Method, head);
+            self.noted(m.name_span, completion)
+        };
+        decl.methods.iter().map(method).collect()
+    }
+
     fn variants_of(&self, enum_name: &str) -> Vec<Completion> {
         let mut out = Vec::new();
         for item in &self.program.items {
             if let Item::Enum(e) = item {
                 if e.name == enum_name {
                     for v in &e.variants {
-                        out.push(completion(
-                            &v.name,
-                            CompletionKind::Variant,
-                            variant_text(&e.name, v),
+                        out.push(self.noted(
+                            v.name_span,
+                            completion(&v.name, CompletionKind::Variant, variant_text(&e.name, v)),
                         ));
                     }
                 }
@@ -2219,7 +2283,10 @@ impl Analysis {
             if let Item::Struct(s) = item {
                 if s.name == struct_name {
                     for f in &s.fields {
-                        out.push(completion(&f.name, CompletionKind::Field, f.ty.to_string()));
+                        out.push(self.noted(
+                            f.name_span,
+                            completion(&f.name, CompletionKind::Field, f.ty.to_string()),
+                        ));
                     }
                 }
             }
@@ -2245,7 +2312,10 @@ impl Analysis {
                         } else {
                             CompletionKind::Function
                         };
-                        out.push(completion(&f.name, kind, function_signature(f)));
+                        out.push(self.noted(
+                            f.name_span,
+                            completion(&f.name, kind, function_signature(f)),
+                        ));
                     }
                 }
                 if let Some((trait_name, _)) = &block.trait_name {
@@ -2255,19 +2325,11 @@ impl Analysis {
         }
         for t in traits {
             if let Some(decl) = self.trait_decl(&t) {
-                out.extend(decl.methods.iter().map(trait_method_completion));
+                out.extend(self.trait_methods(decl));
             }
         }
         out
     }
-}
-
-fn trait_method_completion(m: &TraitMethod) -> Completion {
-    completion(
-        &m.name,
-        CompletionKind::Method,
-        signature(&m.name, &[], &[], &m.params, &m.ret),
-    )
 }
 
 // ---------------------------------------------------------------- symbols

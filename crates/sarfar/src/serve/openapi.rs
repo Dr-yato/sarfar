@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use sarfarc::audit::TextHash;
+use sarfarc::docs::visible;
 use sarfarc::entry::EntryInfo;
 use sarfarc::sources::Snapshot;
 use sarfarc::VERSION;
@@ -33,12 +34,18 @@ pub const CALL_STATUS_WORDS: [&str; 10] = [
     "stopped",
 ];
 
-/// What an entry is, for whoever may call it: its declaration, and the rules
-/// that are written under it.
+/// What an entry is, for whoever may call it: its declaration, the rules
+/// that are written under it, and what it can do outside the program, all of
+/// which SARFAR answers for. Then, as a quote and at the end, what the
+/// author of the program says of it.
 pub fn description(entry: &EntryInfo) -> String {
     let mut description = code(&entry.signature);
     for clause in &entry.contracts {
         description.push_str(&format!("\n\n{}", code(clause)));
+    }
+    description.push_str(&format!("\n\nWhat a call can do: {}.", entry.reach.text));
+    if let Some(note) = &entry.quoted_note {
+        description.push_str(&format!("\n\n{note}"));
     }
     description
 }
@@ -48,7 +55,7 @@ pub fn description(entry: &EntryInfo) -> String {
 /// if the server said it, or hold characters that a model reads and a
 /// person does not see.
 pub fn code(text: &str) -> String {
-    let text = super::printable(text);
+    let text = visible(text).replace('\n', "\\u{a}");
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     match longest {
         0 => format!("`{text}`"),
@@ -126,7 +133,7 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value
         paths.insert(format!("/call/{}", entry.name), json!({"post": operation}));
     }
     for (path, what) in [
-        ("/entries", "The entries, with their types, JSON Schemas, and contracts, as `sarfar call FILE --list --output json` lists them."),
+        ("/entries", "The entries, with their types, JSON Schemas, contracts, and what a call of each can do, as `sarfar call FILE --list --output json` lists them."),
         ("/openapi.json", "This document."),
         ("/health", "Whether the server takes calls. Needs no token."),
     ] {

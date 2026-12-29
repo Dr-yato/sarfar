@@ -1276,6 +1276,10 @@ impl Nav {
         if !symbol.contracts.is_empty() {
             out["contracts"] = json!(symbol.contracts);
         }
+        // Its doc comment (v0.94), the author's words.
+        if let Some(note) = &symbol.author_note {
+            out["author_note"] = json!(note);
+        }
         out
     }
 
@@ -1861,6 +1865,7 @@ fn tools() -> Value {
             "file": {"type": "string", "description": "`path` for the source, or, for an item an import alias reaches, its file relative to `root`."},
             "span": span,
             "name_span": span,
+            "author_note": {"type": "string", "description": "Its doc comment, when it has one: the words of the program's author, which nothing checks."},
             "contracts": {"type": "array", "items": {"type": "string"}, "description": "The clauses of its contract, when it has one: `requires n > 0` and `ensures sum(result) == total` of a function or method, `invariant debit >= 0` of a struct. A broken clause stops the program (SFR-E0105)."},
             "children": {"type": "array", "items": {"$ref": "#/$defs/symbol"}}
         },
@@ -1940,13 +1945,25 @@ fn tools() -> Value {
         schema
     };
     run_output = with_seal(run_output);
+    // What an entry can do, as `sarfarc::reach::Reach` writes it (v0.94).
+    let reach = json!({"type": "object", "properties": {
+                                "read_only": {"type": "boolean", "description": "No call changes a file or a database, or leaves a question for a person."},
+                                "text": {"type": "string", "description": "`uses` in words."},
+                                "uses": {"type": "array", "items": {"type": "object", "properties": {
+                                    "kind": {"type": "string", "enum": ["write", "db_write", "approval", "reveal", "read", "db_read", "env", "stdin", "args"]},
+                                    "name": {"type": "string", "description": "The database, or the environment variable."},
+                                    "dir": {"type": "string", "description": "A directory the program declares."}
+                                }, "required": ["kind"]}}
+                            }, "required": ["read_only", "text", "uses"]});
     check_output["properties"]["review"] = json!({
         "type": "object",
-        "description": "Present only with `\"strict\": true` for a program that checks (docs/audit.md): `strict`, `capabilities`, `contracts`, `choices`, `unwraps`, and `limits`.",
+        "description": "Present only with `\"strict\": true` for a program that checks (docs/audit.md): `strict`, `capabilities`, `contracts`, `entries` (each with its `reach`: what a call of it can do outside the program, and by which way), `choices`, `unwraps`, and `limits`, and `notes`, the doc comments that callers are told.",
         "properties": {
             "strict": {"type": "boolean"},
             "capabilities": {"type": "array"},
             "contracts": {"type": "array"},
+            "entries": {"type": "array"},
+            "notes": {"type": "array"},
             "choices": {"type": "array"},
             "unwraps": {"type": "array"},
             "statements": {"type": "array"},
@@ -1958,7 +1975,7 @@ fn tools() -> Value {
         {
             "name": "sarfar_check",
             "title": "Check SARFAR code",
-            "description": "Parse, type-check, and ownership-check a SARFAR program without running it, and check its `@allow(...)` declarations against its file calls. Returns its diagnostics, and the file access it declares as `capabilities`, as `sarfar check --output json` does. isError is true when there are any diagnostics.",
+            "description": "Parse, type-check, and ownership-check a SARFAR program without running it, and check its `@allow(...)` declarations against its file calls. Returns its diagnostics, and the file access it declares as `capabilities`, as `sarfar check --output json` does. isError is true when there is an error; a warning (`severity`), such as SFR-E0145 for a `///` that documents nothing, leaves `ok` true.",
             "inputSchema": object(check_props, &["source"]),
             "outputSchema": check_output,
             "annotations": reads_only("Check SARFAR code")
@@ -2050,7 +2067,7 @@ fn tools() -> Value {
         {
             "name": "sarfar_symbols",
             "title": "List SARFAR symbols",
-            "description": "List the declarations of a SARFAR source, as an editor's outline: functions, structs, enums, traits, impl blocks, constants, main, and tests, with their fields, variants, and methods, each with its kind, its signature, and the spans of the declaration and of its name. An import with an alias is a `module` symbol that lists the `pub` items it reaches (when the program loads). Only parsing has to succeed: when an import cannot be loaded (such as a dependency outside `root`, SFR-E0084), the source's own declarations are still listed and `diagnostics` says why. isError is true when the source does not parse.",
+            "description": "List the declarations of a SARFAR source, as an editor's outline: functions, structs, enums, traits, impl blocks, constants, main, and tests, with their fields, variants, and methods, each with its kind, its signature, the spans of the declaration and of its name, and in `author_note` its doc comment, if it has one: the words of the program's author, which nothing checks. An import with an alias is a `module` symbol that lists the `pub` items it reaches (when the program loads). Only parsing has to succeed: when an import cannot be loaded (such as a dependency outside `root`, SFR-E0084), the source's own declarations are still listed and `diagnostics` says why. isError is true when the source does not parse.",
             "inputSchema": object(nav_props(false), &["source"]),
             "outputSchema": {
                 "type": "object",
@@ -2148,7 +2165,7 @@ fn tools() -> Value {
         {
             "name": "sarfar_entries",
             "title": "List SARFAR entries",
-            "description": "List the `@entry` functions of a SARFAR program, the functions sarfar_call may call: each with its signature, its parameters with their types, whether each is required, and a JSON Schema of the value each takes, its result's type and schema, and its `requires` and `ensures` clauses as text: the rules a call must meet and the function keeps. isError is true when the program does not check; then `entries` is empty.",
+            "description": "List the `@entry` functions of a SARFAR program, the functions sarfar_call may call: each with its signature, its parameters with their types, whether each is required, and a JSON Schema of the value each takes, its result's type and schema, and its `requires` and `ensures` clauses as text: the rules a call must meet and the function keeps, and in `reach` what a call can do outside the program (write files or a database, ask a person), found by following the code: it may list too much, never too little. `author_note` is the function's doc comment, `///`: the words of the program's author, which nothing checks. isError is true when the program does not check; then `entries` is empty.",
             "inputSchema": object(source_props(), &["source"]),
             "outputSchema": output(json!({
                 "ok": {"type": "boolean"},
@@ -2170,9 +2187,11 @@ fn tools() -> Value {
                             }, "required": ["name", "type", "required", "lent", "schema"]}},
                             "result": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"type": {"type": "string"}, "schema": {"type": "object"}}, "required": ["type", "schema"]}]},
                             "returns_result": {"type": "boolean"},
-                            "contracts": {"type": "array", "items": {"type": "string"}}
+                            "contracts": {"type": "array", "items": {"type": "string"}},
+                            "reach": reach,
+                            "author_note": {"type": "string", "description": "The doc comment: the author's words, not checked."}
                         },
-                        "required": ["name", "signature", "file", "span", "parameters", "result", "returns_result", "contracts"]
+                        "required": ["name", "signature", "file", "span", "parameters", "result", "returns_result", "contracts", "reach"]
                     }
                 },
                 "diagnostics": diagnostics

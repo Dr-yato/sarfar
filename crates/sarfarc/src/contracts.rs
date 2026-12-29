@@ -364,7 +364,7 @@ impl Walker {
 }
 
 /// The built-ins that read or write the world outside the program.
-fn does_io(which: Builtin) -> bool {
+pub(crate) fn does_io(which: Builtin) -> bool {
     matches!(
         which,
         Builtin::Print

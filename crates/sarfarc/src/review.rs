@@ -21,7 +21,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::ast::*;
 use crate::capabilities::Capability;
+use crate::docs::{Doc, Docs, TypeDocs};
+use crate::entry::EntrySig;
+use crate::json::Shape;
 use crate::prelude::in_prelude;
+use crate::reach::Reach;
 use crate::run_options::{RunOptions, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS};
 use crate::sources::{file_index, local_line};
 use crate::span::Span;
@@ -55,7 +59,23 @@ pub struct Review {
     /// are asked, as the source has it. Absent when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approvals: Vec<ReviewApproval>,
+    /// The doc comments (v0.94) of the types that the entries take and give,
+    /// their fields and variants: with each entry's own `author_note`, all
+    /// the author's words that whoever calls an entry is told. Absent when
+    /// there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<ReviewNote>,
     pub limits: ReviewLimits,
+}
+
+/// A doc comment that callers are told (v0.94).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewNote {
+    /// What it is about: `Payment`, `Payment.iban`, `Status.Open`.
+    pub name: String,
+    pub file: String,
+    pub line: u32,
+    pub text: String,
 }
 
 /// A call that sends a statement to a database (v0.86).
@@ -138,6 +158,14 @@ pub struct ReviewEntry {
     pub result: Option<String>,
     /// Its `requires` and `ensures` clauses.
     pub clauses: Vec<ReviewClause>,
+    /// What a call of it can set off outside the program (v0.94), with the
+    /// way to each call that does it.
+    #[serde(default)]
+    pub reach: Reach,
+    /// Its doc comment (v0.94), which whoever may call it is told as the
+    /// author's words. Absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +244,46 @@ pub struct HardReviewLimits {
     pub hard_output: u64,
 }
 
+/// What an entry is besides its declaration (v0.94).
+pub(crate) struct Told<'a> {
+    pub(crate) reaches: &'a HashMap<String, Reach>,
+    pub(crate) docs: &'a Docs,
+    pub(crate) types: &'a TypeDocs,
+    /// The entries as the type checker found them, with their types.
+    pub(crate) entries: &'a [EntrySig],
+}
+
+impl Told<'_> {
+    /// The names of the types, fields, and variants that the entries take
+    /// and give, each once.
+    fn names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        let own = |e: &&EntrySig| crate::sources::in_main_file(e.name_span.start.line);
+        for entry in self.entries.iter().filter(own) {
+            let codecs = entry.params.iter().map(|p| &p.codec);
+            for codec in codecs.chain(entry.result.as_ref().map(|(_, codec)| codec)) {
+                for shape in &codec.shapes {
+                    match shape {
+                        Shape::Struct(record) => {
+                            names.push(record.name.clone());
+                            let fields = record.fields.iter();
+                            names.extend(fields.map(|f| format!("{}.{}", record.name, f.name)));
+                        }
+                        Shape::Enum { variants, .. } => {
+                            names.extend(variants.first().and_then(|v| v.owner()));
+                            names.extend(variants.iter().map(|v| v.name.clone()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        names.retain(|name| seen.insert(name.clone()));
+        names
+    }
+}
+
 /// The review of a program that checked. `loaded` is the program as
 /// loaded, before the prelude, and `typed` the type checker's rewrite,
 /// where every built-in call is a plain call by name; `files` names the
@@ -226,6 +294,7 @@ pub(crate) fn review(
     types: &HashMap<Span, Type>,
     files: &[String],
     capabilities: Vec<Capability>,
+    told: &Told<'_>,
     options: &RunOptions,
 ) -> Review {
     let place = |span: Span| -> (String, u32) {
@@ -318,11 +387,32 @@ pub(crate) fn review(
                             line: local_line(c.span.start.line),
                         })
                         .collect(),
+                    reach: told.reaches.get(&f.name).cloned().unwrap_or_default(),
+                    author_note: told.docs.of(f.name_span).map(Doc::told),
                 })
             }
             _ => None,
         })
         .collect();
+    let mut notes: Vec<(Span, ReviewNote)> = told
+        .names()
+        .into_iter()
+        .filter_map(|name| {
+            let doc = told.types.get(&name)?;
+            let (file, line) = place(doc.span);
+            let text = doc.told();
+            Some((
+                doc.span,
+                ReviewNote {
+                    name,
+                    file,
+                    line,
+                    text,
+                },
+            ))
+        })
+        .collect();
+    notes.sort_by_key(|(span, _)| (span.start.line, span.start.column));
 
     let mut walker = Walker::new(typed, types);
     walker.program(typed);
@@ -394,6 +484,7 @@ pub(crate) fn review(
         doorways,
         statements,
         approvals,
+        notes: notes.into_iter().map(|(_, note)| note).collect(),
         limits: ReviewLimits {
             max_steps: limits.max_steps.unwrap_or_default(),
             max_memory: limits.max_memory.unwrap_or_default(),
@@ -1167,6 +1258,20 @@ impl Review {
                     e.file, clause.line, clause.text
                 ));
             }
+            out.push_str(&format!("    what a call can do: {}\n", e.reach.text));
+            if let Some(note) = &e.author_note {
+                out.push_str("    whoever may call it is told, as its author's words:\n");
+                out.push_str(&marked(note));
+            }
+        }
+        for n in &self.notes {
+            out.push_str(&format!(
+                "{}:{}: callers are told of `{}`, as its author's words:\n{}",
+                n.file,
+                n.line,
+                n.name,
+                marked(&n.text)
+            ));
         }
         for c in &self.contracts {
             out.push_str(&format!("{}:{}: {} `{}`\n", c.file, c.line, c.kind, c.name));
@@ -1284,6 +1389,14 @@ impl Review {
         }
         out
     }
+}
+
+/// The author's text, each line behind a mark, so that none of it can be
+/// read as a line of the review.
+fn marked(text: &str) -> String {
+    text.split('\n')
+        .map(|line| format!("        | {line}").trim_end().to_string() + "\n")
+        .collect()
 }
 
 /// Whether `ty` is a list of `int`s (the weights of `allocate`).

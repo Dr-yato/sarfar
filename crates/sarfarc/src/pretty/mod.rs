@@ -7,7 +7,8 @@
 //! A comment on the same line as code stays at the end of that printed line.
 //! A comment on its own line stays on its own line. Comments that sit inside a
 //! construct printed on one line (a wrapped call, a wrapped signature) move
-//! to the lines just above that construct. Blank lines inside those one-line
+//! to the lines just above that construct. A `///` that documents nothing is
+//! written as `//` (v0.94), so a comment that moves is never a doc comment. Blank lines inside those one-line
 //! constructs are removed; blank lines between statements and items collapse
 //! to one.
 
@@ -45,7 +46,7 @@ pub fn format_program_capped(
 ) -> Option<String> {
     let mut printer = Printer {
         lines: source_lines(source),
-        comments: comments.to_vec(),
+        comments: crate::docs::canonical(&program.items, source, comments),
         used: vec![false; comments.len()],
         out: String::new(),
         indent: 0,

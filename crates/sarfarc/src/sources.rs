@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ast::{ImportDecl, Item, Program};
 use crate::diagnostics::{snippet_line, Diagnostic, ErrorId, MAX_DIAGNOSTICS};
+use crate::docs::Docs;
 use crate::lexer::lex_at;
 use crate::lines::lines;
 use crate::namespaces::{self, LoadedFile, Namespaces};
@@ -88,6 +89,8 @@ pub struct SourceMap {
     named: Vec<(usize, String, usize)>,
     /// The package of the main file and its dependencies, if it is in one.
     package: Option<Graph>,
+    /// The doc comments of every file that parsed (v0.94).
+    docs: Docs,
 }
 
 /// The whole text of a program that loaded: every file, and which file
@@ -155,6 +158,11 @@ impl SourceMap {
     /// The program's import aliases and modules (v0.53).
     pub fn namespaces(&self) -> &Namespaces {
         &self.namespaces
+    }
+
+    /// The program's doc comments (v0.94).
+    pub fn docs(&self) -> &Docs {
+        &self.docs
     }
 
     /// Problems with import aliases and `pub` (v0.53), pointing at their
@@ -335,6 +343,7 @@ pub fn load_with(
             imports: Vec::new(),
             named: Vec::new(),
             package: None,
+            docs: Docs::default(),
         };
         let diagnostic = too_much_source(path, "", Span::point(1, 1), source.len() as u64, limit);
         return (Err(vec![diagnostic]), map);
@@ -345,6 +354,7 @@ pub fn load_with(
         imports: Vec::new(),
         named: Vec::new(),
         package: None,
+        docs: Docs::default(),
     };
     // The package the main file is in (v0.59), and its dependencies. A
     // manifest that cannot be used stops the load: nothing in the package
@@ -398,6 +408,15 @@ pub fn load_with(
         }
         let tokens = lexed.tokens.clone();
         let parsed = parse(&file, &text, lexed.tokens);
+        if parsed.diagnostics.is_empty() {
+            map.docs.add(
+                &file,
+                &parsed.program.items,
+                &text,
+                &lexed.comments,
+                first_line,
+            );
+        }
         diagnostics.extend(parsed.diagnostics);
         let dir = if index == 0 {
             main_dir.clone()

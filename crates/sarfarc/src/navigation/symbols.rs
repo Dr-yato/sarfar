@@ -32,6 +32,7 @@ use serde::Serialize;
 
 use super::{function_signature, item_name, signature, Analysis, SymbolKind};
 use crate::ast::*;
+use crate::docs::{Doc, Docs};
 use crate::lexer::lex;
 use crate::parser::parse;
 use crate::run_options::Imports;
@@ -65,6 +66,11 @@ pub struct FileSymbol {
     /// out of the JSON when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contracts: Vec<String>,
+    /// Its doc comment (v0.94), the author's words, as
+    /// [`crate::docs::Doc::told`] gives them. Left out of the JSON without
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_note: Option<String>,
     pub children: Vec<FileSymbol>,
 }
 
@@ -149,7 +155,7 @@ pub fn import_hover_at(
             .items
             .iter()
             .find(|item| item_name(item).is_some_and(|(n, _)| n == internal))?;
-        let place = |span: Span| (String::new(), span);
+        let place = |span: Span| (String::new(), span, None);
         let mut symbol = symbol_of(item, &place)?;
         if let Item::Const(c) = item {
             cx.type_constant(&mut symbol, c);
@@ -343,7 +349,9 @@ fn parsed(path: &str, source: &str) -> Option<Vec<FileSymbol>> {
     if !super::parsed_whole(&parsed.diagnostics) {
         return None;
     }
-    let here = |span: Span| (path.to_string(), span);
+    let mut docs = Docs::default();
+    docs.add(path, &parsed.program.items, source, &lexed.comments, 1);
+    let here = |span: Span| (path.to_string(), span, docs.of(span).map(Doc::told));
     Some(
         parsed
             .program
@@ -355,7 +363,8 @@ fn parsed(path: &str, source: &str) -> Option<Vec<FileSymbol>> {
 }
 
 /// Where a span of a declaration is: its file, and the span in that file.
-type Place<'a> = dyn Fn(Span) -> (String, Span) + 'a;
+/// For the span of a name, its doc comment too (v0.94).
+type Place<'a> = dyn Fn(Span) -> (String, Span, Option<String>) + 'a;
 
 fn leaf(
     name: String,
@@ -365,8 +374,8 @@ fn leaf(
     name_span: Span,
     place: &Place<'_>,
 ) -> FileSymbol {
-    let (file, span) = place(span);
-    let (_, name_span) = place(name_span);
+    let (file, span, _) = place(span);
+    let (_, name_span, author_note) = place(name_span);
     FileSymbol {
         name,
         kind,
@@ -375,6 +384,7 @@ fn leaf(
         span,
         name_span,
         contracts: Vec::new(),
+        author_note,
         children: Vec::new(),
     }
 }
@@ -612,6 +622,23 @@ fn symbol_of(item: &Item, place: &Place<'_>) -> Option<FileSymbol> {
 }
 
 impl Analysis {
+    /// The head of the declaration whose name stands at `name`, for hover
+    /// (v0.94), with the names the main file uses.
+    pub(super) fn head_of(&self, name: Span) -> Option<String> {
+        let place = |span: Span| (String::new(), span, None);
+        self.program.items.iter().find_map(|item| {
+            let mut symbol = symbol_of(item, &place)?;
+            if let Item::Const(c) = item {
+                self.type_constant(&mut symbol, c);
+            }
+            let found = std::iter::once(&symbol)
+                .chain(&symbol.children)
+                .find(|s| s.name_span == name)?;
+            let ns = self.map.namespaces();
+            Some(ns.listed_names(0, &found.signature))
+        })
+    }
+
     /// What a loaded program adds to the main file's symbols: the type of
     /// each constant that does not write one, and the `pub` items each
     /// import alias reaches.
@@ -660,9 +687,11 @@ impl Analysis {
             return Vec::new();
         };
         let place = |span: Span| {
-            self.map
+            let (file, local) = self
+                .map
                 .locate(span)
-                .unwrap_or_else(|| (String::new(), span))
+                .unwrap_or_else(|| (String::new(), span));
+            (file, local, self.map.docs().of(span).map(Doc::told))
         };
         list.names
             .iter()
@@ -694,9 +723,11 @@ impl Analysis {
             return Vec::new();
         };
         let place = |span: Span| {
-            self.map
+            let (file, local) = self
+                .map
                 .locate(span)
-                .unwrap_or_else(|| (String::new(), span))
+                .unwrap_or_else(|| (String::new(), span));
+            (file, local, self.map.docs().of(span).map(Doc::told))
         };
         members
             .into_iter()
