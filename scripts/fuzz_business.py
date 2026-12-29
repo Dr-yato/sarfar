@@ -481,6 +481,8 @@ class Maker:
         if not places or not found or not self.turn:
             return None
         place, turn, scopes = self.pick(places), self.turn, self.scopes
+        # A text that holds itself many times would soon be all there is.
+        tamed = lambda text: f"brief({text})" if gives == "text" else self.tamed(gives, text)
         way = self.pick(["name", "name", "map", "fold", "count", "sort"])
         type, items, lines = "int", None, []
         if way == "sort" or way != "name" and self.chance(0.6):
@@ -501,11 +503,11 @@ class Maker:
                 loan, own = self.fresh("l"), Var(self.fresh("o"), var.type, False)
                 lent += [f"{loan} := &{var.name}", f"{own.name} := clone({loan})"]
                 self.scopes[0].append(own)
-        text = self.tamed(gives, self.value(gives, 1))
+        text = tamed(self.value(gives, 1))
         test = self.value("bool", 1)
         key = self.pick(self.places("eur") + self.places("dec") + self.places("int")) if type != "int" else "0"
         self.turn, self.scopes = turn, scopes
-        body, total = "\n".join([*lent, text]), self.tamed(gives, f"{place} + {{}}")
+        body, total = "\n".join([*lent, text]), tamed(f"{place} + {{}}")
         given = f"{n.name}: {TYPES[type]}"
         if way == "name":
             name, each = self.fresh("f"), self.fresh("i")
@@ -529,7 +531,7 @@ class Maker:
             return [f"sort_by(&mut {items}, fn({a}: {TYPES[type]}, {b}: {TYPES[type]}) -> bool {{", *lent, f"{one} < {other}", "})"]
         sum = self.fresh("s")
         return [*lines, f"{place} = fold(&{items}, {place}, fn({sum}: {TYPES[gives]}, {given}) -> {TYPES[gives]} {{",
-                *lent, self.tamed(gives, f"{sum} + {text}"), "})"]
+                *lent, tamed(f"{sum} + {text}"), "})"]
 
     def do_tie(self, room):
         """Something rounded at just half of its last place, up in one turn and
