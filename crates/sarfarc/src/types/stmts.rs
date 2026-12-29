@@ -8,9 +8,56 @@ use super::loop_vars::LoopHead;
 use super::{Checker, Seed};
 use crate::ast::*;
 use crate::diagnostics::{ErrorId, MAX_DIAGNOSTICS};
+use crate::pretty::expr_text;
 use crate::span::Span;
 
 impl Checker {
+    /// A statement that is a value which nothing uses (v0.92): one that does
+    /// nothing at all, such as the second line of `x := a` and `- b`, or a
+    /// `Result` whose `Err` would be lost without a sound.
+    fn unused_value(&mut self, expr: &Expr, ty: &Type) {
+        if ty.contains_error() || crate::prelude::in_prelude(expr.span().start.line) {
+            return;
+        }
+        let text = expr_text(expr);
+        let short = crate::db::shown(text.lines().next().unwrap_or_default(), 60);
+        let (message, fix) = match expr {
+            Expr::Call { .. }
+            | Expr::Apply { .. }
+            | Expr::Try { .. }
+            | Expr::If { .. }
+            | Expr::Match { .. } => {
+                if !matches!(ty, Type::Enum(name, _) if name == "Result") {
+                    return;
+                }
+                (
+                    format!("`{short}` returns a `Result`, and nothing looks at it: an `Err` would be lost"),
+                    "Pass the error on with `?` after the call, or `match` on the `Result`. Where an `Err` does not matter, say so: bind it to a name, `ignored := ...`.".to_string(),
+                )
+            }
+            Expr::Error { .. } => return,
+            _ => {
+                let fix = match expr {
+                    Expr::Unary { op: UnaryOp::Neg, .. } => "If it belongs to the line before, put the whole expression in `(...)`, inside which it can go over several lines: `total := (net` and in the next line `- discount)`. If not, bind the value to a name or remove the line.".to_string(),
+                    Expr::Binary { op: BinOp::Eq, left, right, .. } => format!("`==` compares. To give `{0}` a new value write `{0} = {1}`; to check that the two are equal, `assert_eq({0}, {1})`.", expr_text(left), expr_text(right)),
+                    _ => format!("Use it, or remove the line. A function gives back what `return` says: `return {short}`."),
+                };
+                (
+                    format!("nothing uses the value of `{short}`, so this statement does nothing"),
+                    fix,
+                )
+            }
+        };
+        self.emit(
+            ErrorId::UnusedValue,
+            expr.span(),
+            message,
+            Some(fix),
+            None,
+            Some(ty.to_string()),
+        );
+    }
+
     pub(super) fn check_block(
         &mut self,
         block: &Block,
@@ -617,8 +664,9 @@ impl Checker {
             Stmt::Expr { expr, .. } => {
                 // The one place a call that returns nothing may be (v0.72).
                 self.stmt_call = true;
-                let _ = self.check_expr(expr, None);
+                let ty = self.check_expr(expr, None);
                 self.stmt_call = false;
+                self.unused_value(expr, &ty);
                 self.is_panic_call(expr)
             }
             Stmt::Block { body, .. } => self.check_block(body, ret, Vec::new()),

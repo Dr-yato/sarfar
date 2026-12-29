@@ -279,6 +279,8 @@ pub enum ErrorId {
     DatabaseNotAsked,
     /// A text between `"""` that begins on their line (v0.92).
     TextLines,
+    /// A statement whose value nothing uses (v0.92).
+    UnusedValue,
 }
 
 impl ErrorId {
@@ -407,6 +409,7 @@ impl ErrorId {
         ErrorId::StatementWrites,
         ErrorId::DatabaseNotAsked,
         ErrorId::TextLines,
+        ErrorId::UnusedValue,
     ];
 
     pub fn code(self) -> &'static str {
@@ -535,6 +538,7 @@ impl ErrorId {
             ErrorId::StatementWrites => "SFR-E0136",
             ErrorId::DatabaseNotAsked => "SFR-E0137",
             ErrorId::TextLines => "SFR-E0138",
+            ErrorId::UnusedValue => "SFR-E0139",
         }
     }
 
@@ -664,6 +668,7 @@ impl ErrorId {
             ErrorId::StatementWrites => "sfr-e0136",
             ErrorId::DatabaseNotAsked => "sfr-e0137",
             ErrorId::TextLines => "sfr-e0138",
+            ErrorId::UnusedValue => "sfr-e0139",
         }
     }
 
@@ -705,6 +710,7 @@ impl ErrorId {
             | ErrorId::InexactDivision
             | ErrorId::NoValue
             | ErrorId::ReturnValue
+            | ErrorId::UnusedValue
             | ErrorId::DateArithmetic
             | ErrorId::CurrencyTypes
             | ErrorId::JsonType
@@ -1214,7 +1220,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 124);
+        assert_eq!(seen.len(), 125);
     }
 
     #[test]

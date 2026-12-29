@@ -81,9 +81,6 @@ struct Lexer<'a> {
     /// The previous token was `.`: a number now is a tuple position, so
     /// `t.0.1` is two of them, not `t` and the float `0.1` (v0.32).
     after_dot: bool,
-    /// The last token is an operator between two values, so what follows on
-    /// the next line belongs to it (v0.92).
-    after_operator: bool,
     /// Depth of `{...}` string interpolations currently being lexed.
     interp: u32,
     /// Set after `SFR-E0046`: lexing stopped, and later errors would only be
@@ -107,7 +104,6 @@ impl<'a> Lexer<'a> {
             brace_groups: Vec::new(),
             block_may_follow: false,
             after_dot: false,
-            after_operator: false,
             interp: 0,
             aborted: false,
             first_line: 1,
@@ -117,7 +113,6 @@ impl<'a> Lexer<'a> {
     fn next_token(&mut self) -> Token {
         let token = self.next_token_raw();
         self.after_dot = matches!(token.kind, TokenKind::Dot);
-        self.after_operator = goes_on(token.kind.class());
         self.block_may_follow = matches!(
             token.kind,
             TokenKind::Ident(_)
@@ -644,7 +639,7 @@ impl<'a> Lexer<'a> {
                     let start = self.pos_now();
                     let end = Pos::new(start.line, start.column.saturating_add(1));
                     self.bump_char();
-                    if self.interp == 0 && self.group == 0 && !self.after_operator {
+                    if self.interp == 0 && self.group == 0 {
                         return Some(Token {
                             kind: TokenKind::Newline,
                             span: Span::new(start, end),
@@ -771,9 +766,9 @@ fn char_label(ch: char) -> String {
     }
 }
 
-/// Whether a token is an operator that stands between two values, after
-/// which an expression goes on in the next line (v0.92).
-pub(crate) fn goes_on(class: Tk) -> bool {
+/// Whether a token is an operator that stands between two values (v0.92):
+/// a line that ends or begins with one is half of an expression.
+pub(crate) fn joins_values(class: Tk) -> bool {
     matches!(
         class,
         Tk::Plus

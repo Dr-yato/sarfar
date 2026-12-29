@@ -7,6 +7,9 @@ use crate::diagnostics::ErrorId;
 use crate::lexer::{Tk, Token, TokenKind};
 use crate::span::{Pos, Span};
 
+/// The fix for an expression that was cut by the end of a line (v0.92).
+const OVER_LINES: &str = "The end of a line ends a statement, except inside brackets: put the whole expression in `(...)`, and it can go over as many lines as it needs, for example `total := (net` and in the next line `+ tax)`.";
+
 impl Parser<'_> {
     /// At `(`: true when the first argument is written `name: value`.
     pub(super) fn named_args_follow(&mut self) -> bool {
@@ -137,10 +140,19 @@ impl Parser<'_> {
     pub(super) fn parse_primary(&mut self) -> Expr {
         if self.at_expr_boundary() {
             let span = self.peek().span;
+            // A line that ends with an operator (v0.92).
+            let ends = self.at(Tk::Newline)
+                && self.tokens[..self.pos]
+                    .last()
+                    .is_some_and(|t| crate::lexer::joins_values(t.kind.class()));
             self.error(
                 span,
                 "expected an expression",
-                Some("Write a value, a name, or a parenthesized expression.".into()),
+                Some(if ends {
+                    OVER_LINES.into()
+                } else {
+                    "Write a value, a name, or a parenthesized expression.".into()
+                }),
             );
             return Expr::Error { span };
         }
@@ -257,23 +269,27 @@ impl Parser<'_> {
             }
             TokenKind::Error => Expr::Error { span: tok.span },
             _ => {
+                let what = tok.kind.describe();
                 // A line that begins with an operator (v0.92): the one
                 // before ended its statement.
-                let class = tok.kind.class();
-                let goes_on = crate::lexer::goes_on(class)
-                    && self.tokens[..self.pos.saturating_sub(1)]
-                        .last()
-                        .is_none_or(|t| t.kind.class() == Tk::Newline);
-                let what = tok.kind.describe();
+                let begins = self.tokens[..self.pos.saturating_sub(1)]
+                    .last()
+                    .is_none_or(|t| t.kind.class() == Tk::Newline);
+                let cut = begins && crate::lexer::joins_values(tok.kind.class());
                 self.error(
                     tok.span,
                     format!("expected an expression, found {what}"),
-                    Some(if goes_on {
-                        format!("An expression goes on in the next line only after an operator, or inside `(...)`: write {what} at the end of the line before.")
+                    Some(if cut {
+                        OVER_LINES.into()
                     } else {
                         "Write a value, a name, or a parenthesized expression.".into()
                     }),
                 );
+                // The rest of the line says nothing more.
+                while cut && !matches!(self.peek().kind.class(), Tk::Newline | Tk::RBrace | Tk::Eof)
+                {
+                    self.bump();
+                }
                 Expr::Error { span: tok.span }
             }
         }
