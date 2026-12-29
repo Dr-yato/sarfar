@@ -192,6 +192,19 @@ def dec_div_round(a, b, places, mode):
     return dec(rounded(a[0] * 10 ** (b[1] + places), b[0] * 10 ** a[1], mode), places)
 
 
+def to_fixed(a, places, mode="HalfUp"):
+    """A text, which has room for any number."""
+    in_places(places)
+    return show(Dec((rounded(a[0] * 10**places, 10 ** a[1], mode), places)))
+
+
+def read_fixed(a, places, mode):
+    """What `parse_decimal` makes of it: 7 for one that is too large."""
+    in_places(places)
+    n = rounded(a[0] * 10**places, 10 ** a[1], mode)
+    return Dec((n, places)) if abs(n) <= MOST else Dec((7, 0))
+
+
 def to_int(a, mode="Down"):
     return whole(rounded(a[0], 10 ** a[1], mode))
 
@@ -316,7 +329,8 @@ def allocate(m, weights):
         raise Stop("SFR-E0047")
     size, all = abs(m[0]), sum(weights)
     if all // math.gcd(*weights) > MOST or max(weights) > MOST:
-        # Not in the docs: the weights are added up in 128 bits.
+        # They must fit with the same number of places, and their sum
+        # without the common factor.
         raise Stop("SFR-E0020")
     parts = [size * weight // all for weight in weights]
     rests = [size * weight % all for weight in weights]
@@ -776,8 +790,8 @@ class Maker:
         if kind == 10:
             return self.op("abs({})", lambda a: dec(abs(a[0]), a[1]), v())
         if kind == 11:
-            # Of two equal ones, `1.5` and `1.50`, the docs do not say which:
-            # `min` gives the first, and `max` the second.
+            # Of two equal ones, `1.5` and `1.50`, `min` gives the first, and
+            # `max` the second.
             return self.op("min({}, {})", lambda a, b: b if compare(b, a) < 0 else a, v(), v())
         if kind == 12:
             return self.op("max({}, {})", lambda a, b: a if compare(a, b) > 0 else b, v(), v())
@@ -800,7 +814,7 @@ class Maker:
         if way == 0:
             return self.op("parse_decimal(to_string({})).unwrap_or(7d)", lambda a: a, v())
         if way == 1:
-            return self.op("parse_decimal(to_fixed({}, {}, {})).unwrap_or(7d)", dec_round, v(), self.digits(), v("mode"))
+            return self.op("parse_decimal(to_fixed({}, {}, {})).unwrap_or(7d)", read_fixed, v(), self.digits(), v("mode"))
         return self.op("sum([{}, {}, {}])", lambda *all: add_up(list(all)), v(), v(), v())
 
     def make_int(self, depth):
@@ -939,8 +953,8 @@ class Maker:
         way = self.rng.randrange(4)
         if way == 1:
             places = self.rng.randrange(19)
-            fixed = self.op(f"to_fixed({{}}, {places}, {{}})", lambda a, r: show(dec_round(a, places, r)), self.expr("dec", 1), self.expr("mode", 0))
-            return fixed if self.chance(0.7) else self.op(f"to_fixed({{}}, {places})", lambda a: show(dec_round(a, places)), self.expr("dec", 1))
+            fixed = self.op(f"to_fixed({{}}, {places}, {{}})", lambda a, r: to_fixed(a, places, r), self.expr("dec", 1), self.expr("mode", 0))
+            return fixed if self.chance(0.7) else self.op(f"to_fixed({{}}, {places})", lambda a: to_fixed(a, places), self.expr("dec", 1))
         if way == 0:
             return self.op('group_digits({}, ",")', lambda x: grouped(show(x), ","), value)
         return self.op("to_string({})", show, value)
