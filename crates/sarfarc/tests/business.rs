@@ -1223,3 +1223,98 @@ main {
     }
     assert_eq!(run(src, None, Some(least), false).stdout, "12.345\n");
 }
+
+/// An amount that a closure captured is `money` in any currency, whatever its body
+/// asks of it in one of its branches: no call looks at it.
+#[test]
+fn a_captured_amount_in_another_currency() {
+    let src = r#"eur(m: money[EUR]) -> decimal {
+    return amount(m)
+}
+main {
+    x: money := money(3d, "USD")
+    f := fn(n: int) -> decimal { 
+        mut t := 0d
+        if n > 150 {
+            t = t + eur(x)
+        }
+        return t + amount(x)
+    }
+    mut t := 0d
+    for i in 0..200 {
+        t = t + f(i)
+    }
+    echo("{t} {x}")
+}
+"#;
+    stops(src, "", ("SFR-E0108", 9, 25), (3353, 3353));
+}
+
+/// What is known of the currency in a variable goes when it gets a new amount,
+/// also where the sum is made in its register at once.
+#[test]
+fn an_amount_in_another_currency_from_a_sum() {
+    let src = r#"eur(m: money[EUR]) -> decimal {
+    return amount(m)
+}
+usd(m: money[USD]) -> decimal {
+    return amount(m)
+}
+main {
+    dollars := money(3d, "USD")
+    mut x: money := money(1d, "EUR")
+    mut y: money := money(1d, "EUR")
+    mut t := 0d
+    for i in 0..200 {
+        if i < 0 {
+            t = t + usd(x)
+        }
+        t = t + eur(x)
+        x = y + y
+        t = t + eur(x)
+        if i == 150 {
+            y = dollars
+        }
+    }
+    echo("{t} {x}")
+}
+"#;
+    stops(src, "", ("SFR-E0108", 18, 21), (6093, 6093));
+}
+
+/// The same in a run that counts, where ops assign the sum of two variables that
+/// are lent.
+#[test]
+fn an_amount_in_another_currency_that_ops_assign() {
+    let src = r#"eur(m: money[EUR]) -> decimal {
+    return amount(m)
+}
+touch(m: &money) -> int {
+    return 1
+}
+main {
+    dollars := money(3d, "USD")
+    mut x: money := money(1d, "EUR")
+    mut a: money := money(1d, "EUR")
+    mut b: money := money(1d, "EUR")
+    mut t := 0d
+    mut n := touch(&a) + touch(&b)
+    for i in 0..200 {
+        x = a + b
+        if i != 151 {
+            t = t + eur(x)
+        }
+        if i == 150 {
+            a = dollars
+            b = dollars
+        }
+        if i == 155 {
+            a = money(1d, "EUR")
+            b = money(1d, "EUR")
+        }
+    }
+    echo("{t} {x}")
+}
+"#;
+    stops(src, "", ("SFR-E0108", 17, 25), (5369, 5369));
+}

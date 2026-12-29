@@ -17,7 +17,7 @@ impl<'a> Builder<'_, 'a> {
             kinds.push(self.known(i));
         }
         let captured = kinds.len() - argc;
-        let unit = leaf(self.vm, self.flat, func, &kinds)?;
+        let unit = leaf(self.vm, self.flat, func, &kinds, captured)?;
         // Each amount in the currency that the type of its parameter names.
         for i in 0..argc {
             let (_, wanted) = self.flat.units[unit as usize].params[captured + i];
@@ -348,7 +348,10 @@ impl<'a> Builder<'_, 'a> {
                         let own = a as usize >= base + params;
                         let placed = self.labels.contains(&Some(count as u32));
                         match self.out.last_mut().and_then(result_of) {
-                            Some(to) if own && !placed && *to == a => *to = result,
+                            Some(to) if own && !placed && *to == a => {
+                                *to = result;
+                                self.coins.remove(&result);
+                            }
                             _ => self.emit(Ins::Mov(result, a)),
                         }
                     }
@@ -644,6 +647,12 @@ impl<'a> Builder<'_, 'a> {
             // Until then it is where the ops have it.
             self.state.locals[at as usize].plain = None;
             self.emit(Ins::Get(kind, at, at));
+            // They look at its currency only where its type names one, and what
+            // is known of it may come from another place.
+            let wanted = self.state.locals[at as usize].currency;
+            if let (Kind::Money, Some(wanted)) = (kind, wanted) {
+                self.emit(Ins::Currency(at, wanted));
+            }
             self.state.locals[at as usize].plain = Some(kind);
             self.point = None;
         }
