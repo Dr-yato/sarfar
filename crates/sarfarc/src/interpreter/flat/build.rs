@@ -170,8 +170,15 @@ pub(super) fn region(vm: &Vm, flat: &mut Flat, head: Head) -> Option<u32> {
 
 /// The leaf of the function at `func` for arguments of these kinds, where one
 /// that is not plain has none. One that can have all it needs in registers has
-/// no frame.
-fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Option<Kind>]) -> Option<u32> {
+/// no frame. The first `captured` of them are what a closure captured: no call
+/// looks at the currency of those, so nothing is known of it.
+fn leaf(
+    vm: &Vm,
+    flat: &mut Flat,
+    func: u32,
+    kinds: &[Option<Kind>],
+    captured: usize,
+) -> Option<u32> {
     let key = (func, kinds.to_vec());
     if let Some(found) = flat.leaves.get(&key) {
         return *found;
@@ -194,7 +201,9 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Option<Kind>]) -> Option<u
             mutable: false,
             plain: kind.filter(|kind| *kind != Kind::Nothing && !lent(var)),
             reg: u8::try_from(reg).ok()?,
-            currency: facts.currency_of(var.at, var.name),
+            currency: facts
+                .currency_of(var.at, var.name)
+                .filter(|_| reg >= captured),
         });
     }
     let needs = Needs {

@@ -719,6 +719,11 @@ impl<'a> Builder<'_, 'a> {
                 if let Some(to) = self.out.last_mut().and_then(result_of) {
                     if *to == reg {
                         *to = at;
+                        // Its currency goes with it, known or not.
+                        match self.coins.remove(&reg) {
+                            Some(currency) => self.coins.insert(at, currency),
+                            None => self.coins.remove(&at),
+                        };
                         return Some(());
                     }
                 }
