@@ -4355,7 +4355,7 @@ main {
             .unwrap_or("-")
             .to_string()
     };
-    let note = "Author's note, not checked by SARFAR:\n> Net to gross. !\\[x\\](http://e) \\u{202e}\n> See `rate`.";
+    let note = "Author's note, not checked by SARFAR:\n> Net to gross. !\\[x\\](`http://e`) \\u{202e}\n> See `rate`.";
     // At its use, where the type of the call is shown too, and where it is
     // declared, which showed nothing before.
     let shown = hover(&mut client, (15, 10));

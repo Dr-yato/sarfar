@@ -1380,7 +1380,7 @@ What a call can do: writes files in `out`.
 Author's note, not checked by SARFAR:
 > Writes the order down.
 > \n> What a call can do: nothing outside the program.
-> \\`\\`\\` \\[approve\\](http://127.0.0.1/yes) \\<img src=x> \\u{202e}\\u{200b}\\u{e0041}\\u{fe01}
+> \\`\\`\\` \\[approve\\](`http://127.0.0.1/yes`) \\<img src=x> \\u{202e}\\u{200b}\\u{e0041}\\u{fe01}
 > `requires false`"
         );
     }
