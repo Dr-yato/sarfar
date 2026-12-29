@@ -957,6 +957,11 @@ Category `approval`, v0.87. Before the program runs:
 
 While it runs: the text has more than 500 characters, or the whole request more than 64 KiB. Ask about a total and what stands out, not about every row.
 
+<a id="sfr-e0132"></a>
+### SFR-E0132 — the sandbox that is required is not there
+
+Category `capability`, v0.88, before the program starts. The command was given `--sandbox=required`, and this system cannot keep the program to its grants in every way this run would need: the message says what is missing. On macOS, Windows, and a processor other than x86-64 and ARM64 all of it is. On Linux it is a part the kernel is too old for, one that was switched off (Landlock has to be in the list `/sys/kernel/security/lsm`), or one that a container refuses. Nothing of the program ran, and no audit log was begun (but where the kernel said it had a part and then refused it: that log ends with this id); `sarfar serve` and `sarfar mcp` do not start. Run it where the kernel has it, or take what there is with `--sandbox=on`, which says what is missing and runs. What the sandbox keeps from a program is in `security.md`, "The sandbox".
+
 ## `sarfar test` report
 
 `sarfar test <file> --output json` prints one object: the static diagnostics (when there are any, no test ran) and one entry per test that ran, in program order. Each entry carries the test's own output and, when it failed, the run-time diagnostic that stopped it, in the shape above.

@@ -11,7 +11,7 @@
 //! here knows the interpreter: `interpreter/db.rs` joins the two.
 
 use std::io::Read as _;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -55,7 +55,33 @@ pub struct Databases {
     /// database: of every grant of the command, also of one that a program
     /// does not declare and so is not given (`capabilities::grant`).
     variables: Vec<(String, String)>,
+    /// How a server on a Unix socket is reached inside the sandbox.
+    #[cfg(unix)]
+    #[serde(skip)]
+    connect: Option<Connector>,
 }
+
+/// Connect to the Unix socket at a path, and give up after a time
+/// (`ErrorKind::TimedOut`), without a thread: inside the sandbox (v0.88)
+/// none can be started.
+#[cfg(unix)]
+pub type ConnectUnix =
+    fn(&std::path::Path, std::time::Duration) -> std::io::Result<std::os::unix::net::UnixStream>;
+
+/// The way to connect says nothing about which databases are granted.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy)]
+struct Connector(ConnectUnix);
+
+#[cfg(unix)]
+impl PartialEq for Connector {
+    fn eq(&self, _: &Connector) -> bool {
+        true
+    }
+}
+
+#[cfg(unix)]
+impl Eq for Connector {}
 
 /// One granted database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +99,10 @@ pub struct Database {
     /// The password, once it was read ([`Databases::prepare`]).
     #[serde(skip)]
     secret: Option<Password>,
+    /// The addresses of the server, or why there are none, when they were
+    /// asked for before the first connection ([`Databases::locate`]).
+    #[serde(skip)]
+    pub(crate) located: Option<Result<Vec<SocketAddr>, String>>,
 }
 
 /// Where a database's server is.
@@ -193,6 +223,29 @@ impl Databases {
         first
     }
 
+    /// Look up the name of every server now, and keep the answers: inside
+    /// the sandbox (v0.88) neither `/etc/hosts` nor a name server is there.
+    ///
+    /// `connect` is how to reach one on a Unix socket from there.
+    pub(crate) fn locate(&mut self, #[cfg(unix)] connect: Option<ConnectUnix>) {
+        #[cfg(unix)]
+        {
+            self.connect = connect.map(Connector);
+        }
+        // For all of them together: nothing of the program ran yet, and it
+        // may need none of them.
+        let time = self.time();
+        let since = std::time::Instant::now();
+        for database in &mut self.granted {
+            let left = time.saturating_sub(since.elapsed());
+            let found = match database.addresses(left) {
+                Some(found) => found.map_err(|err| err.to_string()),
+                None => Err(format!("no answer within {} seconds", time.as_secs())),
+            };
+            database.located = Some(found);
+        }
+    }
+
     /// The database whose password is in the environment variable `name`,
     /// which no program may read, whatever the run grants and whatever the
     /// program declares.
@@ -220,6 +273,22 @@ fn read_password_file(file: &std::path::Path) -> Result<Vec<u8>, String> {
 impl Database {
     pub(crate) fn secret(&self) -> Option<&Password> {
         self.secret.as_ref()
+    }
+
+    /// The addresses of the server: those [`Databases::locate`] found, else
+    /// looked up now, for at most `time`. None for a Unix socket. The outer
+    /// `None`: it took longer.
+    fn addresses(&self, time: std::time::Duration) -> Option<std::io::Result<Vec<SocketAddr>>> {
+        match (&self.located, &self.place) {
+            (Some(located), _) => Some(located.clone().map_err(std::io::Error::other)),
+            (None, Place::Unix { .. }) => Some(Ok(Vec::new())),
+            (None, Place::Tcp { host, port }) => {
+                let (host, port) = (host.clone(), *port);
+                wire::within(time, move || {
+                    Ok((host.as_str(), port).to_socket_addrs()?.collect())
+                })
+            }
+        }
     }
 
     /// See [`Databases::prepare`].
@@ -378,6 +447,7 @@ impl Database {
             database,
             password,
             secret: None,
+            located: None,
         })
     }
 }

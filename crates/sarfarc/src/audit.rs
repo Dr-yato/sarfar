@@ -71,6 +71,12 @@ pub enum AuditRecord {
         /// text, never the arguments, which may hold secrets.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<CallHeader>,
+        /// `required` when the run was one that does not start without the
+        /// whole sandbox (v0.88). Absent for every other: what a run got of
+        /// a sandbox it can do without depends on the machine, and the log
+        /// is the same on every one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sandbox: Option<String>,
     },
     /// A value rounded once: `exact` is the unrounded value, `result` the
     /// rounded one, `difference` is `result - exact`. `named` is false for
@@ -835,6 +841,10 @@ impl Recorder {
                     .as_ref()
                     .and_then(|name| name.request.clone()),
             }),
+            sandbox: options
+                .sandbox
+                .filter(|sandbox| sandbox.required)
+                .map(|_| "required".to_string()),
         };
         if let Err(err) = recorder.write(header) {
             let AuditTo::File(file) = &audit.to else {

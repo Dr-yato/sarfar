@@ -258,6 +258,8 @@ pub enum ErrorId {
     /// values have no name, a request that is too long for a person to read,
     /// or a test's answer outside a test (v0.87).
     ApprovalCall,
+    /// A sandbox that is required and that the system does not have (v0.88).
+    Sandbox,
     /// The worker process of a command or of a `sarfar mcp` call ended
     /// abnormally: a signal, a panic, an exit code no command gives, or it
     /// could not be started. Reported by the process that started it.
@@ -383,6 +385,7 @@ impl ErrorId {
         ErrorId::ApprovalNeeded,
         ErrorId::ApprovalDenied,
         ErrorId::ApprovalCall,
+        ErrorId::Sandbox,
     ];
 
     pub fn code(self) -> &'static str {
@@ -504,6 +507,7 @@ impl ErrorId {
             ErrorId::ApprovalNeeded => "SFR-E0128",
             ErrorId::ApprovalDenied => "SFR-E0129",
             ErrorId::ApprovalCall => "SFR-E0130",
+            ErrorId::Sandbox => "SFR-E0132",
         }
     }
 
@@ -626,6 +630,7 @@ impl ErrorId {
             ErrorId::ApprovalNeeded => "sfr-e0128",
             ErrorId::ApprovalDenied => "sfr-e0129",
             ErrorId::ApprovalCall => "sfr-e0130",
+            ErrorId::Sandbox => "sfr-e0132",
         }
     }
 
@@ -735,7 +740,7 @@ impl ErrorId {
             ErrorId::DatabaseCall | ErrorId::DatabaseType | ErrorId::NestedTransaction => {
                 Category::Database
             }
-            ErrorId::DatabaseNotGranted => Category::Capability,
+            ErrorId::DatabaseNotGranted | ErrorId::Sandbox => Category::Capability,
             ErrorId::ApprovalNeeded | ErrorId::ApprovalDenied | ErrorId::ApprovalCall => {
                 Category::Approval
             }
@@ -1169,7 +1174,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 117);
+        assert_eq!(seen.len(), 118);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.87.
+//! SARFAR compiler library (`sarfarc`) v0.88.
 //!
 //! Pipeline implemented here:
 //!
@@ -70,10 +70,10 @@ pub use navigation::{
 };
 pub use package::{LockNote, LockStatus};
 pub use run_options::{
-    parse_bytes, same_env_name, Access, AuditOptions, AuditTo, CallName, EnvAccess, Imports, Input,
-    Interface, RunOptions, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS, DEFAULT_MCP_MEMORY,
-    DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS, DEFAULT_STRICT_MEMORY, DEFAULT_STRICT_OUTPUT,
-    DEFAULT_STRICT_SOURCE, DEFAULT_STRICT_STEPS,
+    parse_bytes, same_env_name, sandbox_held, Access, AuditOptions, AuditTo, CallName, EnvAccess,
+    Imports, Input, Interface, RunOptions, Sandbox, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS,
+    DEFAULT_MCP_MEMORY, DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS, DEFAULT_STRICT_MEMORY,
+    DEFAULT_STRICT_OUTPUT, DEFAULT_STRICT_SOURCE, DEFAULT_STRICT_STEPS,
 };
 pub use span::{Pos, Span};
 pub use testing::{
@@ -114,13 +114,19 @@ pub(crate) fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     // release build needs for code nested as deep as [`MAX_NESTING`]
     // allows (limits: the thread failed to start, and the process ended
     // in a panic, under about 270 MB).
+    // While it waits, the calling thread does what [`on_waiting_thread`]
+    // hands it.
     let cell = std::sync::Mutex::new(Some(work));
     std::thread::scope(|scope| {
         for size in [COMPILER_STACK_BYTES, MIN_COMPILER_STACK_BYTES] {
             let cell = &cell;
             // The work stays in `cell` until a thread starts and takes it,
             // so a refused start can be tried again with less.
+            let (hand, handed) = std::sync::mpsc::channel();
             let job = move || {
+                // Dropped with the thread, which ends the calling thread's
+                // wait below.
+                WAITING.with(|waiting| waiting.replace(Some(hand)));
                 let work = cell.lock().ok().and_then(|mut slot| slot.take());
                 work.map(|work| work())
             };
@@ -129,6 +135,9 @@ pub(crate) fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
                 .stack_size(size)
                 .spawn_scoped(scope, job)
             {
+                for work in handed {
+                    work();
+                }
                 match handle.join() {
                     Ok(Some(value)) => return value,
                     Ok(None) => unreachable!("the work runs once"),
@@ -143,6 +152,28 @@ pub(crate) fn on_compiler_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
         );
         std::process::exit(3);
     })
+}
+
+type Handed = Box<dyn FnOnce() + Send>;
+
+thread_local! {
+    /// The way to the thread that waits for this one.
+    static WAITING: std::cell::RefCell<Option<std::sync::mpsc::Sender<Handed>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// From the thread a program runs on ([`Sandbox::raise`]), do `work` on the
+/// one that waits for it, and return what it gives. `None` on any other
+/// thread: nothing was done.
+pub fn on_waiting_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (give, given) = std::sync::mpsc::channel();
+    let job: Handed = Box::new(move || {
+        let _ = give.send(work());
+    });
+    WAITING.with(|waiting| waiting.borrow().as_ref()?.send(job).ok())?;
+    given.recv().ok()
 }
 
 /// The smallest stack the compiler thread is started with (limits).
@@ -299,6 +330,9 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         None,
         &options.args,
     );
+    if let Err(diagnostic) = options.before_sandbox(path) {
+        return Report::failure("", vec![*diagnostic]).with_capabilities(listed);
+    }
     // The audit log (v0.79) is opened, and its header written, before
     // the program starts: a run that asks for a log never runs without.
     let mut recorder = match &options.audit {
@@ -310,16 +344,19 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         },
         None => None,
     };
-    let exec = execute_audited(
-        path,
-        source,
-        &program,
-        &types,
-        &checks,
-        &json,
-        &options,
-        recorder.as_mut(),
-    );
+    let exec = match options.enter_sandbox(path) {
+        Ok(()) => execute_audited(
+            path,
+            source,
+            &program,
+            &types,
+            &checks,
+            &json,
+            &options,
+            recorder.as_mut(),
+        ),
+        Err(diagnostic) => interpreter::ExecOutput::stopped(*diagnostic),
+    };
     let mut diagnostics = compiled.map.fix_all(exec.diagnostics);
     let (mut records, mut seal) = (Vec::new(), None);
     if let Some(recorder) = recorder {
@@ -607,7 +644,7 @@ impl ReadyCall {
         let function = function.as_str();
         let report = |status, diagnostics| call_report(function, status, diagnostics);
         let files = map.texts();
-        let run = RunOptions {
+        let mut run = RunOptions {
             stream: false,
             approvals: approvals::Approvals {
                 asked: approvals::Asked::of(
@@ -623,6 +660,11 @@ impl ReadyCall {
             call_name: asked.call_name.clone(),
             ..granted
         };
+        if let Err(diagnostic) = run.before_sandbox(path) {
+            let mut out = report(CallStatus::DoesNotStart, vec![*diagnostic]);
+            out.capabilities = listed;
+            return out;
+        }
         // The audit log of a call (limits): its header names the function and
         // the length and SHA-256 of the arguments, never the arguments, and
         // its `end` the result's, never the result: either may hold secrets.
@@ -639,16 +681,19 @@ impl ReadyCall {
             }
             None => None,
         };
-        let exec = interpreter::execute_entry(
-            path,
-            source,
-            &program,
-            &types,
-            &checks,
-            &json,
-            &run,
-            recorder.as_mut(),
-        );
+        let exec = match run.enter_sandbox(path) {
+            Ok(()) => interpreter::execute_entry(
+                path,
+                source,
+                &program,
+                &types,
+                &checks,
+                &json,
+                &run,
+                recorder.as_mut(),
+            ),
+            Err(diagnostic) => interpreter::ExecOutput::stopped(*diagnostic),
+        };
         let mut out = report(CallStatus::Returned, Vec::new());
         out.stdout = exec.stdout;
         out.capabilities = listed;
@@ -927,7 +972,7 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
         // It checked, and did not start (v0.54).
         Err(diagnostics) => return TestReport::not_started(diagnostics),
     };
-    let run = RunOptions {
+    let mut run = RunOptions {
         stream: false,
         // A test never writes an audit log.
         audit: None,
@@ -939,6 +984,12 @@ fn test_source_here(path: &str, source: &str, options: &TestOptions) -> TestRepo
         ),
         ..granted
     };
+    if let Err(diagnostic) = run
+        .before_sandbox(path)
+        .and_then(|()| run.enter_sandbox(path))
+    {
+        return TestReport::not_started(vec![*diagnostic]);
+    }
     let select = |name: &str| options.selects(name);
     let (runs, filtered_out, skipped) = execute_tests(
         path, source, &program, &types, &checks, &json, &run, &select,

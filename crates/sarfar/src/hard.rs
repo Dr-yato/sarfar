@@ -18,9 +18,9 @@
 //!   abnormal end. It never dies with the worker and never waits for it
 //!   without a deadline when a wall-clock limit is set.
 //!
-//! The worker is a resource boundary and a crash boundary. It is not a
-//! sandbox: it has the files, the environment, and the rights of the
-//! process that started it.
+//! The worker is a resource boundary and a crash boundary, and, where the
+//! kernel has what it takes, [`crate::sandbox`] is put up in it before the
+//! program runs.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -251,6 +251,7 @@ pub fn enter_worker(args: &[String]) -> Result<&[String], String> {
         std::process::exit(os::SETUP_EXIT);
     }
     let _ = WORKER.set(limits);
+    crate::sandbox::begin();
     Ok(&args[4..])
 }
 
@@ -268,13 +269,16 @@ pub enum Role {
 /// A worker whose limits are not the ones the command's own arguments
 /// give is refused: the worker argument cannot be used to run a strict
 /// command under weaker limits than its flags say.
-pub fn role(hard: &Hard) -> Result<Role, String> {
+///
+/// A command that asks for a sandbox (`sandboxed`) has a worker too, also
+/// without a limit: what the sandbox takes from a process is gone for good.
+pub fn role(hard: &Hard, sandboxed: bool) -> Result<Role, String> {
     match worker() {
         Some(applied) if applied == hard.worker_limits() => Ok(Role::Worker),
         Some(_) => Err(format!(
             "`{WORKER_ARG}` is internal: its limits are not those of the command it was given (docs/security.md)"
         )),
-        None if hard.any() => Ok(Role::Supervise(*hard)),
+        None if hard.any() || sandboxed => Ok(Role::Supervise(*hard)),
         None => Ok(Role::Direct),
     }
 }
@@ -1482,6 +1486,7 @@ mod tests {
             strict: false,
             access: None,
             call: None,
+            sandbox: None,
         };
         let secret = |seq: u64| AuditRecord::Secret {
             seq,
