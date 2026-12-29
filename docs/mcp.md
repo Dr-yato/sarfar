@@ -2,6 +2,8 @@
 
 `sarfar mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/specification) server. An AI agent (Claude Code, Claude Desktop, or any MCP client) starts it as a subprocess and calls its tools to check, run, test, format, and look up SARFAR code, and since v0.57 to find its way around it: a file's symbols, and the type, the definition, and the references of a name. The tools return the same diagnostics as `sarfar check --output json`, so an agent never has to scrape terminal text.
 
+These tools work on source text that the agent sends. To give an agent the functions of a program of yours as tools, without letting it change the program or the grants, start `sarfar serve` (["A server for one program"](#a-server-for-one-program-v090), below).
+
 It speaks MCP's stdio transport only: one JSON-RPC 2.0 message per line on stdin, one per line on stdout, and log lines on stderr. It opens no network port. It exits with status 0 when its stdin is closed, which is how clients stop it.
 
 `sarfar mcp` takes these options, all for the person who starts it: `--audit-key-file FILE` (v0.82), `--approvals DIR` with `--approval-key-file FILE` (v0.87, below), `--sandbox=required|on|off` (v0.88, "Sandbox and limits"), and since v0.80 `--hard-memory BYTES` and `--hard-seconds N`, the memory and CPU time the worker process of each request may take, and `--max-request BYTES` and `--max-result BYTES`, the longest request line read and the largest reply returned ("Workers and hard limits", below). Any other argument is a usage error, exit code 2.
@@ -58,6 +60,19 @@ The current MCP revision is **2026-07-28** (checked against the specification at
 `initialize` answers with the revision the client asked for when it is one of the four handshake revisions above. Otherwise, including when a client asks for 2026-07-28, which has no handshake, it answers with 2025-11-25, the newest one, and the client decides whether to go on. A modern request that names a revision the server does not have gets the error `-32022` (`Unsupported protocol version`) with `data.supported` and `data.requested`. `tools/list`, `tools/call`, or `server/discover` with neither `_meta` nor an earlier `initialize` gets `-32602`; `ping` is answered at any time.
 
 Methods: `initialize`, `notifications/initialized`, `ping`, `server/discover`, `tools/list`, and `tools/call`. Other notifications, such as `notifications/cancelled`, are ignored. A JSON-RPC batch (an array of messages, allowed by 2025-03-26) gets an array of replies.
+
+## A server for one program (v0.90)
+
+`sarfar serve FILE` speaks the protocol too, at `POST /mcp` and with `--stdio` over standard input and output ([serving.md](serving.md#for-an-ai-agent-the-entries-as-tools-v090)). Its tools are the `@entry` functions of `FILE`, and the person who starts it decides everything that is an argument of a tool here: the program, the grants, and the limits. It speaks the same revisions, by the same code, with these differences:
+
+| | `sarfar mcp` | `sarfar serve` |
+| --- | --- | --- |
+| Transport | stdio | stdio, and streamable HTTP with one JSON answer for each message: no event stream, no session |
+| Batches (2025-03-26) | Answered with an array | Refused, `-32600` |
+| Requests | One after the other | Calls at the same time, `--max-calls` of them |
+| `ttlMs`, `cacheScope` | An hour, `public`: the tools change with the binary | Five minutes, `private`: they change with the program, and may need a token |
+| The headers of 2026-07-28 (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) | None: there is no HTTP | Must be there over HTTP and agree with the body, else `-32020` |
+| `id` | Read as a number or a string and written again | Given back as it was written |
 
 ## Tools
 

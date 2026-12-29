@@ -14,6 +14,7 @@ mod http;
 mod lsp;
 mod mcp;
 mod os;
+mod protocol;
 mod sandbox;
 mod scan;
 mod serve;
@@ -375,7 +376,11 @@ COMMANDS:
                                          /openapi.json, /health (docs/serving.md). The program is
                                          checked once, at the start; every call runs in a worker
                                          process of its own, under the limits of a strict call. Plain
-                                         HTTP: a reverse proxy adds TLS
+                                         HTTP: a reverse proxy adds TLS. POST /mcp gives an AI agent the
+                                         same functions as tools of the Model Context Protocol
+        --stdio                          Open no port: read messages of the Model Context Protocol from
+                                         standard input, one on each line, and answer on standard
+                                         output, for the agent host that starts this process
         --listen ADDR:PORT               Where (default 127.0.0.1:7370, this machine only; port 0:
                                          any free one). The address is the last line written at the
                                          start: `sarfar serve: listening on http://ADDR:PORT`
@@ -387,14 +392,15 @@ COMMANDS:
                                          addresses (repeatable)
         --allow-origin ORIGIN            Take requests from web pages of this origin (repeatable;
                                          none by default)
-        --max-body BYTES                 The largest body (default 1M, at most 64M)
+        --max-body BYTES                 The largest body, or message with --stdio (default 1M, at
+                                         most 64M)
         --max-connections N              Connections at once (default 128)
         --max-calls N                    Calls at once (default: one for each core); others wait
         --queue-seconds N                How long they wait (default 10)
         --request-seconds N              The time a request, and its answer, may take on the wire
                                          (default 30)
         --ready-workers N                Workers started before there is a call for them, each for
-                                         one call (default: as many as calls at once)
+                                         one call (default: as many as calls at once; 1 with --stdio)
         --private-errors                 Say why a call failed in the server's log only, and put what
                                          the program prints there too
         --audit DIR                      One audit log for each call, in DIR
@@ -448,7 +454,7 @@ COMMANDS:
                                          call can give, name, or make an approval
         --sandbox=required|on|off        As for run, for every call that runs a program; `on` by
                                          default
-    build                                Not implemented in v0.89
+    build                                Not implemented in v0.90
 
 OPTIONS:
     --version                            Print sarfar {VERSION}
@@ -457,7 +463,7 @@ OPTIONS:
 EXIT CODES:
     0    success
     1    the program reported diagnostics, a test failed, or fmt --check would change the file
-    2    usage error, or a command that is not implemented in v0.89
+    2    usage error, or a command that is not implemented in v0.90
     3    input/output error (missing file, unreadable path, scaffold conflict, an address `serve`
          cannot listen on)
     4    call: the function returned the Err of its Result; audit verify: the log is incomplete
@@ -473,9 +479,9 @@ JSON on stdout. See docs/diagnostics.md."#
 }
 
 fn stub(command: &str) -> i32 {
-    eprintln!("error: `sarfar {command}` is not implemented yet in v0.89");
+    eprintln!("error: `sarfar {command}` is not implemented yet in v0.90");
     eprintln!(
-        "note: v0.89 runs programs with an interpreter. This command is reserved for a later phase."
+        "note: v0.90 runs programs with an interpreter. This command is reserved for a later phase."
     );
     2
 }

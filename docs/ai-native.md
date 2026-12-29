@@ -58,7 +58,7 @@ Not implemented, and not part of `sarfarc`. The framework would sit beside the l
 
 - LLM providers and local models
 - Tool calling
-- MCP client and server for SARFAR programs (`sarfar mcp` serves the toolchain itself, not a program)
+- MCP client and server for SARFAR programs (`sarfar mcp` serves the toolchain itself; since v0.90 `sarfar serve` serves the entries of a program as tools; a client is not started)
 - Agent workflows and multi-agent coordination
 - Structured responses
 - Memory and retrieval

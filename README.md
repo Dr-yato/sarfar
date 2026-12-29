@@ -4,9 +4,9 @@
 
 **SARFAR is a programming language for business software that AI agents write and people have to trust: SaaS back ends, ERP and finance, automation, and agent tools. A wrong program stops, with an error an agent can fix, instead of quietly returning a wrong answer.**
 
-> **Status: v0.89 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend. A worker process bounds a program's memory and time, and under `--strict` on 64-bit Linux the kernel keeps it to the files and databases it was granted; on macOS and Windows only the interpreter's capability checks do. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
+> **Status: v0.90 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend. A worker process bounds a program's memory and time, and under `--strict` on 64-bit Linux the kernel keeps it to the files and databases it was granted; on macOS and Windows only the interpreter's capability checks do. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
 
-`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2865 tests passing
+`.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2890 tests passing
 
 ## What SARFAR is built to be
 
@@ -181,7 +181,7 @@ error[SFR-E0105]: contract broken: `instalments` returned a value that does not 
 - **MCP server.** `sarfar mcp` serves check, run, test, format, explain, and read-only navigation tools over stdio, with step, memory, and output limits and no file access unless the call grants it. Every request is done by a worker process of its own under hard limits that the person who starts the server sets and no call can change, so a call that exhausts or crashes its worker is answered with a diagnostic and the server answers the next one. See [docs/mcp.md](docs/mcp.md).
 - **Code an agent wrote, run with limits.** `--strict` on `run`, `test`, `check`, and `call` (`"strict": true` on the tools) requires every capability declared and applies default limits; `sarfar check --strict` lists for a reviewer the contracts, the entries, the rounding conventions chosen, and every place money leaves exact arithmetic; `--audit FILE` writes a log of every rounding with its exact value. See [docs/audit.md](docs/audit.md).
 - **Calling a rule.** `sarfar call FILE FUNCTION --args JSON`, and the MCP tools `sarfar_call` and `sarfar_entries`, call an `@entry` function with JSON arguments and list what may be called, with JSON Schemas and contracts. See [docs/calling.md](docs/calling.md).
-- **Entries over HTTP.** `sarfar serve FILE` answers `POST /call/NAME` as `sarfar call` would, and describes what can be called at `/openapi.json`. See [docs/serving.md](docs/serving.md).
+- **Entries over HTTP.** `sarfar serve FILE` answers `POST /call/NAME` as `sarfar call` would, and describes what can be called at `/openapi.json`. An AI agent finds the same functions as MCP tools, at `/mcp` or with `--stdio`: the person who starts the server fixes the program, the grants, and the limits, and nothing the agent sends changes them. See [docs/serving.md](docs/serving.md).
 - **Language server.** `sarfar lsp` gives errors as you type, hover, go to definition, completion, references and rename. See [docs/editors.md](docs/editors.md).
 
 Transcripts and details: [docs/agents.md](docs/agents.md).

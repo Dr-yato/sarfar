@@ -39,6 +39,9 @@ const TOKEN_CHARS: std::ops::RangeInclusive<usize> = 32..=4096;
 pub struct Config {
     pub file: String,
     pub address: SocketAddr,
+    /// Read messages of the Model Context Protocol from standard input, and
+    /// open no port.
+    pub stdio: bool,
     pub token_file: Option<PathBuf>,
     pub hosts: Vec<String>,
     pub origins: Vec<String>,
@@ -63,6 +66,7 @@ impl Config {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
         let mut file = None;
         let mut address = None;
+        let mut stdio = false;
         let mut token_file = None;
         let mut no_token = false;
         let mut hosts = Vec::new();
@@ -107,6 +111,9 @@ impl Config {
             } else if let Some(value) = crate::flag_value("--token-file", arg, args, &mut index)? {
                 crate::once("--token-file", token_file.is_some())?;
                 token_file = Some(PathBuf::from(value));
+            } else if arg == "--stdio" {
+                crate::once(arg, stdio)?;
+                stdio = true;
             } else if arg == "--no-token" {
                 crate::once(arg, no_token)?;
                 no_token = true;
@@ -158,6 +165,24 @@ impl Config {
             index += 1;
         }
         let file = file.ok_or("missing file (`sarfar serve <file>`)")?;
+        if stdio {
+            // Each says something about who can reach a port, or how a
+            // connection is used. Passed over, it would look as if it held.
+            let of_the_port = [
+                ("--listen", address.is_some()),
+                ("--token-file", token_file.is_some()),
+                ("--no-token", no_token),
+                ("--allow-host", !hosts.is_empty()),
+                ("--allow-origin", !origins.is_empty()),
+                ("--max-connections", numbered[0].2.is_some()),
+                ("--request-seconds", numbered[2].2.is_some()),
+            ];
+            if let Some((flag, _)) = of_the_port.iter().find(|(_, given)| *given) {
+                return Err(format!(
+                    "`{flag}` and `--stdio` cannot be used together: with `--stdio` the server opens no port, and answers only the program that started it"
+                ));
+            }
+        }
         let address = address.unwrap_or(DEFAULT_ADDRESS);
         if no_token && token_file.is_some() {
             return Err("`--no-token` and `--token-file` cannot be used together".to_string());
@@ -202,13 +227,16 @@ impl Config {
         Ok(Config {
             file,
             address,
+            stdio,
             token_file,
             hosts,
             origins,
             max_body: max_body.unwrap_or(DEFAULT_MAX_BODY),
             max_connections: max_connections.unwrap_or(DEFAULT_MAX_CONNECTIONS),
             max_calls,
-            ready_workers: ready_workers.unwrap_or(max_calls.min(cores)),
+            // An agent host starts a server of its own for each program, and
+            // an agent mostly makes one call after the other.
+            ready_workers: ready_workers.unwrap_or(if stdio { 1 } else { max_calls.min(cores) }),
             request_seconds: request_seconds
                 .unwrap_or(DEFAULT_REQUEST_SECONDS)
                 .min(MAX_SECONDS),

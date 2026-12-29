@@ -57,7 +57,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.89.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.90.0.
 
 ## Language tour
 
@@ -5539,10 +5539,10 @@ a partner pays EUR 525.41
 a partner pays EUR 525.40
 a partner pays EUR 525.40
 the first partner pays USD 569.70
-audit seal: 83c17313068a2e8526b083d50747c5da28da640b9588012790e15955a3d29ef7
+audit seal: 8650163a7f189f2fb83e2177cdc5fdf9d0a1df98ec2ca9efb7f729bb314103c4
 8 records: 2 roundings (1 of them a conversion), 1 split, 0 allocations, 0 capability uses, 0 contract failures
 status: finished
-chain: intact, seal 83c17313068a2e8526b083d50747c5da28da640b9588012790e15955a3d29ef7
+chain: intact, seal 8650163a7f189f2fb83e2177cdc5fdf9d0a1df98ec2ca9efb7f729bb314103c4
 roundings by rule:
   HalfEven: 1
   HalfUp: 1
@@ -5571,8 +5571,8 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-audit seal: 94fc539215b4855e70acb488e5e086c99b8838d458c8b8932b9fd9594f079f1b
-{"record":"header","seq":1,"sarfar":"0.89.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"1bdd98d6223b4243fc2aad33efdba999cf36491aa2b6553f7a27cddfb7dcb423"}
+audit seal: 7edd1fdb06737afc398b16c0c7bad14d266472587a00fcfe0c376c5ca018dfbe
+{"record":"header","seq":1,"sarfar":"0.90.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"83e60066ae1c969a770a30610fbbff2daea9a514fd65140f0cf6d5d89585f7ba"}
 ```
 
 The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).
@@ -5637,12 +5637,12 @@ A worker that ends by itself gives the command its own output and exit code, byt
 ```console
 $ sarfar run --hard-memory 128M --audit fees.jsonl examples/errors/too-much-at-once.sfr 2>/dev/null; tail -n 2 fees.jsonl; sarfar audit summarize fees.jsonl
 the fee is EUR 3.80
-{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"5567fe2250f8910ac56e5638de6fffea9ca769a908ab0e484fa8d1ff263f4670"}
-{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"c8b9ebc29e0ff1d6eb91e38d186bc60d379b9a6a223666491784ac1e133f0dcb"}
+{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"5ad85f5200b27fdcf404028772c1b4e7a5591cdf89e6e658947773f0c4bbe8f2"}
+{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"558e4b4251ad04b7c1b9fa1c2f2e45cb36d2f9b7cad4300758721e33903a8bda"}
 3 records: 1 rounding (0 of them conversions), 0 splits, 0 allocations, 0 capability uses, 0 contract failures
 status: incomplete (SFR-E0112)
 INCOMPLETE: the worker process passed its hard memory limit; the log ends where the run was stopped and has no totals
-chain: intact, seal c8b9ebc29e0ff1d6eb91e38d186bc60d379b9a6a223666491784ac1e133f0dcb
+chain: intact, seal 558e4b4251ad04b7c1b9fa1c2f2e45cb36d2f9b7cad4300758721e33903a8bda
 roundings by rule:
   HalfUp: 1
 rounding differences by currency (result minus exact):
@@ -5754,9 +5754,9 @@ An audit log is only worth something if a changed one can be told from the one t
 
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null && sarfar audit verify invoice.jsonl
-audit seal: 83c17313068a2e8526b083d50747c5da28da640b9588012790e15955a3d29ef7
+audit seal: 8650163a7f189f2fb83e2177cdc5fdf9d0a1df98ec2ca9efb7f729bb314103c4
 intact and complete: the program finished
-8 records hold, sha256-v1, up to the seal 83c17313068a2e8526b083d50747c5da28da640b9588012790e15955a3d29ef7
+8 records hold, sha256-v1, up to the seal 8650163a7f189f2fb83e2177cdc5fdf9d0a1df98ec2ca9efb7f729bb314103c4
 note: no seal was compared: whoever can write the file can compute this chain again; `--seal HASH`, with the seal the run printed and you stored elsewhere, shows that it is that run's log
 ```
 
@@ -5765,7 +5765,7 @@ One cent changed in one record is found, with its line:
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null 2>&1; sed -i 's/251.66/251.67/' invoice.jsonl; sarfar audit verify invoice.jsonl
 ALTERED: line 2: its hash is not that of the hash before it and its bytes: this record was edited, or it is from another log, or the records before it were replaced
-1 record hold, sha256-v1, up to the seal e8da130eaf38fe0ae5bc51c9fadc4b5befb7b4bf019691aa6f5d62df5ec3964d
+1 record hold, sha256-v1, up to the seal 6c05e573bcf7f764b9a415426223f78a4a7751a5afb0a05d8edb4537aaf26758
 ```
 
 What a chain does not show by itself: whoever can write the whole file can compute all of it again. So store the seal somewhere the log's keeper cannot write, and give it back with `--seal HASH`; or chain with a key that only the host has (`--audit-key-file FILE`). [docs/audit.md](audit.md) has the format, exact enough to check a log without SARFAR.
