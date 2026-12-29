@@ -385,10 +385,9 @@ impl Paths {
             if *kind == Kind::DbRead && seen.contains(&(Kind::DbWrite, *name)) {
                 continue;
             }
-            if *kind == Kind::Env && variables > MAX_NAMED {
-                if uses.iter().any(|(k, _)| k == kind) {
-                    continue;
-                }
+            let many = *kind == Kind::Env && variables > MAX_NAMED;
+            if many && uses.iter().any(|(k, _)| k == kind) {
+                continue;
             }
             let via = match files {
                 [] => Vec::new(),
@@ -407,7 +406,7 @@ impl Paths {
             // path or a name chosen while it runs is one of those.
             let before = uses.len();
             match kind {
-                Kind::Env if variables > MAX_NAMED => {}
+                Kind::Env if many => {}
                 Kind::Env if name.is_none() => {
                     uses.extend(named(AllowKind::Env).map(|n| (*kind, one(Some(&n), None))));
                 }
@@ -1066,7 +1065,9 @@ mod tests {
             assert!(!only_reads(doubted), "{doubted}");
         }
         // The word before the `(` is what is asked, over several lines too.
-        assert!(only_reads("\n  select\n    \"name\" in ('a')\n  from t\n  where\n (b)\n"));
+        assert!(only_reads(
+            "\n  select\n    \"name\" in ('a')\n  from t\n  where\n (b)\n"
+        ));
     }
 
     /// The second wall, on a claim that is wrong: a call has nothing that
@@ -1079,7 +1080,12 @@ mod tests {
             env: EnvAccess::Names(vec!["A".into(), "B".into()]),
             ..RunOptions::default()
         };
-        for (name, writes) in [("shop", true), ("stock", true), ("log", false), ("no", true)] {
+        for (name, writes) in [
+            ("shop", true),
+            ("stock", true),
+            ("log", false),
+            ("no", true),
+        ] {
             let address = format!("{name}=postgres://u@127.0.0.1:1/d");
             granted.databases.grant("", &address, writes).unwrap();
         }

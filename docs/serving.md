@@ -366,7 +366,7 @@ The line `What a call can do: ...` and the hint are made from the program, not f
 
 It is also enforced. A call gets the server's grants cut down to what its entry's list has: an entry that is said to read a database gets `READ ONLY` transactions, whatever the server was granted and whatever the other entries do. So a mistake in the analysis, or a view of the database that writes when it is read, is a failed call (`SQLSTATE 25006`), and not a tool that changed something behind the hint.
 
-What the hint does not cover: a text the program returns can still ask the model to do something, reading can be expensive or tell a caller what it should not know, and `call` leaves its audit log and its line in the server's log.
+What the hint does not cover: a text the program returns can still ask the model to do something, reading can be expensive or tell a caller what it should not know (the line above it says `can show secret values` of an entry that can `reveal`), a function of the database's own can do more than its name says, and `call` leaves its audit log and its line in the server's log.
 
 ### What the agent gets back
 

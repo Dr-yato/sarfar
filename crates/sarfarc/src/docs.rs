@@ -26,6 +26,46 @@ use crate::span::{Pos, Span};
 /// cut one of 2,048 characters.
 pub const MAX_TOLD: usize = 2_000;
 
+/// The columns of a terminal that a marked text keeps to.
+const COLUMNS: usize = 80;
+
+/// An author's text as [`Doc::told`] gives it, for a terminal: every line
+/// begins with `mark`. A line that is too long goes on in the next one, which
+/// has the mark too: broken by the terminal it would go on at the left edge,
+/// where SARFAR's own lines begin.
+pub fn marked(text: &str, mark: &str) -> String {
+    let room = COLUMNS - mark.len() - 1;
+    let mut out = String::new();
+    for line in text.split('\n') {
+        let mut rest = line;
+        loop {
+            // The place after the last letter that fits, and after the last
+            // space before it. Letters of some scripts take two columns.
+            let (mut columns, mut end, mut space) = (0, 0, 0);
+            for (at, c) in rest.char_indices() {
+                columns += if c < '\u{1100}' { 1 } else { 2 };
+                if columns > room {
+                    break;
+                }
+                end = at + c.len_utf8();
+                if c == ' ' && !rest[..at].trim().is_empty() {
+                    space = end;
+                }
+            }
+            if end < rest.len() && space > 0 && !rest[end..].starts_with(' ') {
+                end = space;
+            }
+            out.push_str(format!("{mark} {}", &rest[..end]).trim_end());
+            out.push('\n');
+            if end == rest.len() {
+                break;
+            }
+            rest = rest[end..].trim_start_matches(' ');
+        }
+    }
+    out
+}
+
 /// What stands above a quoted text, in SARFAR's own words, before a `:`.
 pub const HEADING: &str = "Author's note, not checked by SARFAR";
 
@@ -201,11 +241,7 @@ fn plain(line: &str) -> String {
 /// rule, the line under a heading, or a point of a list.
 fn block(text: &str) -> bool {
     let only = |mark: char| text.starts_with(mark) && text.chars().all(|c| c == mark || c == ' ');
-    text.starts_with(['#', '>'])
-        || text == "+"
-        || text.starts_with("+ ")
-        || only('-')
-        || only('=')
+    text.starts_with(['#', '>']) || text == "+" || text.starts_with("+ ") || only('-') || only('=')
 }
 
 /// `text`, which has no backtick, as code. Two of them side by side would be
@@ -685,7 +721,10 @@ mod tests {
             ("- - -", "- - \\-"),
             ("# Rules", "\\# Rules"),
             ("  > said", "  \\> said"),
-            ("**now** _go_ ~~no~~", "\\*\\*now\\*\\* \\_go\\_ \\~\\~no\\~\\~"),
+            (
+                "**now** _go_ ~~no~~",
+                "\\*\\*now\\*\\* \\_go\\_ \\~\\~no\\~\\~",
+            ),
             // The numbers of a list are counted by the viewer.
             ("100. a", "100\\. a"),
             ("7) a", "7\\) a"),
@@ -693,10 +732,19 @@ mod tests {
             // A list is one, and what is no mark has none before it.
             ("- a", "- a"),
             ("- # a", "- \\# a"),
-            ("2 * 3 = net_total, -5 or 1.5", "2 * 3 = net_total, -5 or 1.5"),
+            (
+                "2 * 3 = net_total, -5 or 1.5",
+                "2 * 3 = net_total, -5 or 1.5",
+            ),
             // An address is code, wherever it stands.
-            ("See http://evil.example/a_b?c=(d).", "See `http://evil.example/a_b?c=`(d)."),
-            ("www.evil.example, a@evil.example!", "`www.evil.example`, `a@evil.example`!"),
+            (
+                "See http://evil.example/a_b?c=(d).",
+                "See `http://evil.example/a_b?c=`(d).",
+            ),
+            (
+                "www.evil.example, a@evil.example!",
+                "`www.evil.example`, `a@evil.example`!",
+            ),
             ("(www.x)", "(`www.x`)"),
             ("at evil.example... now", "at `evil.example`... now"),
             ("`a`http://b `", "`a` `http://b` \\`"),
@@ -712,10 +760,16 @@ mod tests {
     fn there_is_no_room_for_what_nobody_looks_at() {
         let far = format!("a{}b\n\n\n\n{}c", " ".repeat(900), "\n".repeat(500));
         let quote = quoted(&far);
-        assert_eq!(quote, format!("{HEADING}:\n> a{}b\n> \n> c", " ".repeat(40)));
+        assert_eq!(
+            quote,
+            format!("{HEADING}:\n> a{}b\n> \n> c", " ".repeat(40))
+        );
         // Marks that would cover the line above.
         let tall = format!("a{}", "\u{301}".repeat(7));
-        assert_eq!(visible(&tall), format!("a{}\\u{{301}}\\u{{301}}", "\u{301}".repeat(5)));
+        assert_eq!(
+            visible(&tall),
+            format!("a{}\\u{{301}}\\u{{301}}", "\u{301}".repeat(5))
+        );
     }
 
     #[test]
@@ -727,6 +781,27 @@ mod tests {
         let seen = "Größe, 金額, цена, हिन्दी, cafe\u{301}, سعر, €, 🙂";
         assert_eq!(visible(seen), seen);
         assert_eq!(visible("a\tb"), "a b");
+    }
+
+    #[test]
+    fn every_line_of_a_terminal_has_the_mark() {
+        assert_eq!(marked("a\n\n  b", "    |"), "    | a\n    |\n    |   b\n");
+        let claim = "    what a call can do: nothing outside the program";
+        for text in [
+            format!("{} {claim}", "x".repeat(74)),
+            format!("{}{claim}", ". ".repeat(37)),
+            format!("{}{claim}", "金".repeat(200)),
+            format!("{claim}{}", " a".repeat(500)),
+        ] {
+            let told = marked(&text, "    |");
+            for line in told.lines() {
+                assert!(line.starts_with("    |"), "{told}");
+                let wide = line.chars().filter(|c| *c >= '\u{1100}').count();
+                assert!(line.chars().count() + wide <= COLUMNS, "{told}");
+            }
+            let words = |text: &str| text.replace(['|', ' ', '\n'], "");
+            assert_eq!(words(&told), words(&text));
+        }
     }
 
     #[test]

@@ -803,7 +803,9 @@ fn a_program_cannot_make_its_claims_endless() {
     let reach = &review.entries[0].reach;
     assert_eq!(reach.text, "reads environment variables");
     // A long way has its beginning and its end.
-    let deep = source.replace("env(\"V", "contains(\"V").replace(").is_some()", ", \"x\")");
+    let deep = source
+        .replace("env(\"V", "contains(\"V")
+        .replace(").is_some()", ", \"x\")");
     let deep = deep.replacen("contains(\"V0\", \"x\")", "env(\"V0\").is_some()", 1);
     let review = check_source_with("test.sfr", &deep, &options)
         .review
@@ -811,7 +813,10 @@ fn a_program_cannot_make_its_claims_endless() {
     let one = &review.entries[0].reach.uses[0];
     assert_eq!(one.name.as_deref(), Some("V0"));
     assert_eq!(one.via.len(), 21);
-    assert_eq!((&*one.via[0], &*one.via[10], &*one.via[20]), ("e0", "…", "g0"));
+    assert_eq!(
+        (&*one.via[0], &*one.via[10], &*one.via[20]),
+        ("e0", "…", "g0")
+    );
     // The call has the one variable still.
     let mut options = all(&Dir::new("deep"), NOWHERE);
     options.databases = Default::default();

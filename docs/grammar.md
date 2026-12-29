@@ -1141,11 +1141,11 @@ Author's note, not checked by SARFAR:
 > Pays a vendor once. An `invoice` that is paid already is an `Err`.
 ```
 
-Every line of it begins with `> `, so none passes for the server's words, a contract, or the line that says what a call can do. In JSON it is a field of its own, `author_note`, without the heading. Of Markdown only code in single backticks works; a link, an image, and an HTML tag are shown as the characters they are written with. A character that a reader does not see, or that turns the direction of a line, is told as its number, `\u{202e}`, with a warning. At most 2,000 characters are told, and of a longer text its beginning, which the heading then says, with a warning: a tool's description is read by a model in every conversation that has the tool.
+Every line of it begins with `> `, so none passes for the server's words, a contract, or the line that says what a call can do. In JSON it is a field of its own, `author_note`, without the heading. Of Markdown only code in single backticks and lists of `- ` work. Everything else is shown as the characters it is written with, a heading, a table, `**`, an HTML tag, `&#x202e;`, or the word behind `~~~`: a person who sees the text in a viewer reads all that a model reads. An address (`http://...`, `www...`, `a@b.example`, `b.example`) stands as code, since most viewers make a link of it anywhere else. A character that a reader does not see, or that turns the direction of a line, is told as its number, `\u{202e}`, with a warning. A gap of more than 40 spaces, or of more than one empty line, is told as that much, and a sixth mark over one letter as its number: there is no room to put something where nobody looks. At most 2,000 characters are told, and of a longer text its beginning, which the heading then says, with a warning: a tool's description is read by a model in every conversation that has the tool.
 
 A name in backticks that the program does not have is not checked. The files of this repository have 2,243 names in backticks in comments above functions; 7 of them are not in their file, and all 7 are right.
 
-`sarfar fmt` keeps a doc comment where it is and writes one space after the slashes; it does not break or join its lines.
+`sarfar fmt` keeps a doc comment where it is and writes one space after the slashes; it does not break or join its lines. No comment is lost, wherever it stands; one inside a construct that is written on one line goes above it.
 
 ## Nesting limit
 

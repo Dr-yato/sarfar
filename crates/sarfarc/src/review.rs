@@ -1408,9 +1408,7 @@ impl Review {
 /// The author's text, each line behind a mark, so that none of it can be
 /// read as a line of the review.
 fn marked(text: &str) -> String {
-    text.split('\n')
-        .map(|line| format!("        | {line}").trim_end().to_string() + "\n")
-        .collect()
+    crate::docs::marked(text, "        |")
 }
 
 /// Whether `ty` is a list of `int`s (the weights of `allocate`).

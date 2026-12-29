@@ -5110,7 +5110,10 @@ pay(who: string) -> int
             out.contains("requires who != \"\\u{1b}[8m\\u{202e}\\u{9b}2A\"\n"),
             "{out}"
         );
-        assert!(out.contains("    what a call can do: writes files\n"), "{out}");
+        assert!(
+            out.contains("    what a call can do: writes files\n"),
+            "{out}"
+        );
         assert!(out.contains("    | Pays.\\u{1b}[2K\\u{202e}\n"), "{out}");
         if command == "check" {
             assert!(err.contains("SFR-E0145"), "{err}");

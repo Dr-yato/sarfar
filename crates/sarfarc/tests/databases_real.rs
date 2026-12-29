@@ -1433,8 +1433,18 @@ fn an_entry_that_is_said_to_read_changes_nothing() {
             None,
             writes,
         ),
-        ("select 1 from (select pg_advisory_xact_lock(7)) x", writes, None, writes),
-        ("select 1 from (select set_config('a.b', 'c', false)) x", writes, None, writes),
+        (
+            "select 1 from (select pg_advisory_xact_lock(7)) x",
+            writes,
+            None,
+            writes,
+        ),
+        (
+            "select 1 from (select set_config('a.b', 'c', false)) x",
+            writes,
+            None,
+            writes,
+        ),
     ];
     for (declares, may_write) in [("db_write", true), ("db_read", false)] {
         let mut options = real.database(&format!("claims_{declares}"), &setup);
@@ -1453,7 +1463,9 @@ fn an_entry_that_is_said_to_read_changes_nothing() {
         let call = |name: &str| {
             let args = "{\"n\": 1}";
             let report = call_source_with("t.sfr", &source, name, args, &options, false);
-            report.result.unwrap_or_else(|| panic!("{:?}", report.diagnostics))
+            report
+                .result
+                .unwrap_or_else(|| panic!("{:?}", report.diagnostics))
         };
         for (at, (sql, said, answer, said_reading)) in cases.iter().enumerate() {
             let entry = &entries.entries[at];

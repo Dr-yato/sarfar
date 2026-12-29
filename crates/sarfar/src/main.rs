@@ -1068,10 +1068,7 @@ fn emit_entries(report: &sarfarc::entry::EntriesReport, output: Output) -> i32 {
                 out.push_str(&format!("    what a call can do: {}\n", entry.reach.text));
                 if let Some(note) = &entry.author_note {
                     out.push_str(&format!("    {}:\n", sarfarc::docs::HEADING));
-                    for line in note.split('\n') {
-                        out.push_str(format!("    | {line}").trim_end());
-                        out.push('\n');
-                    }
+                    out.push_str(&sarfarc::docs::marked(note, "    |"));
                 }
             }
             if report.ok && report.entries.is_empty() {
