@@ -433,7 +433,9 @@ impl Vm<'_> {
                         Some("Leave the password to the grant: `db_query` and the other built-ins of databases need nothing but the database's name.".into()),
                     ));
                 }
-                let allowed = self.io.options.env.allows(&name);
+                let found = self.io.options.entry_env.as_ref();
+                let allowed = self.io.options.env.allows(&name)
+                    && found.is_none_or(|found| found.allows(&name));
                 // The name, never the value (v0.79).
                 self.record_capability(span, "env", Some(name.clone()), allowed)?;
                 if !allowed {

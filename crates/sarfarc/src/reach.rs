@@ -47,6 +47,10 @@ pub struct Reach {
     /// person`, or `nothing outside the program`.
     pub text: String,
     pub uses: Vec<Use>,
+    /// The same by the names the program has, for [`Reach::narrow`]: those of
+    /// `uses` are written so that a reader sees every character of them.
+    #[serde(skip)]
+    held: Vec<(Kind, Option<String>)>,
 }
 
 /// One thing an entry can do.
@@ -250,7 +254,16 @@ impl Paths {
         out
     }
 
-    fn add(&mut self, piece: Piece) -> usize {
+    fn add(&mut self, mut piece: Piece) -> usize {
+        // Each once: an entry looks at all of them, and a program may do one
+        // thing in ten thousand places.
+        let mut seen = HashSet::new();
+        piece.edges.retain(|edge| seen.insert(edge.clone()));
+        let mut seen = HashSet::new();
+        piece.now.retain(|edge| seen.insert(edge.clone()));
+        let mut seen = HashSet::new();
+        let once = |(kind, name, _): &Effect| seen.insert((*kind, name.clone()));
+        piece.effects.retain(once);
         self.pieces.push(piece);
         self.pieces.len() - 1
     }
@@ -328,8 +341,9 @@ impl Paths {
             }
         }
         let mut found: Vec<(Kind, Option<String>, Option<usize>, Span)> = Vec::new();
+        let mut seen: HashSet<(Kind, Option<String>)> = HashSet::new();
         let mut note = |(kind, name, span): &Effect, at: Option<usize>| {
-            if !found.iter().any(|(k, n, ..)| k == kind && n == name) {
+            if seen.insert((*kind, name.clone())) {
                 found.push((*kind, name.clone(), at, *span));
             }
         };
@@ -360,10 +374,7 @@ impl Paths {
         let mut uses: Vec<(Kind, Use)> = Vec::new();
         for (kind, name, at, span) in &found {
             // To write a database is to read it too.
-            let written = |(k, n, ..): &(Kind, Option<String>, Option<usize>, Span)| {
-                *k == Kind::DbWrite && n == name
-            };
-            if *kind == Kind::DbRead && found.iter().any(written) {
+            if *kind == Kind::DbRead && seen.contains(&(Kind::DbWrite, name.clone())) {
                 continue;
             }
             let mut via = Vec::new();
@@ -407,6 +418,7 @@ impl Paths {
             read_only: !uses.iter().any(|(kind, _)| kind.changes()),
             text: words(&uses),
             uses: uses.into_iter().map(|(_, one)| one).collect(),
+            held: found.into_iter().map(|(kind, name, ..)| (kind, name)).collect(),
         }
     }
 }
@@ -418,6 +430,7 @@ impl Default for Reach {
             read_only: false,
             text: "not known".to_string(),
             uses: Vec::new(),
+            held: Vec::new(),
         }
     }
 }
@@ -440,7 +453,11 @@ impl Reach {
     /// changes something all the same, in a database that the entry was
     /// found only to read.
     pub(crate) fn narrow(&self, mut granted: RunOptions) -> RunOptions {
-        let uses = |kind: Kind| self.uses.iter().any(|one| one.kind == kind.name());
+        let uses = |kind: Kind| self.held.iter().any(|(k, _)| *k == kind);
+        let of = |kind: Kind, name: &str| {
+            let mut held = self.held.iter();
+            held.any(|(k, n)| *k == kind && n.as_deref() == Some(name))
+        };
         if !uses(Kind::Read) {
             granted.read = Access::Denied;
         }
@@ -450,14 +467,21 @@ impl Reach {
         if !uses(Kind::Env) {
             granted.env = EnvAccess::Denied;
         }
-        let of = |kind: Kind, name: &str| {
-            self.uses
-                .iter()
-                .any(|one| one.kind == kind.name() && one.name.as_deref() == Some(name))
-        };
+        if !self.held.contains(&(Kind::Env, None)) {
+            let names = self.held.iter().filter(|(k, _)| *k == Kind::Env);
+            let names = names.filter_map(|(_, name)| name.clone()).collect();
+            granted.entry_env = Some(EnvAccess::Names(names));
+        }
+        // Without the directory no answer is found, so none is a yes.
+        if !uses(Kind::Approval) {
+            granted.approvals.store = None;
+        }
+        // A database that was granted only to read stays so, also where the
+        // entry has a statement that may do more than read.
         granted.databases.granted.retain_mut(|database| {
-            database.writes &= of(Kind::DbWrite, &database.name);
-            database.writes || of(Kind::DbRead, &database.name)
+            let writes = of(Kind::DbWrite, &database.name);
+            database.writes &= writes;
+            writes || of(Kind::DbRead, &database.name)
         });
         granted
     }
@@ -562,12 +586,15 @@ impl Walker<'_> {
                     self.piece.lost = true;
                     return;
                 };
-                let writes = which == Builtin::DbExecute
-                    || (!only_reads(&sql)
-                        && self
-                            .declared
-                            .database(0, &database)
-                            .is_none_or(|decl| decl.kind == AllowKind::DbWrite));
+                // Where the program may only read, every transaction is
+                // `READ ONLY`, whatever its statements say.
+                let held = self.declared.database(0, &database);
+                let held = held.is_some_and(|decl| decl.kind == AllowKind::DbRead);
+                let writes = match which {
+                    Builtin::DbExecute => true,
+                    _ if held => reaches_out(&sql),
+                    _ => !only_reads(&sql),
+                };
                 let kind = if writes { Kind::DbWrite } else { Kind::DbRead };
                 self.effect(kind, Some(database), span);
                 self.edge(Edge::Decodes, true);
@@ -849,6 +876,33 @@ const HARMLESS: [&str; 74] = [
     "upper",
 ];
 
+/// White space, as PostgreSQL's lexer knows it: a space that is not ASCII is
+/// part of a name there.
+fn blank(c: char) -> bool {
+    matches!(c, ' ' | '\t'..='\r')
+}
+
+/// A letter of a word, by the same lexer.
+fn word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '$' || !c.is_ascii()
+}
+
+/// The text of a statement in the letters that PostgreSQL compares names in.
+/// It folds ASCII alone in most databases: `Rank` with the sign for Kelvin
+/// at its end is another name than `rank`.
+fn folded(sql: &str) -> String {
+    sql.to_ascii_lowercase()
+}
+
+/// The word before each `(` of `sql`, with what stands before the word.
+fn before_brackets(sql: &str) -> impl Iterator<Item = (&str, &str)> {
+    sql.match_indices('(').map(|(at, _)| {
+        let before = sql[..at].trim_end_matches(blank);
+        let name = before.trim_end_matches(word).len();
+        (before[..name].trim_end_matches(blank), &before[name..])
+    })
+}
+
 /// Whether nothing in the text of a statement speaks against its only
 /// reading. It is asked only where the program may change the database, and
 /// a `false` costs a claim, never a call; of a `true` the database makes sure
@@ -862,12 +916,8 @@ fn only_reads(sql: &str) -> bool {
     if sql.contains("--") || sql.contains("/*") {
         return false;
     }
-    let lower = sql.to_lowercase();
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || !c.is_ascii();
-    let words: Vec<&str> = lower
-        .split(|c| !word(c))
-        .filter(|w| !w.is_empty())
-        .collect();
+    let sql = folded(sql);
+    let words: Vec<&str> = sql.split(|c| !word(c)).filter(|w| !w.is_empty()).collect();
     let changes = |w: &&str| matches!(*w, "insert" | "update" | "delete" | "merge" | "into");
     // `for update` and its kind lock rows, which is a change: the word
     // `update` is above.
@@ -877,25 +927,57 @@ fn only_reads(sql: &str) -> bool {
     if locks || words.iter().any(changes) {
         return false;
     }
-    lower.match_indices('(').all(|(at, _)| {
-        let before = lower[..at].trim_end();
-        let name = before
-            .rfind(|c| !word(c))
-            .map_or(before, |i| before[i..].trim_start_matches(|c| !word(c)));
-        let head = &before[..before.len() - name.len()];
-        match name {
-            // After an operator, a comma, or another bracket. After a quote
-            // it may be a name.
-            "" => !before.ends_with(['"', '\'']),
-            // `other.count(...)` is not PostgreSQL's.
-            name => HARMLESS.contains(&name) && !head.ends_with(['.', '"']),
-        }
-    })
+    let harmless = before_brackets(&sql).all(|(before, name)| match name {
+        // After an operator, a comma, or another bracket. After a quote it
+        // may be a name.
+        "" => !before.ends_with(['"', '\'']),
+        // `other.count(...)` is not PostgreSQL's.
+        name => HARMLESS.contains(&name) && !before.ends_with('.'),
+    });
+    harmless
+}
+
+/// Whether a statement calls a function of PostgreSQL, or of an extension
+/// that comes with it, that does something a `READ ONLY` transaction does not
+/// hold and a `ROLLBACK` does not take back: ends the session of somebody
+/// else, wakes who listens, takes a lock that others wait for, sends a
+/// statement to another database. What a function of the user's own does is
+/// the database's to say.
+fn reaches_out(sql: &str) -> bool {
+    let sql = folded(sql);
+    // Of PostgreSQL's many `pg_...` those that programs ask for sizes, types,
+    // and definitions.
+    let asks = |name: &str| {
+        matches!(
+            name,
+            "pg_typeof" | "pg_size_pretty" | "pg_size_bytes" | "pg_column_size"
+        ) || name.starts_with("pg_get_")
+            || (name.starts_with("pg_") && name.ends_with("_size"))
+    };
+    let acts = |name: &str| {
+        let own = ["pg_", "lo_", "dblink"];
+        (own.iter().any(|start| name.starts_with(start)) && !asks(name))
+            || matches!(name, "lowrite" | "nextval" | "setval" | "set_config")
+    };
+    // A name may be in quotes, and written with the numbers of its letters.
+    // A comment may stand between a name and its `(`.
+    let hidden = sql.contains("--") || sql.contains("/*") || sql.contains("u&\"");
+    if hidden {
+        return sql.contains("u&\"") || sql.split(|c| !word(c)).any(acts);
+    }
+    let called = before_brackets(&sql).any(|(before, name)| match name {
+        "" => before
+            .strip_suffix('"')
+            .and_then(|quoted| quoted.rsplit('"').next())
+            .is_some_and(acts),
+        name => acts(name),
+    });
+    called
 }
 
 #[cfg(test)]
 mod tests {
-    use super::only_reads;
+    use super::{only_reads, reaches_out};
 
     #[test]
     fn what_a_statement_may_change_is_in_doubt_unless_it_is_plain() {
@@ -926,9 +1008,46 @@ mod tests {
             "select a from t for share",
             "select größe(1)",
             "select a from f() x",
+            // Names that look like one of the harmless: of another schema,
+            // with a letter that is `K` for Unicode alone, and with a space
+            // that belongs to the name.
+            "select other . count(1)",
+            "select other.\n  count (1)",
+            "select ran\u{212a}(1)",
+            "select count\u{a0}(1)",
+            "select count\u{85}(1)",
             "",
         ] {
             assert!(!only_reads(doubted), "{doubted}");
+        }
+        // The word before the `(` is what is asked, over several lines too.
+        assert!(only_reads("\n  select\n    \"name\" in ('a')\n  from t\n  where\n (b)\n"));
+    }
+
+    #[test]
+    fn what_read_only_does_not_hold_is_no_reading() {
+        for acts in [
+            "select pg_notify('a', 'b')",
+            "select pg_catalog.PG_Terminate_Backend (1)",
+            "select \"pg_advisory_lock\"(1)",
+            "select pg_advisory_lock/**/(1)",
+            "select u&\"\\0070g_notify\"('a', 'b')",
+            "select n from dblink('x', 'delete from t') as r(n int)",
+            "select dblink_exec('x', 'delete from t')",
+            "select lo_unlink(1)",
+            "select set_config('a', 'b', false)",
+        ] {
+            assert!(reaches_out(acts), "{acts}");
+        }
+        for reads in [
+            "select total_of($1), now(), to_char(day, 'YYYY') from t",
+            "select pg_typeof(a), pg_total_relation_size('t') from t",
+            "select pg_get_viewdef('v')",
+            "select state from pg_stat_activity where (a = 1)",
+            "select a -- the sum of all\nfrom t where lower(a) = 'x'",
+            "select a from t where lower(a) = 'pg_notify'",
+        ] {
+            assert!(!reaches_out(reads), "{reads}");
         }
     }
 }

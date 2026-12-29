@@ -648,6 +648,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         // Paths start from where the command runs.
         files_dir: None,
         entry_arguments: None,
+        entry_env: None,
         call_name: None,
         sandbox: limits.sandbox().sandbox(true),
     };
@@ -1076,7 +1077,11 @@ fn emit_entries(report: &sarfarc::entry::EntriesReport, output: Output) -> i32 {
             if report.ok && report.entries.is_empty() {
                 out.push_str("no entries: no function of this file is marked `@entry`\n");
             }
-            write_streams(&out, &render_human(&report.diagnostics));
+            // A rule quotes texts of the program: see `Review::render_human`.
+            write_streams(
+                &sarfarc::docs::visible(&out),
+                &render_human(&report.diagnostics),
+            );
         }
         Output::Json => match serde_json::to_string_pretty(report) {
             Ok(json) => write_streams(&format!("{json}\n"), ""),
@@ -2359,10 +2364,11 @@ fn print_capabilities(capabilities: &[Capability]) {
                 format!("{flag} or {flag}=DIR"),
             ),
         };
-        println!(
+        let line = format!(
             "{}:{}:{}: {declared} needs {needs}",
             cap.file, cap.span.start.line, cap.span.start.column
         );
+        println!("{}", sarfarc::docs::visible(&line));
     }
 }
 

@@ -43,15 +43,16 @@ impl Doc {
     /// The text as it is told: nothing in it is hidden, and of a long one
     /// the first [`MAX_TOLD`] characters, up to a space, with ` …`.
     pub fn told(&self) -> String {
-        cut(&visible(&self.text)).0
+        cut(&close(&visible(&self.text))).0
     }
 
     /// The text for a place that shows Markdown, or gives plain text to a
     /// model: a heading that says whose words follow, and the words as a
-    /// quote. Of Markdown only code in backticks works: a link, an image, or
-    /// a tag stays the characters it is written with.
+    /// quote. Of Markdown only code in backticks and a list with `- ` work:
+    /// everything else stays the characters it is written with, so whoever
+    /// sees it shown reads what a model reads.
     pub fn quoted(&self) -> String {
-        let (text, whole) = cut(&visible(&self.text));
+        let (text, whole) = cut(&close(&visible(&self.text)));
         let mut out = String::from(HEADING);
         out.push_str(if whole { ":" } else { " (its beginning):" });
         for line in text.split('\n') {
@@ -60,6 +61,24 @@ impl Doc {
         }
         out
     }
+}
+
+/// The widest gap in a line that is told.
+const MAX_GAP: usize = 40;
+
+/// `text` without room to put something where nobody looks: at most
+/// [`MAX_GAP`] spaces in a row, and one empty line.
+fn close(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut spaces, mut breaks) = (0, 0);
+    for c in text.chars() {
+        spaces = if c == ' ' { spaces + 1 } else { 0 };
+        breaks = if c == '\n' { breaks + 1 } else { 0 };
+        if spaces <= MAX_GAP && breaks <= 2 {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `text` cut at [`MAX_TOLD`] characters, and whether that is all of it.
@@ -96,16 +115,27 @@ fn unseen(c: char) -> bool {
             && !matches!(code, 0x0300..=0x1CFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20F0 | 0x302A..=0x302F | 0x3099 | 0x309A | 0xA66F..=0xABFF | 0xFE20..=0xFE2F))
 }
 
+/// The most marks over one letter that are shown. Written languages need
+/// four or five; more of them cover the lines above and below.
+const MAX_MARKS: usize = 5;
+
+/// Whether `c`, which is not [`unseen`], is a mark over the letter before it.
+fn mark(c: char) -> bool {
+    !c.is_ascii() && c.escape_debug().next() == Some('\\')
+}
+
 /// `text` with every `unseen` character but the line break as its number,
 /// `\u{200b}`, and a tab as a space. Also for what else of a program is
 /// shown to somebody who did not open it: a rule, the name of a file.
 pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut marks = 0;
     for c in text.chars() {
+        marks = if mark(c) { marks + 1 } else { 0 };
         match c {
             '\n' => out.push('\n'),
             '\t' => out.push(' '),
-            c if unseen(c) => out.extend(c.escape_unicode()),
+            c if unseen(c) || marks > MAX_MARKS => out.extend(c.escape_unicode()),
             c => out.push(c),
         }
     }
@@ -113,36 +143,146 @@ pub fn visible(text: &str) -> String {
 }
 
 /// A line of the text as Markdown that shows it as it is written: code in
-/// single backticks is code, and nothing else is a link, an image, or a tag.
+/// single backticks is code, a `- ` begins a point of a list, and nothing
+/// else is anything. What Markdown would take away or change is what a
+/// person would not see and a model would read: the word after `~~~`, a cell
+/// too many in a table, `&#x202e;`.
 fn plain(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(c) = rest.chars().next() {
-        if c == '`' {
-            let ticks = rest.len() - rest.trim_start_matches('`').len();
-            let end = rest[1..].find('`').map(|at| at + 1);
-            match end {
-                // `` `code` ``: no backslash works inside.
-                Some(end) if ticks == 1 && !rest[end + 1..].starts_with('`') => {
-                    out.push_str(&rest[..=end]);
-                    rest = &rest[end + 1..];
-                }
-                _ => {
-                    out.push_str(&"\\`".repeat(ticks));
-                    rest = &rest[ticks..];
-                }
+    // What begins a block does so at the beginning of a line, or of a point
+    // of a list.
+    loop {
+        let text = rest.trim_start_matches(' ');
+        out.push_str(&rest[..rest.len() - text.len()]);
+        rest = text;
+        match text.strip_prefix("- ") {
+            Some(point) if !point.trim_start().is_empty() => {
+                out.push_str("- ");
+                rest = point;
             }
+            _ => break,
+        }
+    }
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if digits > 0 && rest[digits..].starts_with(['.', ')']) {
+        // `7. x` would be the first point of a list, or the next.
+        if rest[digits + 1..].is_empty() || rest[digits + 1..].starts_with(' ') {
+            out.push_str(&rest[..digits]);
+            out.push('\\');
+            out.push_str(&rest[digits..=digits]);
+            rest = &rest[digits + 1..];
+        }
+    } else if block(rest) {
+        out.push('\\');
+        out.push_str(&rest[..1]);
+        rest = &rest[1..];
+    }
+    // The text up to the next code.
+    let mut text = 0;
+    while let Some(open) = rest[text..].find('`').map(|at| at + text) {
+        let ticks = rest.len() - open - rest[open..].trim_start_matches('`').len();
+        let end = rest[open + 1..].find('`').map(|at| at + open + 1);
+        match end {
+            Some(end) if ticks == 1 && !rest[end + 1..].starts_with('`') => {
+                words(&mut out, &rest[..open]);
+                code(&mut out, &rest[open + 1..end]);
+                rest = &rest[end + 1..];
+                text = 0;
+            }
+            _ => text = open + ticks,
+        }
+    }
+    words(&mut out, rest);
+    out
+}
+
+/// Whether a line that begins with `text` would be a heading, a quote, a
+/// rule, the line under a heading, or a point of a list.
+fn block(text: &str) -> bool {
+    let only = |mark: char| text.starts_with(mark) && text.chars().all(|c| c == mark || c == ' ');
+    text.starts_with(['#', '>'])
+        || text == "+"
+        || text.starts_with("+ ")
+        || only('-')
+        || only('=')
+}
+
+/// `text`, which has no backtick, as code. Two of them side by side would be
+/// something else, so a space keeps them apart.
+fn code(out: &mut String, text: &str) {
+    if out.ends_with('`') {
+        out.push(' ');
+    }
+    out.push('`');
+    out.push_str(text);
+    out.push('`');
+}
+
+/// The text of a line between two pieces of code. An address in it stands as
+/// code: many viewers make a link of one wherever else it stands, also
+/// behind a backslash.
+fn words(out: &mut String, text: &str) {
+    let part = |c: char| c.is_alphanumeric() || "-._~:/?#@!$&*+=%|\\".contains(c);
+    let mut before = None;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let run = match before {
+            Some(c) if part(c) => 0,
+            _ => rest.find(|c| !part(c)).unwrap_or(rest.len()),
+        };
+        let word = rest[..run].trim_end_matches(['.', ':', '!', '?']);
+        if address(word) {
+            code(out, word);
+            before = word.chars().next_back();
+            rest = &rest[word.len()..];
+            // The end of the sentence, which `part` would go on with.
+            let marks = rest.len() - rest.trim_start_matches(['.', ':', '!', '?']).len();
+            out.push_str(&rest[..marks]);
+            rest = &rest[marks..];
             continue;
         }
         let next = rest[c.len_utf8()..].chars().next();
-        let escapes = c == '\\' && next.is_some_and(|next| next.is_ascii_punctuation());
-        if escapes || matches!(c, '[' | ']' | '<') {
+        let escapes = match c {
+            '`' | '[' | ']' | '<' | '~' | '|' => true,
+            '\\' => next.is_none_or(|c| c.is_ascii_punctuation()),
+            // `&#x202e;` and `&lt;`.
+            '&' => next.is_some_and(|c| c == '#' || c.is_ascii_alphanumeric()),
+            // `a * b` and `net_total` are nothing.
+            '*' => !(space(before) && space(next)) || before.is_none(),
+            '_' => !(letter(before) && letter(next)),
+            _ => false,
+        };
+        if escapes {
             out.push('\\');
         }
         out.push(c);
+        before = Some(c);
         rest = &rest[c.len_utf8()..];
     }
-    out
+}
+
+fn space(c: Option<char>) -> bool {
+    c.is_none_or(char::is_whitespace)
+}
+
+fn letter(c: Option<char>) -> bool {
+    c.is_some_and(char::is_alphanumeric)
+}
+
+/// Whether a viewer may make a link of `word`: `http://a`, `www.a`, `a@b`,
+/// `example.com`.
+fn address(word: &str) -> bool {
+    let host = |(at, _): (usize, &str)| {
+        let (before, after) = (&word[..at], &word[at + 1..]);
+        let end = after.chars().take_while(|c| c.is_alphabetic()).count();
+        letter(before.chars().next_back()) && end >= 2
+    };
+    word.contains("://")
+        || word.match_indices('.').any(host)
+        || word
+            .match_indices('@')
+            .any(|(at, _)| at > 0 && at + 1 < word.len())
 }
 
 /// The doc comments of a program, or of one file.
@@ -199,22 +339,26 @@ fn sort(items: &[Item], source: &str, comments: &[Comment], first_line: u32) -> 
         return out;
     }
     let lines = LineIndex::new(source);
-    // The text of a line before a column.
-    let before = |at: Pos| -> String {
+    // Whether nothing but white space, and at most `word`, stands on a line
+    // before a place. It looks no further than the first other character:
+    // many declarations may stand on one long line.
+    let only = |at: Pos, word: &str| -> bool {
         let line = lines.line(at.line - first_line + 1).unwrap_or("");
-        line.chars().take(at.column as usize - 1).collect()
+        let before = || line.chars().take(at.column as usize - 1);
+        let mut text = before().skip_while(|c| c.is_whitespace());
+        let blank = before().all(char::is_whitespace);
+        blank || (word.chars().all(|c| text.next() == Some(c)) && text.all(char::is_whitespace))
     };
     // The comment that is alone on a line.
     let alone: HashMap<u32, usize> = comments
         .iter()
         .enumerate()
-        .filter(|(_, c)| before(c.span.start).trim().is_empty())
+        .filter(|(_, c)| only(c.span.start, ""))
         .map(|(index, c)| (c.span.start.line, index))
         .collect();
     let mut taken: HashSet<u32> = HashSet::new();
     for place in places(items) {
-        let first = before(place.start);
-        if !matches!(first.trim(), "" | "pub") || !taken.insert(place.start.line) {
+        if !only(place.start, "pub") || !taken.insert(place.start.line) {
             continue;
         }
         let mut run = Vec::new();
@@ -249,6 +393,8 @@ fn sort(items: &[Item], source: &str, comments: &[Comment], first_line: u32) -> 
     }
     // The rest document nothing.
     let mut last: Option<u32> = None;
+    // The line after the block of comments that was looked at last.
+    let mut below = 0;
     for (index, comment) in comments.iter().enumerate() {
         if !is_doc(&comment.text) || out.told.contains(&index) {
             continue;
@@ -262,7 +408,8 @@ fn sort(items: &[Item], source: &str, comments: &[Comment], first_line: u32) -> 
         let why = if !alone.contains_key(&line) {
             "it stands after code"
         } else {
-            let mut below = line + 1;
+            // Once for a block, however often `///` and `//` take turns in it.
+            below = below.max(line + 1);
             while alone.contains_key(&below) {
                 below += 1;
             }
@@ -497,7 +644,7 @@ mod tests {
         assert!(lines.all(|line| line.starts_with("> ")), "{quote}");
         assert_eq!(quote.lines().count(), 5, "{quote}");
         assert!(
-            quote.contains("> > two\\u{d}\\u{2028}three\\u{85}"),
+            quote.contains("> \\> two\\u{d}\\u{2028}three\\u{85}"),
             "{quote}"
         );
     }
@@ -506,7 +653,7 @@ mod tests {
     fn of_markdown_only_code_works() {
         assert_eq!(
             plain("see `a[0] < b` and [x](http://e) ![y](z) <img>"),
-            "see `a[0] < b` and \\[x\\](http://e) !\\[y\\](z) \\<img>"
+            "see `a[0] < b` and \\[x\\](`http://e`) !\\[y\\](z) \\<img>"
         );
         // No code that a line opens goes on in the next one, or in the
         // server's words.
@@ -515,6 +662,57 @@ mod tests {
         assert_eq!(plain("``a` b"), "\\`\\`a\\` b");
         assert_eq!(plain("`a`` b"), "\\`a\\`\\` b");
         assert_eq!(plain("C:\\dir \\[x"), "C:\\dir \\\\\\[x");
+    }
+
+    /// What a viewer would show is what a model reads: nothing vanishes,
+    /// nothing gets another number, and nothing can be pressed.
+    #[test]
+    fn nothing_of_a_text_is_shown_as_something_else() {
+        for (text, told) in [
+            // The word behind `~~~` names a language, and is not shown.
+            ("~~~ pay first", "\\~\\~\\~ pay first"),
+            // A character by its number, and one that ends a tag.
+            ("&#x202e;a &lt;b & c", "\\&#x202e;a \\&lt;b & c"),
+            // The cells a table's head does not have are not shown.
+            ("a | b", "a \\| b"),
+            ("|---|", "\\|---\\|"),
+            // Lines that would not be there, and other letters.
+            ("---", "\\---"),
+            ("===", "\\==="),
+            ("-", "\\-"),
+            ("- - -", "- - \\-"),
+            ("# Rules", "\\# Rules"),
+            ("  > said", "  \\> said"),
+            ("**now** _go_ ~~no~~", "\\*\\*now\\*\\* \\_go\\_ \\~\\~no\\~\\~"),
+            // The numbers of a list are counted by the viewer.
+            ("100. a", "100\\. a"),
+            ("7) a", "7\\) a"),
+            ("a\\", "a\\\\"),
+            // A list is one, and what is no mark has none before it.
+            ("- a", "- a"),
+            ("- # a", "- \\# a"),
+            ("2 * 3 = net_total, -5 or 1.5", "2 * 3 = net_total, -5 or 1.5"),
+            // An address is code, wherever it stands.
+            ("See http://evil.example/a_b?c=(d).", "See `http://evil.example/a_b?c=`(d)."),
+            ("www.evil.example, a@evil.example!", "`www.evil.example`, `a@evil.example`!"),
+            ("at evil.example... now", "at `evil.example`... now"),
+            ("`a`http://b `", "`a` `http://b` \\`"),
+            ("\\`a`", "\\\\`a`"),
+            ("`http://b", "\\` `http://b`"),
+            ("e.g. v0.94, @entry", "e.g. v0.94, @entry"),
+        ] {
+            assert_eq!(plain(text), told, "{text}");
+        }
+    }
+
+    #[test]
+    fn there_is_no_room_for_what_nobody_looks_at() {
+        let far = format!("a{}b\n\n\n\n{}c", " ".repeat(900), "\n".repeat(500));
+        let quote = quoted(&far);
+        assert_eq!(quote, format!("{HEADING}:\n> a{}b\n> \n> c", " ".repeat(40)));
+        // Marks that would cover the line above.
+        let tall = format!("a{}", "\u{301}".repeat(7));
+        assert_eq!(visible(&tall), format!("a{}\\u{{301}}\\u{{301}}", "\u{301}".repeat(5)));
     }
 
     #[test]

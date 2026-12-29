@@ -513,6 +513,93 @@ impl Dice {
     }
 }
 
+/// What stands behind the last arm of a `match`, and in a condition, a
+/// pattern, or a head of several lines, is still there.
+#[test]
+fn a_match_keeps_the_comments_at_its_end() {
+    let source = "f(n: Option[int]) -> int {
+    match n {
+        Some(v) {
+            return v
+        }
+        // Before the last.
+        None {
+            return 0
+        }
+        /// After the last.
+
+        // And one more.
+    } // behind it
+}
+";
+    let formatted = format_source("test.sfr", source).unwrap();
+    assert_eq!(formatted, source.replace("///", "//"));
+    let spread = "f(n: int) -> int {
+    mut m := n
+    while max( // one
+        m,
+        // two
+        0
+    ) > 0 { // three
+        m = m - 1
+    }
+    if m > 1 {
+        m = 1
+    } else if m > max( // four
+        0, // five
+        1
+    ) { // six
+        m = 0
+    }
+    return m
+}
+";
+    let formatted = format_source("test.sfr", spread).unwrap();
+    assert_eq!(
+        formatted,
+        "f(n: int) -> int {
+    mut m := n
+    // one
+    // two
+    while max(m, 0) > 0 { // three
+        m = m - 1
+    }
+    // four
+    // five
+    if m > 1 {
+        m = 1
+    } else if m > max(0, 1) { // six
+        m = 0
+    }
+    return m
+}
+"
+    );
+    assert_eq!(format_source("test.sfr", &formatted).unwrap(), formatted);
+}
+
+/// A megabyte of comments is read and written in the time of a megabyte:
+/// each of these took a minute or more when every comment was looked up
+/// among all of them, or a block of them walked for each of its lines.
+#[test]
+fn many_comments_take_no_longer_than_their_lines() {
+    let code = "f(n: int) -> int {\n    return n\n}\n";
+    let fields: Vec<String> = (0..40_000).map(|n| format!("f{n}: int")).collect();
+    for source in [
+        format!("{}@entry\n{code}", "/// abc\n".repeat(120_000)),
+        format!("{}\n{code}", "/// ab\n// c\n".repeat(80_000)),
+        format!("{}{code}", "/// a\n\n".repeat(120_000)),
+        format!("/// a\nstruct S {{ {} }}\n{code}", fields.join(", ")),
+    ] {
+        let started = std::time::Instant::now();
+        let report = check_source("test.sfr", &source);
+        assert!(report.diagnostics.len() <= sarfarc::diagnostics::MAX_DIAGNOSTICS);
+        format_source("test.sfr", &source).unwrap();
+        let took = started.elapsed();
+        assert!(took.as_secs() < 20, "{took:?} for {:?}", &source[..20]);
+    }
+}
+
 /// Comments of every kind at every place where a line may end or a new one
 /// begin: the formatter never moves a text to another declaration, loses
 /// one, or makes one of what was none. (3,000 programs were tried; so many
@@ -550,11 +637,49 @@ requires n > 0
 stop(self: &Self) -> int {
 return 1
 }
+turn(self: &Self,
+n: int) -> int
 }
 
 impl T for S {
 go(self: &S, n: int) -> int {
 return n
+}
+turn(self: &S, n: int) -> int {
+return n
+}
+}
+
+walk(n: Option[int], ps: &[(int, int)]) -> int {
+mut left := 3
+while max(
+left,
+0
+) > 0 {
+left = left - 1
+}
+for (a,
+b) in ps {
+left = a + b
+}
+if left > max(
+1, 2) {
+left = 1
+} else if left > max(
+0,
+1
+) {
+left = 2
+} else {
+left = 3
+}
+match n.map(
+fn(x: int) -> int { x }
+) {
+Some(
+v
+) { return v }
+None { return left }
 }
 }
 

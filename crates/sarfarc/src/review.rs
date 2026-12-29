@@ -1241,6 +1241,12 @@ impl Review {
     /// The human view of the same struct, one line per entry, as
     /// `file:line:column: what`.
     pub fn render_human(&self) -> String {
+        // A rule quotes the texts of the program, and no character of one may
+        // tell the terminal to hide or to paint over a line of the review.
+        crate::docs::visible(&self.lines())
+    }
+
+    fn lines(&self) -> String {
         let mut out = String::from("review (--strict):\n");
         for e in &self.entries {
             let params: Vec<String> = e

@@ -1158,6 +1158,16 @@ fn render_one(d: &Diagnostic) -> String {
         let marker = usize::from(skipped > 0);
         let shown = snippet.chars().count();
         out.push_str(&format!("{blank} |\n"));
+        // One character for one, so that the carets stay below theirs, and
+        // none that moves the cursor or turns the line.
+        let snippet: String = snippet
+            .chars()
+            .map(|c| match c {
+                '\t' => c,
+                c if crate::json::unprintable(c) => '\u{fffd}',
+                c => c,
+            })
+            .collect();
         out.push_str(&format!("{line_no} | {snippet}\n"));
         let start_col = d.span.start.column.max(1) as usize - skipped + marker;
         let mut len = if d.span.end.line > d.span.start.line {

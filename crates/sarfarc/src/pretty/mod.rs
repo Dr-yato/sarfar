@@ -8,9 +8,11 @@
 //! A comment on its own line stays on its own line. Comments that sit inside a
 //! construct printed on one line (a wrapped call, a wrapped signature) move
 //! to the lines just above that construct. A `///` that documents nothing is
-//! written as `//` (v0.94), so a comment that moves is never a doc comment. Blank lines inside those one-line
-//! constructs are removed; blank lines between statements and items collapse
-//! to one.
+//! written as `//` (v0.94), so a comment that moves is never a doc comment.
+//! Blank lines inside those one-line constructs are removed; blank lines
+//! between statements and items collapse to one.
+
+use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::lexer::Comment;
@@ -44,8 +46,13 @@ pub fn format_program_capped(
     source: &str,
     comments: &[Comment],
 ) -> Option<String> {
+    let mut on_line = HashMap::with_capacity(comments.len());
+    for (index, comment) in comments.iter().enumerate() {
+        on_line.entry(comment.span.start.line).or_insert(index);
+    }
     let mut printer = Printer {
         lines: source_lines(source),
+        on_line,
         comments: crate::docs::canonical(&program.items, source, comments),
         used: vec![false; comments.len()],
         out: String::new(),
@@ -72,6 +79,8 @@ pub fn format_program_capped(
 
 struct Printer {
     lines: Vec<String>,
+    /// The comment of a line, by its index.
+    on_line: HashMap<u32, usize>,
     comments: Vec<Comment>,
     used: Vec<bool>,
     out: String,
@@ -198,6 +207,9 @@ impl Printer {
                 self.hoist_around_clauses(method.span.start.line, end, &method.contracts);
                 self.lift_trailing(method.span.start.line);
             }
+            if let (true, Some(body)) = (method.contracts.is_empty(), &method.body) {
+                self.hoist_header(method.span.start.line, body.span.start.line);
+            }
             match &method.body {
                 // A default method (v0.29).
                 Some(body) => self.print_contract_block(&header, &method.contracts, Some(body)),
@@ -205,6 +217,7 @@ impl Printer {
                     self.print_contract_block(&header, &method.contracts, None)
                 }
                 None => {
+                    self.hoist_header(method.span.start.line, last_line(method.span));
                     self.write_indent();
                     self.out.push_str(&header);
                     self.append_trailing_line(last_line(method.span));
@@ -314,16 +327,26 @@ impl Printer {
         self.out.push('\n');
     }
 
-    fn print_match(&mut self, subject: &Expr, arms: &[MatchArm], else_arm: &Option<Block>) {
+    /// `end` is the line of the closing `}`.
+    fn print_match(
+        &mut self,
+        subject: &Expr,
+        arms: &[MatchArm],
+        else_arm: &Option<Block>,
+        end: u32,
+    ) {
+        let (first, last) = (subject.span().start.line, last_line(subject.span()));
+        self.hoist_header(first, last);
         self.write_indent();
         self.out
             .push_str(&format!("match {} {{", self.fmt(subject)));
-        self.append_trailing_line(subject.span().start.line);
+        self.append_trailing_line(last);
         self.out.push('\n');
         self.indent += 1;
-        let mut prev = subject.span().start.line;
+        let mut prev = last;
         for arm in arms {
             self.emit_gap(prev, arm.span.start.line);
+            self.hoist_header(arm.span.start.line, arm.body.span.start.line);
             let header = values::arm_header(arm);
             self.print_header_block(&header, &arm.body);
             prev = last_line(arm.body.span);
@@ -331,10 +354,14 @@ impl Printer {
         if let Some(block) = else_arm {
             self.emit_gap(prev, block.span.start.line);
             self.print_header_block("else", block);
+            prev = last_line(block.span);
         }
+        self.emit_gap(prev, end);
         self.indent -= 1;
         self.write_indent();
-        self.out.push_str("}\n");
+        self.out.push('}');
+        self.append_trailing_line(end);
+        self.out.push('\n');
     }
 
     /// One field per line, comma-separated, no trailing comma.
@@ -497,7 +524,7 @@ impl Printer {
                 self.out.push('\n');
             }
             Stmt::While { cond, body, .. } => {
-                self.hoist_between(cond.span().start.line, body.span.start.line);
+                self.hoist_header(cond.span().start.line, body.span.start.line);
                 self.write_indent();
                 self.out.push_str("while ");
                 self.out.push_str(&self.fmt(cond));
@@ -514,15 +541,12 @@ impl Printer {
                 subject,
                 arms,
                 else_arm,
-                ..
-            } => self.print_match(subject, arms, else_arm),
+                span,
+            } => self.print_match(subject, arms, else_arm, last_line(*span)),
             Stmt::Break { span } => self.simple(*span, "break"),
             Stmt::Continue { span } => self.simple(*span, "continue"),
             Stmt::Repeat { count, body, .. } => {
-                self.hoist_between(count.span().start.line, body.span.start.line);
-                if count.span().start.line != body.span.start.line {
-                    self.lift_trailing(count.span().start.line);
-                }
+                self.hoist_header(count.span().start.line, body.span.start.line);
                 self.write_indent();
                 self.out.push_str("repeat ");
                 self.out.push_str(&self.fmt(count));
@@ -541,12 +565,11 @@ impl Printer {
                 pattern,
                 iter,
                 body,
+                span,
                 ..
             } => {
-                self.hoist_between(iter.span().start.line, body.span.start.line);
-                if iter.span().start.line != body.span.start.line {
-                    self.lift_trailing(iter.span().start.line);
-                }
+                // A pattern may take lines too.
+                self.hoist_header(span.start.line, body.span.start.line);
                 self.write_indent();
                 // `for (a, b) in ...` (v0.37): the pattern, not its hidden name.
                 let element = match pattern {
@@ -580,9 +603,21 @@ impl Printer {
         chained: bool,
     ) {
         if !chained {
-            self.hoist_between(cond.span().start.line, then_branch.span.start.line);
-            if cond.span().start.line != then_branch.span.start.line {
-                self.lift_trailing(cond.span().start.line);
+            self.hoist_header(cond.span().start.line, then_branch.span.start.line);
+            // What is in a later condition has no line of its own above it.
+            let mut next = else_branch;
+            while let Some(ElseBranch::If(inner)) = next {
+                let Stmt::If {
+                    cond,
+                    then_branch,
+                    else_branch,
+                    ..
+                } = inner.as_ref()
+                else {
+                    break;
+                };
+                self.hoist_header(cond.span().start.line, then_branch.span.start.line);
+                next = else_branch;
             }
             self.write_indent();
         }
@@ -662,6 +697,15 @@ impl Printer {
             if self.own_comment(line) || trailing {
                 self.emit_comment(line);
             }
+        }
+    }
+
+    /// The comments in a header that takes the lines from `first` to `last`
+    /// and is printed on one, but for one behind its `{`.
+    fn hoist_header(&mut self, first: u32, last: u32) {
+        if first < last {
+            self.lift_trailing(first);
+            self.hoist_between(first, last);
         }
     }
 
@@ -749,9 +793,7 @@ impl Printer {
     }
 
     fn comment_on(&self, line: u32) -> Option<usize> {
-        self.comments
-            .iter()
-            .position(|comment| comment.span.start.line == line)
+        self.on_line.get(&line).copied()
     }
 
     fn line_blank(&self, line: u32) -> bool {

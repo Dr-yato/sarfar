@@ -1543,6 +1543,7 @@ impl Args {
                 declared: Vec::new(),
                 files_dir,
                 entry_arguments: None,
+                entry_env: None,
                 call_name: None,
                 sandbox: SANDBOX.get().copied().flatten(),
             },

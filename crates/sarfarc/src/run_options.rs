@@ -70,6 +70,10 @@ pub struct RunOptions {
     /// reads it, as a value while the call runs: it never becomes source
     /// text. `None` outside a call.
     pub entry_arguments: Option<String>,
+    /// Of a call: the environment variables that its entry was found to read
+    /// (v0.94), among those that `env` grants. `None`: any of them. Apart
+    /// from `env`, so that a refusal names what the person granted.
+    pub entry_env: Option<EnvAccess>,
     /// The memory budget, in bytes, of the program's values (v0.79): past
     /// it the program stops with `SFR-E0109`. Counted by the interpreter
     /// in a fixed model (`docs/security.md`), not read from the operating

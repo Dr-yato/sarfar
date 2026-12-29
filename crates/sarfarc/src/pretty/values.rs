@@ -41,6 +41,7 @@ fn branch(block: &Block) -> Branch {
 fn branch_body(block: &Block) -> String {
     let mut printer = Printer {
         lines: Vec::new(),
+        on_line: Default::default(),
         comments: Vec::new(),
         used: Vec::new(),
         out: String::new(),
