@@ -880,6 +880,51 @@ main {
     at_each_step(src, 8000..=8080, 0x569dae0e24f987c6);
 }
 
+/// What is lent is a variable, and not in a register: it has to be there when
+/// compiled code calls the closure.
+#[test]
+fn closures_that_lend_what_they_captured() {
+    let src = r#"struct Line {
+    price: money[EUR],
+    count: int
+}
+twice(m: &money[EUR]) -> money[EUR] {
+    return m + m
+}
+main {
+    base := 10
+    least := money(0.5d, "EUR")
+    rate := 1.25d
+    name := "abc"
+    xs := [1, 2, 3, 4, 5]
+    lines := [Line(price: money(2d, "EUR"), count: 3), Line(price: money(0.25d, "EUR"), count: 9)]
+    mut sum := 0
+    mut total: money[EUR] := money(0d, "EUR")
+    for i in 0..60 {
+        ys := map(&xs, fn(x: int) -> int {
+            lent := &base
+            x - base + clone(lent)
+        })
+        by := fn(n: int) -> decimal {
+            lent := &rate
+            clone(lent) * to_decimal(n + len(name))
+        }
+        big := filter(&lines, fn(line: Line) -> bool { line.price > twice(&least) })
+        total = fold(&lines, total, fn(all: money[EUR], line: Line) -> money[EUR] {
+            all + line.price * line.count + twice(&least)
+        })
+        sum = sum + ys[i % 5] + len(big)
+        if by(i) > 75d {
+            sum = sum + 1000
+        }
+    }
+    echo("{sum} {total}")
+}
+"#;
+    prints(src, "2240 EUR 615.00\n", (18014, 20294));
+    at_each_step(src, 1500..=1700, 0xf613240bf7351ffa);
+}
+
 #[test]
 fn keys_and_values_of_a_map_in_a_struct() {
     let src = r#"struct Stock {

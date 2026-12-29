@@ -139,13 +139,18 @@ impl<'a> Builder<'_, 'a> {
         if base + params.len() + 4 >= WINDOW {
             return None;
         }
-        if let Some(closure) = &closure {
-            for i in 0..captured {
-                self.emit(Ins::Mov((base + i) as Reg, closure.first + i as Reg));
-            }
-        }
         let func = &self.vm.funcs[self.flat.units[unit as usize].func as usize];
         let (mut args, mut stacked) = (Vec::new(), 0);
+        for (i, kind) in closure.iter().flat_map(|c| c.kinds.iter().enumerate()) {
+            let from = closure.as_ref()?.first + i as Reg;
+            if params[i].0.is_some() {
+                self.emit(Ins::Mov((base + i) as Reg, from));
+            } else {
+                // One that the closure lends is a variable there.
+                let arg = Arg::Plain(Source::Reg(*kind, from));
+                args.push((u8::try_from(i).ok()?, func.params[i].name, arg));
+            }
+        }
         for i in 0..argc {
             let entry = self.state.stack[from + i];
             let at = captured + i;
