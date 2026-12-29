@@ -20,10 +20,16 @@ Each program is `bench/<name>.sfr` with a Rust counterpart, `bench/rust/<name>.r
 | `match` | `match` over an enum with guards, a nested field pattern, or-patterns, and range patterns | The same `enum` and `match` |
 | `closures` | Closures that capture a value, through the prelude's `map`, `filter`, `fold`, and `count` | Iterator chains, collected where SARFAR builds an array |
 | `money` | `decimal` and `money`: `money * int`, `round_to` (half away from zero), money times a `decimal` (half to even), sums, `allocate`, `split` | Whole cents in `i64`, with the same rounding written out, since Rust's standard library has no decimal type |
+| `invoices` (v0.93) | An invoice run: structs with arrays of structs, `money`, functions that are lent them | Whole cents in `i64` |
+| `ledger` (v0.93) | Entries booked to accounts in a `Map[string, money[USD]]`, and a map whose values are structs | `BTreeMap`, ordered as SARFAR's maps are; whole cents |
+| `csv` (v0.93) | A text taken apart row by row into structs, with `?`, and another built with `+` | The amounts read and written by hand |
+| `rules` (v0.93) | Orders held against rules, an enum whose variants have fields: `match` with guards | The same enum; whole cents |
 
 Each Python program is written the ordinary way for Python, with its standard library. Three choices matter for the ratios. `sort.py` uses `list.sort` with a `key`, which is C code, where SARFAR's `sort_by` is a merge sort that its interpreter runs. `money.py` uses `decimal`, the usual choice for exact money in Python, where Rust uses whole cents in `i64`; Python with whole cents would be faster. `match.py` needs Python 3.10 for `match` and spends part of its time importing `dataclasses` and `enum`.
 
 Each Rust program is written the ordinary way for Rust and computes the same result. It is not a line-by-line translation.
+
+The last four, of the kinds of work that businesses run, joined the suite in v0.93. Results published before have the first eight only.
 
 Since v0.70 `bench/money.sfr` writes its tax as `mul(net, rate, Rounding.HalfEven)` and its split as `split(total, 7, Leftover.Spread)`, because `net * rate` and `split(total, 7)` no longer compile. The arithmetic and both checksums are the same, and the Rust counterpart is unchanged, but the results of v0.46.0 were measured with the earlier text of that program: they are not a measurement of `mul`.
 

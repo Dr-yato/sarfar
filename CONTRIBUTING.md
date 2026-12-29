@@ -91,7 +91,7 @@ If a change would drop the Rust implementation or alter a core form in `docs/gra
 
 ## Benchmarks
 
-`bench/` holds the benchmark suite (v0.49). Each `bench/<name>.sfr` takes its size as an argument and prints one line, a checksum; `bench/rust/<name>.rs` does the same work in idiomatic Rust and prints the same line, and `bench/python/<name>.py` does it in ordinary Python, standard library only (`match.py` needs Python 3.10); `bench/suite.json` records the sizes and the checksums. Run the suite from the repository root, with nothing else busy on the machine:
+`bench/` holds the benchmark suite (v0.49). Each `bench/<name>.sfr` takes its size as an argument and prints one line, a checksum; `bench/rust/<name>.rs` does the same work in idiomatic Rust and prints the same line, and `bench/python/<name>.py` does it in ordinary Python, standard library only (`match.py` and `rules.py` need Python 3.10); `bench/suite.json` records the sizes and the checksums. Run the suite from the repository root, with nothing else busy on the machine:
 
 ```sh
 cargo run --release -p sarfar-bench

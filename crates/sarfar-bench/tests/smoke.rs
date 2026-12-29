@@ -24,7 +24,10 @@ fn the_suite_covers_the_planned_programs() {
     let names: Vec<String> = suite().programs.into_iter().map(|p| p.name).collect();
     assert_eq!(
         names,
-        ["loops", "fib", "sort", "strings", "maps", "match", "closures", "money"]
+        [
+            "loops", "fib", "sort", "strings", "maps", "match", "closures", "money", "invoices",
+            "ledger", "csv", "rules"
+        ]
     );
 }
 
