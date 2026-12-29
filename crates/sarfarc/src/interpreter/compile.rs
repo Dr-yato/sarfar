@@ -45,6 +45,8 @@ pub(super) struct Checks<'a> {
     /// The constants (v0.36), each with its place among them, in the order
     /// they are computed.
     pub(super) consts: HashMap<String, u32>,
+    /// The enums whose variants all have no fields (v0.93).
+    pub(super) tags: HashSet<String>,
 }
 
 /// The variables of one block being compiled (v0.83): each name with its
@@ -153,7 +155,7 @@ pub(super) fn compile_function(
         params: param_vars,
         code: compiler.code,
         kinds: compiler.kinds,
-        gives: Kind::of(&func.ret),
+        gives: Kind::of(&func.ret, &checks.tags),
         ensures: None,
         ..CompiledFn::default()
     };
@@ -1094,7 +1096,7 @@ impl<'a> Compiler<'a> {
 
     /// The op just written leaves, or binds, a value of the type `ty`.
     fn note_kind(&mut self, ty: Option<&Type>) {
-        if let Some(kind) = ty.and_then(Kind::of) {
+        if let Some(kind) = ty.and_then(|ty| Kind::of(ty, &self.checks.tags)) {
             self.kinds.push((self.code.len() as u32 - 1, kind));
         }
     }

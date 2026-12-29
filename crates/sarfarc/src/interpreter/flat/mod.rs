@@ -29,10 +29,11 @@
 //! there when the code is compiled. Both are only a guess for this module,
 //! which looks at the kind of each value it takes into a register.
 
+mod amount;
 mod build;
 mod run;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::budget::{self, BINDING_BYTES, BLOCK_BYTES, SLOT_BYTES, VALUE_BYTES};
@@ -41,6 +42,8 @@ use super::slots::{table_room, Scope, Slot};
 use super::value::{Fields, Steps, Value};
 use super::{CompiledFn, Frame, Loops, Vm};
 use crate::ast::{BinOp, Type};
+use crate::date::Date;
+use crate::decimal::Rounding;
 use crate::span::Span;
 
 /// A kind of value that fits in a register.
@@ -49,16 +52,29 @@ pub(super) enum Kind {
     Int,
     Bool,
     Float,
+    /// A `decimal` and an amount of money that are not too large, and a day
+    /// (v0.93): see [`amount`].
+    Decimal,
+    Money,
+    Date,
+    /// A variant of an enum whose variants all have no fields (v0.93), by its
+    /// position in [`Vm::tags`].
+    Tag,
     /// The empty tuple, which a function returns that returns nothing.
     Nothing,
 }
 
 impl Kind {
-    pub(super) fn of(ty: &Type) -> Option<Kind> {
+    /// `tags`: the enums whose variants all have no fields.
+    pub(super) fn of(ty: &Type, tags: &HashSet<String>) -> Option<Kind> {
         Some(match ty {
             Type::Int => Kind::Int,
             Type::Bool => Kind::Bool,
             Type::Float => Kind::Float,
+            Type::Decimal => Kind::Decimal,
+            Type::Money(_) => Kind::Money,
+            Type::Date => Kind::Date,
+            Type::Enum(name, _) | Type::Named(name, _) if tags.contains(name) => Kind::Tag,
             ty if ty.is_nothing() => Kind::Nothing,
             _ => return None,
         })
@@ -71,6 +87,12 @@ impl Kind {
             (Kind::Int, Value::Int(n)) => *n,
             (Kind::Bool, Value::Bool(b)) => i64::from(*b),
             (Kind::Float, Value::Float(x)) => x.to_bits() as i64,
+            (Kind::Decimal, Value::Decimal(d)) => amount::of_dec(*d)?,
+            (Kind::Money, Value::Money(m)) => amount::of_money(*m)?,
+            (Kind::Date, Value::Date(d)) => d.ordinal(),
+            (Kind::Tag, Value::Struct { shape, fields }) if fields.is_empty() => {
+                i64::from(shape.tag?)
+            }
             _ => return None,
         })
     }
@@ -80,6 +102,10 @@ impl Kind {
             Value::Int(_) => Kind::Int,
             Value::Bool(_) => Kind::Bool,
             Value::Float(_) => Kind::Float,
+            Value::Decimal(_) => Kind::Decimal,
+            Value::Money(_) => Kind::Money,
+            Value::Date(_) => Kind::Date,
+            Value::Struct { shape, .. } if shape.tag.is_some() => Kind::Tag,
             _ => return None,
         })
     }
@@ -129,6 +155,33 @@ enum Ins {
     TestInt(BinOp, Reg, Reg, i32),
     Float(BinOp, Reg, Reg, Reg),
     NegFloat(Reg, Reg),
+    /// `decimal` and `money` (v0.93, see [`amount`]). `Calc` is what is seldom
+    /// used, of one or two registers.
+    DecAdd(Reg, Reg, Reg),
+    DecSub(Reg, Reg, Reg),
+    DecMul(Reg, Reg, Reg),
+    DecTest(BinOp, Reg, Reg, Reg),
+    IfDec(BinOp, Reg, Reg, u32),
+    MoneyAdd(Reg, Reg, Reg),
+    MoneySub(Reg, Reg, Reg),
+    /// An amount times an `int`.
+    MoneyTimes(Reg, Reg, Reg),
+    MoneyTest(BinOp, Reg, Reg, Reg),
+    IfMoney(BinOp, Reg, Reg, u32),
+    /// An amount times a `decimal`, rounded.
+    MoneyMul(Rounding, Reg, Reg, Reg),
+    /// A `decimal` as an amount in a currency, by its place in the table.
+    MoneyOf(Option<Rounding>, Reg, Reg, u8),
+    /// The number of an amount, and an `int` as a `decimal`.
+    Amount(Reg, Reg),
+    DecOfInt(Reg, Reg),
+    /// Round to that many places.
+    DecRound(Rounding, Reg, Reg, u8),
+    Calc(Calc, Reg, Reg, Reg),
+    /// The same with a number of places, or a third register, and a rounding.
+    CalcRound(CalcRound, Rounding, Reg, Reg, Reg, u8),
+    /// Leave unless the amount is in the currency at that place.
+    Currency(Reg, u8),
     Jump(u32),
     /// A jump back, to the start of a loop.
     Again(u32),
@@ -257,6 +310,42 @@ enum Ins {
 
 const _: () = assert!(std::mem::size_of::<Ins>() == 8);
 
+/// See [`Ins::Calc`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Calc {
+    DecDiv,
+    DecRem,
+    DecNeg,
+    DecAbs,
+    DecMin,
+    DecMax,
+    MoneyNeg,
+    MoneyAbs,
+    MoneyMin,
+    MoneyMax,
+    /// -1, 0, or 1, of a `decimal` and of an amount.
+    DecSign,
+    MoneySign,
+    /// The days from one day to another, and a day so many days later.
+    Days,
+    AddDays,
+    Year,
+    Month,
+    Day,
+    Weekday,
+}
+
+/// See [`Ins::CalcRound`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum CalcRound {
+    DecMul,
+    DecDiv,
+    MoneyDiv,
+    MoneyRound,
+    /// The last register is the third argument.
+    Prorate,
+}
+
 /// What an instruction costs in steps, in a run that counts them: those of the
 /// ops since the one before it, its own with them, and its own alone, which it
 /// gives back when it leaves.
@@ -323,7 +412,7 @@ enum Entry {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Test {
     op: BinOp,
-    float: bool,
+    kind: Kind,
     a: Operand,
     b: Operand,
 }
@@ -342,6 +431,9 @@ struct Local {
     mutable: bool,
     plain: Option<Kind>,
     reg: Reg,
+    /// The currency that the amount in it is known to be in, by its place in
+    /// the table (v0.93).
+    currency: Option<u8>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -685,8 +777,15 @@ impl<'a> Vm<'a> {
         for (slot, local) in self.slots[base..].iter().zip(&state.locals) {
             let Some(kind) = local.plain else { continue };
             match slot.value.as_ref().and_then(|value| kind.cell(value)) {
-                Some(cell) => regs[local.reg as usize] = cell,
-                None => return Fit::Other,
+                // An amount in the currency that the code takes it to be in.
+                Some(cell)
+                    if local
+                        .currency
+                        .is_none_or(|code| code == amount::currency_of(cell)) =>
+                {
+                    regs[local.reg as usize] = cell
+                }
+                _ => return Fit::Other,
             }
         }
         for closure in &unit.closures {
@@ -731,6 +830,19 @@ impl<'a> Vm<'a> {
             Kind::Int => Value::Int(cell),
             Kind::Bool => Value::Bool(cell != 0),
             Kind::Float => Value::Float(f64::from_bits(cell as u64)),
+            Kind::Decimal => Value::Decimal(amount::dec(cell)),
+            Kind::Money => Value::Money(amount::money(cell)),
+            Kind::Date => match Date::from_ordinal(cell) {
+                Ok(date) => Value::Date(date),
+                Err(_) => Value::Bool(false),
+            },
+            Kind::Tag => match self.tags.get(cell as usize) {
+                Some(shape) => Value::Struct {
+                    shape: Rc::clone(shape),
+                    fields: Fields(Vec::new()),
+                },
+                None => Value::Bool(false),
+            },
             Kind::Nothing => Value::Struct {
                 shape: self.tuple_shape(0),
                 fields: Fields(Vec::new()),
@@ -926,8 +1038,10 @@ impl Test {
             Operand::Const(cell) => cell,
         };
         let (a, b) = (value(self.a), value(self.b));
-        if self.float {
-            return run::float_test(self.op, a, b);
+        match self.kind {
+            Kind::Float => return run::float_test(self.op, a, b),
+            Kind::Decimal => return amount::ordered(self.op, amount::dec_cmp(a, b)),
+            _ => {}
         }
         match self.op {
             BinOp::Eq => a == b,

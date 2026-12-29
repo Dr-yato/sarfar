@@ -275,6 +275,9 @@ struct Prepared {
     /// Where each function and each loop begins (v0.89).
     heads: Vec<flat::Head>,
     whole: flat::Whole,
+    /// The variants of enums whose variants all have no fields, by
+    /// [`Shape::tag`] (v0.93).
+    tags: Vec<Rc<Shape>>,
     /// The shapes of [`builtins::PRELUDE_VARIANTS`].
     variants: [Option<Rc<Shape>>; 4],
 }
@@ -345,9 +348,17 @@ impl Prepared {
             .collect();
         // What the invariants checked while a constant is built read.
         let needs = crate::contracts::constant_needs(program);
+        // The enums whose variants all have no fields (v0.93).
+        let tags = program.items.iter().filter_map(|item| match item {
+            Item::Enum(decl) if decl.variants.iter().all(|v| v.fields.is_empty()) => {
+                Some(decl.name.clone())
+            }
+            _ => None,
+        });
         let consts = constant_order(&consts, &needs);
         let checks = &compile::Checks {
             all: checks,
+            tags: tags.collect(),
             json,
             emitted: std::cell::RefCell::new(std::collections::HashSet::new()),
             names: std::cell::RefCell::new(Names::default()),
@@ -444,12 +455,19 @@ impl Prepared {
         });
         let displays = shape_displays(program);
         let owners = shape_owners(program);
+        let mut tags = Vec::new();
         let shapes: HashMap<String, Rc<Shape>> = struct_fields(program)
             .into_iter()
             .map(|(name, fields)| {
                 let display = displays.get(&name).cloned().unwrap_or_else(|| name.clone());
                 let owner = owners.get(&name).cloned().unwrap_or_default();
-                let shape = Rc::new(Shape::new(name.clone(), fields, display, owner));
+                let mut shape = Shape::new(name.clone(), fields, display, owner);
+                let tag = checks.tags.contains(&shape.owner);
+                shape.tag = tag.then_some(tags.len() as u32);
+                let shape = Rc::new(shape);
+                if shape.tag.is_some() {
+                    tags.push(Rc::clone(&shape));
+                }
                 (name, shape)
             })
             .collect();
@@ -528,6 +546,7 @@ impl Prepared {
             names,
             func_values,
             shapes,
+            tags,
             main,
             tests,
             lambda_base,
@@ -573,6 +592,7 @@ impl Prepared {
             names: &self.names,
             func_values: &self.func_values,
             shapes: &self.shapes,
+            tags: &self.tags,
             lambda_base: self.lambda_base,
             steps: 0,
             max_steps: options.max_steps.unwrap_or(u64::MAX),
@@ -750,6 +770,7 @@ struct Vm<'a> {
     names: &'a HashMap<String, usize>,
     func_values: &'a HashMap<String, Rc<Closure>>,
     shapes: &'a HashMap<String, Rc<Shape>>,
+    tags: &'a [Rc<Shape>],
     /// Index in `funcs` of the first closure body (v0.25).
     lambda_base: usize,
     /// Steps taken so far, and how many may be taken before a loop or call

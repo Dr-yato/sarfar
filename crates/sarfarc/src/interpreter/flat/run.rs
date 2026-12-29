@@ -7,8 +7,13 @@ use super::super::record::places;
 use super::super::slots::Slot;
 use super::super::value::{display_value, Fields, MapKey, Steps, Value};
 use super::super::Vm;
-use super::{Called, Flat, Ins, Kind, Reg, Turns, HOT, LOAN_NAME, NESTED, NONE, WINDOW};
+use super::{
+    amount, Calc, CalcRound, Called, Flat, Ins, Kind, Reg, Turns, HOT, LOAN_NAME, NESTED, NONE,
+    WINDOW,
+};
 use crate::ast::BinOp;
+use crate::date::Date;
+use crate::decimal::Rounding;
 
 /// `a op b` of two floats in registers, for an `op` that compares: `==` as
 /// numbers, the others in the total order, as the ops do.
@@ -38,6 +43,77 @@ fn float(op: BinOp, a: i64, b: i64) -> Option<i64> {
         _ => return Some(i64::from(float_test(op, a, b))),
     };
     value.is_finite().then_some(value.to_bits() as i64)
+}
+
+// What takes some work is not in the loop below, which must stay small.
+
+#[inline(never)]
+fn dec_test(op: BinOp, a: i64, b: i64) -> bool {
+    amount::ordered(op, amount::dec_cmp(a, b))
+}
+
+#[inline(never)]
+fn money_mul(m: i64, by: i64, rounding: Rounding) -> Option<i64> {
+    amount::money_mul(m, by, rounding)
+}
+
+#[inline(never)]
+fn money_of(d: i64, currency: u8, rounding: Option<Rounding>) -> Option<i64> {
+    amount::money_of(d, currency, rounding)
+}
+
+#[inline(never)]
+fn dec_round(d: i64, places: u8, rounding: Rounding) -> Option<i64> {
+    amount::dec_round(d, places, rounding)
+}
+
+/// [`Ins::Calc`]. `None` for an error, and for what does not fit.
+#[inline(never)]
+fn calculated(calc: Calc, a: i64, b: i64) -> Option<i64> {
+    let date = |cell: i64| Date::from_ordinal(cell).ok();
+    Some(match calc {
+        Calc::DecDiv => amount::dec_div(a, b)?,
+        Calc::DecRem => amount::dec_rem(a, b)?,
+        Calc::DecNeg => amount::dec_neg(a)?,
+        Calc::MoneyNeg => amount::money_neg(a)?,
+        // The low bits are of no sign.
+        Calc::DecAbs if a < 0 => amount::dec_neg(a)?,
+        Calc::MoneyAbs if a < 0 => amount::money_neg(a)?,
+        Calc::DecAbs | Calc::MoneyAbs => a,
+        // As `<=` says, so that of two equal ones it is the same one.
+        Calc::DecMin if amount::dec_cmp(a, b).is_le() => a,
+        Calc::DecMax if amount::dec_cmp(a, b).is_gt() => a,
+        Calc::MoneyMin if amount::money_cmp(a, b)?.is_le() => a,
+        Calc::MoneyMax if amount::money_cmp(a, b)?.is_gt() => a,
+        Calc::DecMin | Calc::DecMax | Calc::MoneyMin | Calc::MoneyMax => b,
+        Calc::DecSign => amount::dec(a).signum(),
+        Calc::MoneySign => amount::money(a).signum(),
+        Calc::Days => b - a,
+        Calc::AddDays => date(a)?.add_days(b).ok()?.ordinal(),
+        Calc::Year => date(a)?.year(),
+        Calc::Month => date(a)?.month(),
+        Calc::Day => date(a)?.day(),
+        Calc::Weekday => date(a)?.weekday(),
+    })
+}
+
+/// [`Ins::CalcRound`]: `places`, or the register `third`.
+#[inline(never)]
+fn calculated_round(
+    calc: CalcRound,
+    rounding: Rounding,
+    a: i64,
+    b: i64,
+    places: u8,
+    third: i64,
+) -> Option<i64> {
+    match calc {
+        CalcRound::DecMul => amount::dec_mul_round(a, b, places, rounding),
+        CalcRound::DecDiv => amount::dec_div_round(a, b, places, rounding),
+        CalcRound::MoneyDiv => amount::money_div(a, b, rounding),
+        CalcRound::MoneyRound => amount::money_round(a, places, rounding),
+        CalcRound::Prorate => amount::prorate(a, b, third, rounding),
+    }
 }
 
 /// The most that starting a loop adds to the memory estimate, but for the
@@ -319,6 +395,62 @@ impl<'a> Vm<'a> {
                     Ins::NegFloat(to, a) => {
                         set!(to, (-f64::from_bits(get!(a) as u64)).to_bits() as i64)
                     }
+                    Ins::DecAdd(to, a, b) => {
+                        set!(to, need!(amount::dec_add(get!(a), get!(b))))
+                    }
+                    Ins::DecSub(to, a, b) => {
+                        set!(to, need!(amount::dec_sub(get!(a), get!(b))))
+                    }
+                    Ins::DecMul(to, a, b) => {
+                        set!(to, need!(amount::dec_mul(get!(a), get!(b))))
+                    }
+                    Ins::DecTest(op, to, a, b) => {
+                        set!(to, i64::from(dec_test(op, get!(a), get!(b))))
+                    }
+                    Ins::IfDec(op, a, b, to) => jump!(dec_test(op, get!(a), get!(b)), to),
+                    Ins::MoneyAdd(to, a, b) => {
+                        set!(to, need!(amount::money_add(get!(a), get!(b))))
+                    }
+                    Ins::MoneySub(to, a, b) => {
+                        set!(to, need!(amount::money_sub(get!(a), get!(b))))
+                    }
+                    Ins::MoneyTimes(to, a, b) => {
+                        set!(to, need!(amount::money_times(get!(a), get!(b))))
+                    }
+                    Ins::MoneyTest(op, to, a, b) => {
+                        let order = need!(amount::money_cmp(get!(a), get!(b)));
+                        set!(to, i64::from(amount::ordered(op, order)));
+                    }
+                    Ins::IfMoney(op, a, b, to) => {
+                        let order = need!(amount::money_cmp(get!(a), get!(b)));
+                        jump!(amount::ordered(op, order), to);
+                    }
+                    Ins::MoneyMul(rounding, to, a, b) => {
+                        set!(to, need!(money_mul(get!(a), get!(b), rounding)))
+                    }
+                    Ins::MoneyOf(rounding, to, a, currency) => {
+                        set!(to, need!(money_of(get!(a), currency, rounding)))
+                    }
+                    Ins::Amount(to, a) => set!(to, need!(amount::amount(get!(a)))),
+                    Ins::DecOfInt(to, a) => set!(to, need!(amount::dec_of_int(get!(a)))),
+                    Ins::DecRound(rounding, to, a, places) => {
+                        set!(to, need!(dec_round(get!(a), places, rounding)))
+                    }
+                    Ins::Calc(calc, to, a, b) => {
+                        set!(to, need!(calculated(calc, get!(a), get!(b))))
+                    }
+                    Ins::CalcRound(calc, rounding, to, a, b, c) => {
+                        let third = get!(c);
+                        set!(
+                            to,
+                            need!(calculated_round(calc, rounding, get!(a), get!(b), c, third))
+                        )
+                    }
+                    Ins::Currency(a, currency) => {
+                        if amount::currency_of(get!(a)) != currency {
+                            leave!()
+                        }
+                    }
                     Ins::Jump(to) => jump!(true, to),
                     Ins::Again(to) => {
                         go_on!();
@@ -543,8 +675,15 @@ impl<'a> Vm<'a> {
                             Kind::Bool => {
                                 whole.push_str(if get!(a) != 0 { "true" } else { "false" })
                             }
-                            _ => {
+                            Kind::Float => {
                                 let value = Value::Float(f64::from_bits(get!(a) as u64));
+                                whole.push_str(&display_value(&value));
+                            }
+                            kind => {
+                                let value = self.plain_value(kind, get!(a));
+                                let Some(Value::Str(whole)) = self.stack.last_mut() else {
+                                    leave!()
+                                };
                                 whole.push_str(&display_value(&value));
                             }
                         }

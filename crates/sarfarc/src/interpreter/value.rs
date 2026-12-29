@@ -28,6 +28,10 @@ pub(super) struct Shape {
     /// [`Shape::SCANNED`] fields (v0.79): finding the last of 20,000
     /// fields costs what finding the first does.
     pub(super) index: std::collections::HashMap<String, usize>,
+    /// For a variant of an enum whose variants all have no fields: its
+    /// position among those (v0.93, `Vm::tags`). It takes the place of its
+    /// value in a register.
+    pub(super) tag: Option<u32>,
 }
 
 impl Shape {
@@ -50,6 +54,7 @@ impl Shape {
             display,
             owner,
             index,
+            tag: None,
         }
     }
 

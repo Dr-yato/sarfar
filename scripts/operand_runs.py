@@ -43,6 +43,16 @@ OPERANDS = {
         |(if i % 3 == 0 {; f = f + 1.0; f } else { 0.5 })""",
     "TEXT": """"k"|t|"a{i % 3}"|ws[i % 2]|clone(t)
         |(if i % 3 == 0 {; t = "k"; clone(t) } else { "z" })""",
+    "DEC": """1.50d|d|(d + 0.125d)|to_decimal(i)|-d|ds[i % 3]|amount(m)|rate(i)|line.rate|RATE|big|(d * 1.5d)
+        |div(d, 7d, 6, Rounding.HalfUp)|round_to(d, 1)|sums.get(i % 4).unwrap_or(d)|lines[i % 2].rate
+        |(if i % 3 == 0 {; d = d + 0.25d; d } else { 0.5d })|div(1d, 3d, 18, Rounding.Down)""",
+    "MONEY": """money(1.25d, "EUR")|m|(m + cent)|(m * 3)|-m|ms[i % 2]|line.price|fee(i)|lines[i % 2].price|much
+        |mul(m, 0.19d, Rounding.HalfEven)|books.get("k").unwrap_or(m)|total(&line)
+        |(if i % 3 == 0 {; m = m + cent; m } else { cent })|max(m, cent)""",
+    "ANY": """m|any|money(2d, "EUR")|(any + any)|(any * 2)|cent""",
+    "MODE": """Rounding.HalfUp|Rounding.HalfEven|Rounding.Floor|mode|modes[i % 7]|line.mode|mode_of(i)
+        |(if i % 2 == 0 { mode } else { Rounding.Up })""",
+    "DAY": """date(2024, 2, 29)|due|add_days(due, i)|days[i % 2]|line.day|end_of_month(due)""",
 }
 # `|` stands between operands, and `;` for the end of a line.
 OPERANDS = {
@@ -105,9 +115,92 @@ v := INT; w := INT; n = (v - w) % 1009
 calls = held[abs(INT) % 3]; n = calls(INT) % 1009
 other := &mut calls; other = if BOOL { held[1] } else { add }; n = calls(INT) % 1009
 match INT { 3 { n = 4 } x if x > 20 { n = x % 1009 } else { n = 5 } }
+d = round_to(DEC + DEC, 4) % 1000d
+d = round_to(DEC - DEC, 4) % 1000d
+d = round_to(DEC, 6) * round_to(DEC, 6) % 1000d
+d = DEC * 1.25d % 100d
+d = DEC % (abs(DEC) + 1d)
+d = DEC / 8d % 1000d
+d = round_to(DEC, 2)
+d = round_to(DEC, abs(INT) % 5, MODE) % 1000d
+d = round_to(DEC, 3, MODE) % 1000d
+d = mul(DEC, DEC, 4, MODE) % 1000d
+d = div(DEC, DEC + 2000d, 7, MODE) % 1000d
+d = -(DEC)
+d = abs(DEC) % 1000d
+d = min(DEC, DEC)
+d = max(DEC, DEC) % 1000d
+ok = DEC < DEC
+if DEC == DEC { n = n + 1 }
+if DEC >= DEC && DEC != DEC { n = n + 1 }
+n = sign(DEC) + sign(MONEY)
+m = mul(MONEY + MONEY, 0.5d, Rounding.Down)
+m = mul(MONEY - MONEY, 0.5d, Rounding.HalfUp)
+m = mul(MONEY, DEC, MODE); if abs(m) > money(500d, "EUR") { m = cent }
+m = div(MONEY, 7d, MODE)
+m = div(MONEY, abs(DEC) + 1d, MODE)
+m = mul(MONEY, INT, Rounding.HalfUp); if abs(m) > money(500d, "EUR") { m = cent }
+m = MONEY * INT; if abs(m) > money(500d, "EUR") { m = cent }
+m = INT * MONEY; if abs(m) > money(500d, "EUR") { m = cent }
+m = prorate(MONEY, INT, abs(INT) + 2, MODE); if abs(m) > money(500d, "EUR") { m = cent }
+m = prorate(MONEY, 7, 31, MODE)
+m = round_to(MONEY, 1, MODE)
+m = money(round_to(DEC, 2), "EUR")
+m = money(DEC, "EUR", MODE)
+m = -(MONEY)
+m = abs(MONEY)
+m = min(MONEY, MONEY)
+m = max(MONEY, cent)
+ok = MONEY < MONEY
+ok = MONEY == MONEY
+if MONEY > MONEY { n = n + 1 }
+if MONEY <= MONEY || MONEY != MONEY { n = n + 1 }
+any = ANY + ANY; if i % 9 == 8 { any = money(2d, "USD") }
+if i == 50 { any = money(2d, "USD") }; ok = ANY >= ANY
+if ANY == ANY { any = money(3d, if i > 47 { "USD" } else { "EUR" }) }
+any = abs(ANY); n = n + sign(ANY)
+d = amount(ANY); push(&mut cs, ANY)
+mode = MODE
+ok = MODE == MODE
+if MODE != MODE { n = n + 1 }
+match MODE { HalfUp { n = 3 } HalfEven | Floor { n = 4 } Up { m = -m } else { n = 5 } }
+due = add_days(DAY, INT % 90)
+ok = DAY < DAY
+if DAY == DAY { n = n + 1 }
+n = days_between(DAY, DAY)
+n = year(DAY) + month(DAY) * day(DAY) - weekday(DAY)
+t = "{DEC} {MONEY}"
+t = "{MODE} {DAY}"
+push(&mut ps, MONEY)
+push(&mut qs, DEC)
+push(&mut os, MODE)
+books.insert(TEXT, MONEY)
+sums.insert(INT, DEC)
+line.price = MONEY; line.rate = DEC
+lines[abs(INT) % 2] = Line(price: MONEY, rate: DEC, count: INT, mode: MODE, day: DAY)
+v := MONEY; w := DEC; m = mul(v, w % 3d, Rounding.HalfUp); if abs(m) > money(500d, "EUR") { m = cent }
+rows := [MONEY, MONEY]; m = mul(sum(rows), 0.5d, Rounding.HalfDown)
+for x in &ms { m = mul(m + x + MONEY, 0.3d, Rounding.HalfUp) }
+m = owed(MONEY, DEC)
+m = owed(owed(MONEY, DEC), DEC)
+m = mul(plus(MONEY, MONEY), 0.4d, Rounding.Ceiling)
+m = fee(INT)
 """
 
 PROGRAM = """const G := 11
+const RATE := 0.075d
+struct Line { price: money[EUR], rate: decimal, count: int, mode: Rounding, day: date }
+rate(a: int) -> decimal { return to_decimal(a % 9) * 0.05d }
+fee(a: int) -> money[EUR] {
+    if a % 7 == 3 { return money(0.99d, "EUR") }
+    return money(to_decimal(a % 100) / 4d, "EUR")
+}
+owed(m: money[EUR], by: decimal) -> money[EUR] {
+    if m < money(0d, "EUR") { return money(0.01d, "EUR") }
+    return mul(m, by % 2d, Rounding.HalfEven) + money(0.05d, "EUR")
+}
+total(line: &Line) -> money[EUR] { return line.price * (line.count % 5) }
+mode_of(a: int) -> Rounding { return if a % 3 == 0 { Rounding.HalfDown } else { Rounding.Ceiling } }
 twice(a: int) -> int { return a * 2 }
 joined(a: int, b: int) -> int {
     c := a - b
@@ -146,6 +239,27 @@ work(xs: &mut [int], r: &mut int) {
     mut names: Map[string, int] := {"k": 5}
     mut notes: Map[int, string] := {1: "n"}
     mut some: Set[int] := {2, 3}
+    mut d := 2.5d
+    big := 123456789012345.678d
+    mut ds := [0.5d, 1.25d, 3d]
+    cent := money(0.01d, "EUR")
+    much := money(90071992547409.93d, "EUR")
+    mut m := money(10d, "EUR")
+    mut ms := [money(1d, "EUR"), money(2.22d, "EUR")]
+    mut any: money := money(5d, "EUR")
+    mut mode := Rounding.HalfUp
+    modes := [Rounding.HalfUp, Rounding.HalfEven, Rounding.HalfDown, Rounding.Up, Rounding.Down, Rounding.Floor, Rounding.Ceiling]
+    mut due := date(2025, 1, 31)
+    days := [due, date(2023, 12, 31)]
+    mut line := Line(price: money(3.33d, "EUR"), rate: 0.5d, count: 3, mode: Rounding.Down, day: due)
+    mut lines := [clone(line), Line(price: money(7d, "EUR"), ..clone(line))]
+    plus := fn(a: money[EUR], b: money[EUR]) -> money[EUR] { a + b + cent }
+    mut books: Map[string, money[EUR]] := {"k": cent}
+    mut sums: Map[int, decimal] := {1: 0.75d}
+    mut ps: [money[EUR]] := []
+    mut qs: [decimal] := []
+    mut cs: [money] := []
+    mut os: [Rounding] := []
     for i in 0..56 {
         FORM
         ok = !ok
@@ -156,6 +270,8 @@ work(xs: &mut [int], r: &mut int) {
     echo("{n} {ok} {f} {t} {hs} {flags} {r}")
     echo("{ys} {fs} {bs} {ts}")
     echo("{seen} {has} {wide} {names} {notes} {some} {xs}")
+    echo("{d} {m} {any} {mode} {due} {line} {lines} {ds} {ms}")
+    echo("{books} {sums} {ps} {qs} {cs} {os}")
 }
 main {
     mut xs := [8, 1, 6, 2]
@@ -163,7 +279,7 @@ main {
     work(&mut xs, &mut r)
 }
 """
-HOLE = re.compile(r"INT|BOOL|FLOAT|TEXT")
+HOLE = re.compile(r"\b(?:INT|BOOL|FLOAT|TEXT|DEC|MONEY|ANY|MODE|DAY)\b")
 SAMPLE = 220  # programs for a form of more than two operands
 
 

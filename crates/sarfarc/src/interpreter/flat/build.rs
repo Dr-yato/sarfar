@@ -8,6 +8,7 @@
 //! place for all of them ([`Builder::settle`]); where they do not agree,
 //! which code that the checker passed does not do, the later one leaves.
 
+mod amounts;
 mod calls;
 mod effects;
 mod ops;
@@ -26,6 +27,7 @@ use super::{
     Point, Reg, Shown, State, Test, Turns, Unit, NESTED, NONE, WINDOW,
 };
 use crate::ast::{BinOp, Builtin};
+use amounts::wanted_currency;
 use effects::{each_reg, effect, opposite, plain, result_of, target, turned, useful};
 
 /// The most instructions of a leaf whose code is put in its caller's.
@@ -68,6 +70,7 @@ pub(super) fn region(vm: &Vm, flat: &mut Flat, head: Head) -> Option<u32> {
             mutable: slot.mutable,
             plain: plain.filter(|_| !builder.facts.lent.contains(&(at as u32, slot.name))),
             reg: u8::try_from(at).ok()?,
+            currency: builder.facts.currency_of(at as u32, slot.name),
         });
     }
     for scope in &vm.scopes[frame.scope_base..] {
@@ -162,6 +165,8 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
             mutable: false,
             plain: Some(*kind),
             reg: u8::try_from(reg).ok()?,
+            // The caller does not say.
+            currency: None,
         });
     }
     let needs = Needs {
@@ -222,6 +227,9 @@ pub(super) struct Facts {
     kinds: HashMap<u32, Kind>,
     /// Variables that are lent somewhere, by position and name.
     lent: HashSet<(u32, u32)>,
+    /// The currency that the type of a variable names, by its place in the
+    /// table, where the ops look for it (v0.93).
+    currencies: HashMap<(u32, u32), Option<u8>>,
     /// Ops that some jump goes to.
     targets: HashSet<usize>,
     /// The end of each loop, after its last jump back, by where it begins.
@@ -232,6 +240,11 @@ pub(super) struct Facts {
 }
 
 impl Facts {
+    /// The currency of the amounts in a variable, if its type names one.
+    fn currency_of(&self, at: u32, name: u32) -> Option<u8> {
+        self.currencies.get(&(at, name)).copied().flatten()
+    }
+
     fn of(vm: &Vm, flat: &mut Flat, func: u32) -> Option<Rc<Facts>> {
         if let Some(facts) = flat.facts.get(&func) {
             return Some(Rc::clone(facts));
@@ -294,11 +307,29 @@ impl Facts {
                 _ => {}
             }
         }
+        let mut currencies: HashMap<(u32, u32), Option<u8>> = HashMap::new();
+        for pair in compiled.code.windows(2) {
+            let (var, wanted) = match pair {
+                [Op::Load { var, .. }, check] => (var, wanted_currency(check)),
+                [check, Op::Bind { var, .. } | Op::Assign { var, .. }] => {
+                    (var, wanted_currency(check))
+                }
+                _ => continue,
+            };
+            // Two variables with one name and one place may differ.
+            if let Some(wanted) = wanted {
+                currencies
+                    .entry((var.at, var.name))
+                    .and_modify(|known| *known = known.filter(|known| *known == wanted))
+                    .or_insert(Some(wanted));
+            }
+        }
         // The state of a loop needs two registers.
         let max_loops = max_loops.min(16);
         Facts {
             kinds: kinds_of(compiled),
             lent,
+            currencies,
             targets,
             ends,
             top,
@@ -367,6 +398,12 @@ struct Builder<'b, 'a> {
     items: HashMap<u8, Kind>,
     /// The kinds of plain values behind variables that are not plain.
     behind: HashMap<u8, Kind>,
+    /// The currencies of the amounts in registers, where they are known: in
+    /// this block, until another value goes there (v0.93).
+    coins: HashMap<Reg, u8>,
+    /// What the ops hold of texts besides what is in the state, while the op
+    /// being compiled is run.
+    text_bytes: u64,
     /// Variables that are assigned in this code, or bound, by position.
     changed: HashSet<u32>,
     state: State,
@@ -458,6 +495,8 @@ impl<'b, 'a> Builder<'b, 'a> {
             points: Vec::new(),
             items: HashMap::new(),
             behind: HashMap::new(),
+            coins: HashMap::new(),
+            text_bytes: 0,
             state: State::default(),
             blocks: HashMap::new(),
             todo: BTreeSet::new(),
@@ -639,6 +678,7 @@ impl<'b, 'a> Builder<'b, 'a> {
     fn block(&mut self, start: usize) -> Option<()> {
         let mut ip = start;
         self.ended = false;
+        self.coins.clear();
         // Where an op that several others end was begun, and what to undo to
         // run them as they are.
         let mut fused: Option<(usize, usize, Mark)> = None;
@@ -786,6 +826,7 @@ impl<'b, 'a> Builder<'b, 'a> {
     /// Note what the frame needs at the ops from `ip` up to `next`, which
     /// began with `before`.
     fn reach(&mut self, ip: usize, next: usize, before: &State) {
+        let text_bytes = std::mem::take(&mut self.text_bytes);
         if !self.counts {
             return;
         }
@@ -798,7 +839,7 @@ impl<'b, 'a> Builder<'b, 'a> {
         }
         for state in [before, &self.state] {
             self.most = self.most.max(Needs {
-                bytes: self.vm.state_bytes(state),
+                bytes: self.vm.state_bytes(state) + text_bytes,
                 frames: 0,
                 scopes: state.scopes.len(),
                 stack: most.max(state.stack.len()),
@@ -832,6 +873,8 @@ impl<'b, 'a> Builder<'b, 'a> {
         self.groups.truncate(mark.groups);
         self.state = mark.state;
         self.point = None;
+        self.coins.clear();
+        self.text_bytes = 0;
     }
 
     // ------------------------------------------------ places
@@ -899,6 +942,18 @@ impl<'b, 'a> Builder<'b, 'a> {
     }
 
     fn emit(&mut self, ins: Ins) {
+        match ins {
+            // Its registers may be any above the operands.
+            Ins::CallLeaf(..) => self.coins.clear(),
+            Ins::Turn(_, to, _) | Ins::Step(_, to, ..) => {
+                self.coins.remove(&to);
+            }
+            mut ins => {
+                if let Some(to) = result_of(&mut ins) {
+                    self.coins.remove(to);
+                }
+            }
+        }
         let point = match self.point {
             Some((ip, point)) if ip == self.ip => point,
             _ => {
@@ -1006,11 +1061,10 @@ impl<'b, 'a> Builder<'b, 'a> {
         }
     }
 
-    fn operand(&mut self, operand: Operand, temp: Reg, float: bool) -> Reg {
+    fn operand(&mut self, operand: Operand, temp: Reg, kind: Kind) -> Reg {
         match operand {
             Operand::Reg(reg) => reg,
             Operand::Const(cell) => {
-                let kind = if float { Kind::Float } else { Kind::Int };
                 self.constant(temp, kind, cell);
                 temp
             }
@@ -1018,7 +1072,8 @@ impl<'b, 'a> Builder<'b, 'a> {
     }
 
     fn compute_test(&mut self, test: Test, to: Reg) -> Option<()> {
-        if let (false, Operand::Reg(a), Operand::Const(cell)) = (test.float, test.a, test.b) {
+        let whole = !matches!(test.kind, Kind::Float | Kind::Decimal);
+        if let (true, Operand::Reg(a), Operand::Const(cell)) = (whole, test.a, test.b) {
             if let Ok(n) = i32::try_from(cell) {
                 self.emit(Ins::TestInt(test.op, to, a, n));
                 return Some(());
@@ -1026,19 +1081,17 @@ impl<'b, 'a> Builder<'b, 'a> {
         }
         // Two registers after the last operand are free.
         let spare = self.temp(self.state.stack.len() + 2)?;
-        let a = self.operand(test.a, spare, test.float);
-        let b = self.operand(test.b, spare + 1, test.float);
-        self.emit(if test.float {
-            Ins::Float(test.op, to, a, b)
-        } else {
-            match test.op {
-                BinOp::Eq => Ins::Eq(to, a, b),
-                BinOp::NotEq => Ins::Ne(to, a, b),
-                BinOp::Lt => Ins::Lt(to, a, b),
-                BinOp::LtEq => Ins::Le(to, a, b),
-                BinOp::Gt => Ins::Lt(to, b, a),
-                _ => Ins::Le(to, b, a),
-            }
+        let a = self.operand(test.a, spare, test.kind);
+        let b = self.operand(test.b, spare + 1, test.kind);
+        self.emit(match (test.kind, test.op) {
+            (Kind::Float, op) => Ins::Float(op, to, a, b),
+            (Kind::Decimal, op) => Ins::DecTest(op, to, a, b),
+            (_, BinOp::Eq) => Ins::Eq(to, a, b),
+            (_, BinOp::NotEq) => Ins::Ne(to, a, b),
+            (_, BinOp::Lt) => Ins::Lt(to, a, b),
+            (_, BinOp::LtEq) => Ins::Le(to, a, b),
+            (_, BinOp::Gt) => Ins::Lt(to, b, a),
+            _ => Ins::Le(to, b, a),
         });
         Some(())
     }
@@ -1211,17 +1264,23 @@ impl<'b, 'a> Builder<'b, 'a> {
             _ => return None,
         };
         let spare = self.temp(self.state.stack.len() + 2)?;
-        if test.float {
+        if test.kind == Kind::Float {
             self.compute_test(test, spare)?;
             return self.jump_if(Entry::Reg(Kind::Bool, spare), when, label);
         }
         let mut op = if when { test.op } else { opposite(test.op) };
+        if test.kind == Kind::Decimal {
+            let a = self.operand(test.a, spare, Kind::Decimal);
+            let b = self.operand(test.b, spare + 1, Kind::Decimal);
+            self.emit(Ins::IfDec(op, a, b, label));
+            return Some(());
+        }
         let (mut a, mut b) = (test.a, test.b);
         if matches!(a, Operand::Const(_)) {
             std::mem::swap(&mut a, &mut b);
             op = turned(op);
         }
-        let a = self.operand(a, spare, false);
+        let a = self.operand(a, spare, Kind::Int);
         if let Operand::Const(cell) = b {
             if let Ok(n) = i16::try_from(cell) {
                 self.emit(match op {
@@ -1235,7 +1294,7 @@ impl<'b, 'a> Builder<'b, 'a> {
                 return Some(());
             }
         }
-        let b = self.operand(b, spare + 1, false);
+        let b = self.operand(b, spare + 1, Kind::Int);
         self.emit(match op {
             BinOp::Eq => Ins::IfEq(a, b, label),
             BinOp::NotEq => Ins::IfNe(a, b, label),
