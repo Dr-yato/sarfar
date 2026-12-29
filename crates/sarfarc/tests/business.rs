@@ -1385,3 +1385,34 @@ main {
 "#;
     prints(src, "90 ababababababab\n", (3461, 3461));
 }
+
+/// The value of an `if` is read from a variable that is lent, and does not fit in a
+/// register: the code leaves after the end of the inner block, which must not
+/// end a second time and take the variables around it along.
+#[test]
+fn a_value_too_large_for_a_register_at_the_end_of_a_block() {
+    let src = r#"larger(d: &mut decimal) -> decimal {
+    d = d + 1.25d
+    return d
+}
+total(from: int) -> decimal {
+    mut rest := to_decimal(from)
+    mut sum := 0d
+    for i in 0..100 {
+        step := to_decimal(i)
+        v := if i == from { 7d } else { rest }
+        sum = sum + v + step
+        if i == 80 {
+            rest = 0.000000000000000003d
+        }
+        larger(&mut rest)
+    }
+    return sum
+}
+main {
+    before := "kept"
+    echo("{total(3)} {before}")
+}
+"#;
+    prints(src, "9480.750000000000000057 kept\n", (3635, 3635));
+}

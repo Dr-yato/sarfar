@@ -834,6 +834,9 @@ impl<'b, 'a> Builder<'b, 'a> {
         let mut alone = 0;
         loop {
             if ip != start && (self.facts.targets.contains(&ip) || ip >= self.range.1) {
+                // The op before is done: a value that does not fit in a register
+                // leaves for this one.
+                self.start(ip);
                 self.settle(self.state.stack.len())?;
                 let mut state = self.state.clone();
                 if let Some(from) = self.before_exit(ip, &mut state) {
