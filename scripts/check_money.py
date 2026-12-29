@@ -862,7 +862,9 @@ class Maker:
         if depth <= 0:
             return self.number(self.pick([0, 1, 2, 3, 5, 7, 12, 30, 31, 100, 360]))
         v = lambda type="int": self.expr(type, depth - 1)
-        kind = self.rng.randrange(12)
+        kind = self.rng.randrange(13)
+        if kind == 12:
+            return self.op("len({})", len, v("text"))
         if kind < 2:
             return self.op("({} + {})", lambda a, b: whole(a + b), v(), v())
         if kind == 2:
@@ -1152,6 +1154,9 @@ class Maker:
         if not places:
             return None
         place, value = self.pick(places), self.expr("text", 2)
+        if self.chance(0.3):
+            # What a function finds in a text that is just being added to.
+            value = self.op("to_string(size(&{}))", lambda text: str(len(text)), place)
 
         def act(env):
             if len(place.get(env)) >= 60:
@@ -1499,7 +1504,7 @@ class Maker:
         name, type = self.fresh("calc"), self.pick(["dec", "dec", "eur", "any", "int"])
         forms = []
         for _ in range(self.rng.randint(1, 3)):
-            of = self.pick(["dec", "dec", "eur", "any", "int", "mode", "case", "book", "rate"])
+            of = self.pick(["dec", "dec", "eur", "any", "int", "mode", "case", "book", "rate", "text"])
             forms.append(("own", of) if of in PLAIN else (self.pick(["ref", "mut"]) if of != "case" else "ref", of))
         outer, self.places, jumps, self.jumps, funcs = self.places, [[]], self.jumps, [], self.funcs
         names = [self.fresh("p") for _ in forms]
@@ -1788,6 +1793,10 @@ small_eur(m: money[EUR]) -> money[EUR] {{
 
 in_euros(m: money) -> money[EUR] {{
     return m
+}}
+
+size(text: &string) -> int {{
+    return len(text)
 }}
 
 read_money(text: string) -> money {{

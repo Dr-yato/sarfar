@@ -59,6 +59,7 @@ HELPERS = {
     "Pair_": "struct Pair_[A, B] {\n    left: A,\n    held: Held_[B]\n}",
     "same_": "same_[T](x: T) -> T {\n    return x\n}",
     "lent_": "lent_[T](x: &T) -> T {\n    return clone(x)\n}",
+    "size_": "size_(x: &string) -> string {\n    return \"{len(x)};\"\n}",
     "set_": "set_[T](x: &mut T, to: T) -> T {\n    before := clone(x)\n    x = to\n    return before\n}",
 }
 # A program that asks the host for something is left out.
@@ -571,7 +572,7 @@ class Changer:
         after = statement_end(self.lines, loop)
         if after is None:
             raise ValueError("a loop without an end")
-        add = self.pick([f'"{{{name}}};"', f'to_string({name}) + ","', f'"{{{name}}}" + "-" + "{{{name}}}"'])
+        add = self.pick([f'"{{{name}}};"', f'to_string({name}) + ","', f'"{{{name}}}" + "-" + "{{{name}}}"', f"to_string({name}) + size_(&{log})"])
         self.lines[after + 1 : after + 1] = [self.pick([f"echo({log})", f"echo(len({log}))"])]
         self.lines[end + 1 : end + 1] = [f"{log} = {log} + {add}"]
         self.lines[loop:loop] = [f'mut {log} := ""']
