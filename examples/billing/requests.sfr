@@ -1,0 +1,47 @@
+// A request that a client sends twice is done one time.
+@allow(db_write: "books")
+
+struct Done {
+    entry: string,
+    arguments: string,
+    answer: string
+}
+
+// Do `work`, unless the request `key` was done before: then its answer is
+// given again. The answer is JSON. `work` and the note of its answer are one
+// transaction, so neither is there without the other, and of two that are
+// sent at the same time PostgreSQL lets one through and refuses the other,
+// which is then done again and finds the answer.
+once(key: string, entry: string, arguments: string, work: fn() -> Result[string, string]) -> Result[string, string] {
+    return db_retry(50, fn() {
+        db_transaction("books", fn() {
+            before: Option[Done] := db_query_optional("books", "select entry, arguments, answer from requests where key = $1", key)?
+            match before {
+                Some(done) {
+                    if done.entry != entry || done.arguments != arguments {
+                        return Result.Err(error: "the key {key} was used for another request")
+                    }
+                    return Result.Ok(value: done.answer)
+                }
+                None {
+                }
+            }
+            answer := work()?
+            db_execute("books", "insert into requests (key, entry, arguments, answer) values ($1, $2, $3, $4)", key, entry, arguments, answer)?
+            return Result.Ok(value: answer)
+        })
+    })
+}
+
+// The next number of a series, such as `INV-2026-00001`. It is taken in the
+// transaction of the caller and given back when that is not kept, so there
+// is no gap: whoever wants the next number waits until this one is decided.
+next_number(series: string) -> Result[string, string] {
+    last: int := db_query_one("books", """
+        insert into number_ranges (series, last) values ($1, 1)
+        on conflict (series) do update set last = number_ranges.last + 1
+        returning last
+        """, series)?
+    number := pad_start(to_string(last), 5, "0")
+    return Result.Ok(value: "{series}-{number}")
+}

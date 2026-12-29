@@ -81,6 +81,9 @@ struct Lexer<'a> {
     /// The previous token was `.`: a number now is a tuple position, so
     /// `t.0.1` is two of them, not `t` and the float `0.1` (v0.32).
     after_dot: bool,
+    /// The last token is an operator between two values, so what follows on
+    /// the next line belongs to it (v0.92).
+    after_operator: bool,
     /// Depth of `{...}` string interpolations currently being lexed.
     interp: u32,
     /// Set after `SFR-E0046`: lexing stopped, and later errors would only be
@@ -104,6 +107,7 @@ impl<'a> Lexer<'a> {
             brace_groups: Vec::new(),
             block_may_follow: false,
             after_dot: false,
+            after_operator: false,
             interp: 0,
             aborted: false,
             first_line: 1,
@@ -113,6 +117,7 @@ impl<'a> Lexer<'a> {
     fn next_token(&mut self) -> Token {
         let token = self.next_token_raw();
         self.after_dot = matches!(token.kind, TokenKind::Dot);
+        self.after_operator = goes_on(token.kind.class());
         self.block_may_follow = matches!(
             token.kind,
             TokenKind::Ident(_)
@@ -149,6 +154,14 @@ impl<'a> Lexer<'a> {
 
         if ch == '"' {
             self.bump_char();
+            if self.source[self.pos..].starts_with("\"\"") {
+                self.bump_char();
+                self.bump_char();
+                return match self.lex_lines(start) {
+                    Ok(parts) => self.finish(TokenKind::Lines(parts), start),
+                    Err(()) => self.finish(TokenKind::Error, start),
+                };
+            }
             return match self.lex_string(start) {
                 Ok(parts) => self.finish(TokenKind::String(parts), start),
                 Err(()) => self.finish(TokenKind::Error, start),
@@ -431,7 +444,7 @@ impl<'a> Lexer<'a> {
                         Span::new(start, self.pos_now()),
                         "unterminated string",
                         Some(
-                            "Strings are single-line in v0.1. Close the string with `\"`, or use `\\n` for a newline."
+                            "Close the string with `\"` on its line, and write `\\n` for a newline in it. A text over several lines, such as SQL, stands between `\"\"\"`, and begins on the line after the first."
                                 .into(),
                         ),
                     );
@@ -444,39 +457,7 @@ impl<'a> Lexer<'a> {
                     }
                     return Ok(parts);
                 }
-                Some('\\') => {
-                    let esc_start = self.pos_now();
-                    self.bump_char();
-                    match self.bump_char() {
-                        Some('n') => buf.push('\n'),
-                        Some('t') => buf.push('\t'),
-                        Some('r') => buf.push('\r'),
-                        Some('\\') => buf.push('\\'),
-                        Some('"') => buf.push('"'),
-                        Some('{') => buf.push('{'),
-                        Some('}') => buf.push('}'),
-                        Some(other) => {
-                            self.error(
-                                ErrorId::InvalidEscape,
-                                Span::new(esc_start, self.pos_now()),
-                                format!("invalid escape `\\{}`", char_label(other)),
-                                Some(
-                                    "Use one of `\\n`, `\\t`, `\\r`, `\\\\`, `\\\"`, `\\{`, `\\}`."
-                                        .into(),
-                                ),
-                            );
-                        }
-                        None => {
-                            self.error(
-                                ErrorId::UnterminatedString,
-                                Span::new(start, self.pos_now()),
-                                "unterminated string escape",
-                                Some("Finish the escape or close the string.".into()),
-                            );
-                            return Err(());
-                        }
-                    }
-                }
+                Some('\\') => self.lex_escape(start, &mut buf)?,
                 Some('{') => {
                     self.bump_char();
                     if !buf.is_empty() {
@@ -489,6 +470,118 @@ impl<'a> Lexer<'a> {
                 }
                 Some(_) => {
                     buf.push(self.bump_char().unwrap_or(' '));
+                }
+            }
+        }
+    }
+
+    /// An escape, `\n` for example, of the string that began at `start`.
+    fn lex_escape(&mut self, start: Pos, buf: &mut String) -> Result<(), ()> {
+        let esc_start = self.pos_now();
+        self.bump_char();
+        match self.bump_char() {
+            Some('n') => buf.push('\n'),
+            Some('t') => buf.push('\t'),
+            Some('r') => buf.push('\r'),
+            Some('\\') => buf.push('\\'),
+            Some('"') => buf.push('"'),
+            Some('{') => buf.push('{'),
+            Some('}') => buf.push('}'),
+            Some(other) => {
+                self.error(
+                    ErrorId::InvalidEscape,
+                    Span::new(esc_start, self.pos_now()),
+                    format!("invalid escape `\\{}`", char_label(other)),
+                    Some("Use one of `\\n`, `\\t`, `\\r`, `\\\\`, `\\\"`, `\\{`, `\\}`.".into()),
+                );
+            }
+            None => {
+                self.error(
+                    ErrorId::UnterminatedString,
+                    Span::new(start, self.pos_now()),
+                    "unterminated string escape",
+                    Some("Finish the escape or close the string.".into()),
+                );
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+
+    /// The text after `"""` (v0.92): it begins on the next line and ends
+    /// before the next `"""`. The indentation that all its lines have, the
+    /// one with the last `"""` too when that stands alone, is not part of
+    /// it, and nor is the line break before a `"""` that stands alone.
+    fn lex_lines(&mut self, start: Pos) -> Result<Vec<StringPiece>, ()> {
+        while matches!(self.peek_char(), Some(' ' | '\t')) {
+            self.bump_char();
+        }
+        if !matches!(self.peek_char(), Some('\n' | '\r')) {
+            self.error(
+                ErrorId::TextLines,
+                Span::new(start, self.pos_now()),
+                "a text between `\"\"\"` begins on the line after them",
+                Some("End the line after `\"\"\"` and write the text on the lines below it, each indented alike: that indentation is not part of the text. A text of one line is written `\"...\"`.".into()),
+            );
+            // Read to the end, so that what follows is not reported too.
+            while self.peek_char().is_some() && !self.source[self.pos..].starts_with("\"\"\"") {
+                self.bump_char();
+            }
+            for _ in 0..3 {
+                self.bump_char();
+            }
+            return Err(());
+        }
+        self.bump_char();
+        let mut lines: Vec<TextLine> = Vec::new();
+        let mut line = TextLine::default();
+        let mut buf = String::new();
+        loop {
+            match self.peek_char() {
+                None => {
+                    self.error(
+                        ErrorId::UnterminatedString,
+                        Span::new(start, self.pos_now()),
+                        "unterminated text",
+                        Some("Close the text with `\"\"\"` on a line of its own after its last line.".into()),
+                    );
+                    return Err(());
+                }
+                Some('\n' | '\r') => {
+                    self.bump_char();
+                    line.end(&mut buf);
+                    lines.push(std::mem::take(&mut line));
+                }
+                Some('"') if self.source[self.pos..].starts_with("\"\"\"") => {
+                    for _ in 0..3 {
+                        self.bump_char();
+                    }
+                    line.end(&mut buf);
+                    return Ok(without_indentation(lines, line));
+                }
+                Some(ch @ (' ' | '\t')) if !line.written => {
+                    self.bump_char();
+                    line.indentation += 1;
+                    buf.push(ch);
+                }
+                Some(ch) => {
+                    line.written = true;
+                    match ch {
+                        '\\' => self.lex_escape(start, &mut buf)?,
+                        '{' => {
+                            self.bump_char();
+                            if !buf.is_empty() {
+                                line.pieces
+                                    .push(StringPiece::Text(std::mem::take(&mut buf)));
+                            }
+                            line.pieces
+                                .push(StringPiece::Expr(self.lex_interpolation()?));
+                        }
+                        _ => {
+                            self.bump_char();
+                            buf.push(ch);
+                        }
+                    }
                 }
             }
         }
@@ -551,7 +644,7 @@ impl<'a> Lexer<'a> {
                     let start = self.pos_now();
                     let end = Pos::new(start.line, start.column.saturating_add(1));
                     self.bump_char();
-                    if self.interp == 0 && self.group == 0 {
+                    if self.interp == 0 && self.group == 0 && !self.after_operator {
                         return Some(Token {
                             kind: TokenKind::Newline,
                             span: Span::new(start, end),
@@ -676,6 +769,166 @@ fn char_label(ch: char) -> String {
         ch if ch.is_control() => format!("U+{:04X}", ch as u32),
         ch => ch.to_string(),
     }
+}
+
+/// Whether a token is an operator that stands between two values, after
+/// which an expression goes on in the next line (v0.92).
+pub(crate) fn goes_on(class: Tk) -> bool {
+    matches!(
+        class,
+        Tk::Plus
+            | Tk::Minus
+            | Tk::Star
+            | Tk::Slash
+            | Tk::Percent
+            | Tk::EqEq
+            | Tk::NotEq
+            | Tk::Lt
+            | Tk::Le
+            | Tk::Gt
+            | Tk::Ge
+            | Tk::AndAnd
+            | Tk::OrOr
+    )
+}
+
+/// A line of a text between `"""` as it is read (v0.92).
+#[derive(Default)]
+struct TextLine {
+    /// How many spaces and tabs it begins with, which `pieces` still has.
+    indentation: usize,
+    /// It has more than spaces and tabs.
+    written: bool,
+    pieces: Vec<StringPiece>,
+}
+
+impl TextLine {
+    fn end(&mut self, buf: &mut String) {
+        let text = std::mem::take(buf);
+        if self.written && !text.is_empty() {
+            self.pieces.push(StringPiece::Text(text));
+        }
+    }
+}
+
+/// The text of `lines` and of `last`, the line with the closing `"""`,
+/// without the indentation that all of them have. A line of spaces alone is
+/// an empty line and does not count.
+fn without_indentation(mut lines: Vec<TextLine>, last: TextLine) -> Vec<StringPiece> {
+    let shared = lines
+        .iter()
+        .filter(|line| line.written)
+        .chain([&last])
+        .map(|line| line.indentation)
+        .min()
+        .unwrap_or(0);
+    if last.written {
+        lines.push(last);
+    }
+    let mut out: Vec<StringPiece> = Vec::new();
+    let mut text = String::new();
+    for (at, line) in lines.into_iter().enumerate() {
+        if at > 0 {
+            text.push('\n');
+        }
+        for (place, piece) in line.pieces.into_iter().enumerate() {
+            match piece {
+                // Spaces and tabs, of one byte each.
+                StringPiece::Text(piece) if place == 0 => text.push_str(&piece[shared..]),
+                StringPiece::Text(piece) => text.push_str(&piece),
+                other => {
+                    if !text.is_empty() {
+                        out.push(StringPiece::Text(std::mem::take(&mut text)));
+                    }
+                    out.push(other);
+                }
+            }
+        }
+    }
+    if !text.is_empty() {
+        out.push(StringPiece::Text(text));
+    }
+    out
+}
+
+/// The characters of the text between `"""` that begins at `start` in
+/// `source`, each with where it is written, and the place of the closing
+/// `"""` (v0.92). `None` for what is no such text, and for one with an
+/// interpolation.
+pub(crate) fn text_places(source: &str, start: Pos) -> Option<(Vec<(char, Pos)>, Pos)> {
+    let from = crate::lines::LineIndex::new(source).offset(start)?;
+    let mut rest = source[from..].strip_prefix("\"\"\"")?;
+    let mut at = Pos::new(start.line + 1, 1);
+    let (first, after) = rest.split_once(['\n', '\r'])?;
+    if !first.trim_matches([' ', '\t']).is_empty() {
+        return None;
+    }
+    if rest[first.len()..].starts_with("\r\n") {
+        rest = &after[1..];
+    } else {
+        rest = after;
+    }
+    // Each line with its indentation and whether anything else is in it.
+    let mut lines: Vec<(Vec<(char, Pos)>, usize, bool)> = vec![Default::default()];
+    let mut chars = rest.char_indices().peekable();
+    let end = loop {
+        let (offset, ch) = chars.next()?;
+        let line = lines.last_mut()?;
+        let here = at;
+        at.column += 1;
+        match ch {
+            '\n' | '\r' => {
+                if ch == '\r' {
+                    chars.next_if(|(_, next)| *next == '\n');
+                }
+                at = Pos::new(at.line + 1, 1);
+                line.0.push(('\n', here));
+                lines.push(Default::default());
+            }
+            '"' if rest[offset..].starts_with("\"\"\"") => break here,
+            ' ' | '\t' if !line.2 => {
+                line.1 += 1;
+                line.0.push((ch, here));
+            }
+            '{' => return None,
+            _ => {
+                line.2 = true;
+                let mut read = ch;
+                if ch == '\\' {
+                    at.column += 1;
+                    read = match chars.next()?.1 {
+                        'n' => '\n',
+                        't' => '\t',
+                        'r' => '\r',
+                        other => other,
+                    };
+                }
+                line.0.push((read, here));
+            }
+        }
+    };
+    let last = lines.len() - 1;
+    let shared = lines
+        .iter()
+        .enumerate()
+        .filter(|(at, line)| line.2 || *at == last)
+        .map(|(_, line)| line.1)
+        .min()?;
+    let alone = !lines[last].2;
+    if alone {
+        lines.pop();
+    }
+    let mut out = Vec::new();
+    for (line, indentation, written) in lines {
+        // Of a line of spaces alone, its end.
+        let cut = if written { shared } else { indentation };
+        out.extend_from_slice(&line[cut..]);
+    }
+    if alone {
+        // The line break before it.
+        out.pop();
+    }
+    Some((out, end))
 }
 
 #[cfg(test)]

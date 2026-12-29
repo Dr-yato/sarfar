@@ -136,10 +136,27 @@ pub(super) fn scan(source: &str, line: u32, cursor: usize) -> Scan {
     }
 }
 
+/// The index just past the text over several lines (v0.92) whose three
+/// quotes end at `i`, or `None` when the source ends inside it.
+fn skip_lines(chars: &[char], mut i: usize) -> Option<usize> {
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 2,
+            '"' if chars[i..].starts_with(&['"'; 3]) => return Some(i + 3),
+            '{' => i = skip_interpolation(chars, i + 1)?,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 /// The index just past the string whose text starts at `i`, or `None`
 /// when the text ends inside it. A string cannot hold a line break, so
 /// one ends it (the lexer reports that). `{` starts an interpolation.
 fn skip_string(chars: &[char], mut i: usize) -> Option<usize> {
+    if chars[i..].starts_with(&['"'; 2]) {
+        return skip_lines(chars, i + 2);
+    }
     while i < chars.len() {
         match chars[i] {
             '\\' => i += 2,
@@ -207,6 +224,13 @@ mod tests {
         assert_eq!(scanned.open.last().unwrap().commas, 2);
         let open = scan("main {\n    echo(\"ab {x}", 2, 16);
         assert!(open.in_string);
+        // A text over several lines, with a quote in it.
+        let src = "main {\n    f(\"\"\"\n    (\" {g(\"(\")}\n    \"\"\", p.\n}\n";
+        assert!(scan(src, 3, 9).in_string);
+        let scanned = scan(src, 4, 11);
+        assert!(!scanned.in_string);
+        assert_eq!(scanned.closers(4).as_deref(), Some(")"));
+        assert_eq!(scanned.open.last().unwrap().commas, 1);
     }
 
     #[test]

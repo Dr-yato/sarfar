@@ -277,6 +277,8 @@ pub enum ErrorId {
     StatementWrites,
     /// A database that could not be asked about a statement (v0.91).
     DatabaseNotAsked,
+    /// A text between `"""` that begins on their line (v0.92).
+    TextLines,
 }
 
 impl ErrorId {
@@ -404,6 +406,7 @@ impl ErrorId {
         ErrorId::MayBeNull,
         ErrorId::StatementWrites,
         ErrorId::DatabaseNotAsked,
+        ErrorId::TextLines,
     ];
 
     pub fn code(self) -> &'static str {
@@ -531,6 +534,7 @@ impl ErrorId {
             ErrorId::MayBeNull => "SFR-E0135",
             ErrorId::StatementWrites => "SFR-E0136",
             ErrorId::DatabaseNotAsked => "SFR-E0137",
+            ErrorId::TextLines => "SFR-E0138",
         }
     }
 
@@ -659,6 +663,7 @@ impl ErrorId {
             ErrorId::MayBeNull => "sfr-e0135",
             ErrorId::StatementWrites => "sfr-e0136",
             ErrorId::DatabaseNotAsked => "sfr-e0137",
+            ErrorId::TextLines => "sfr-e0138",
         }
     }
 
@@ -666,6 +671,7 @@ impl ErrorId {
         match self {
             ErrorId::UnexpectedChar
             | ErrorId::UnterminatedString
+            | ErrorId::TextLines
             | ErrorId::InvalidEscape
             | ErrorId::IntOutOfRange => Category::Lex,
             ErrorId::Parse | ErrorId::TooDeep => Category::Parse,
@@ -1208,7 +1214,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 123);
+        assert_eq!(seen.len(), 124);
     }
 
     #[test]

@@ -201,7 +201,8 @@ impl Parser<'_> {
                 value: false,
                 span: tok.span,
             },
-            TokenKind::String(pieces) => self.parse_string(pieces, tok.span),
+            TokenKind::String(pieces) => self.parse_string(pieces, false, tok.span),
+            TokenKind::Lines(pieces) => self.parse_string(pieces, true, tok.span),
             TokenKind::Ident(name) => Expr::Name {
                 name,
                 span: tok.span,
@@ -256,10 +257,22 @@ impl Parser<'_> {
             }
             TokenKind::Error => Expr::Error { span: tok.span },
             _ => {
+                // A line that begins with an operator (v0.92): the one
+                // before ended its statement.
+                let class = tok.kind.class();
+                let goes_on = crate::lexer::goes_on(class)
+                    && self.tokens[..self.pos.saturating_sub(1)]
+                        .last()
+                        .is_none_or(|t| t.kind.class() == Tk::Newline);
+                let what = tok.kind.describe();
                 self.error(
                     tok.span,
-                    format!("expected an expression, found {}", tok.kind.describe()),
-                    Some("Write a value, a name, or a parenthesized expression.".into()),
+                    format!("expected an expression, found {what}"),
+                    Some(if goes_on {
+                        format!("An expression goes on in the next line only after an operator, or inside `(...)`: write {what} at the end of the line before.")
+                    } else {
+                        "Write a value, a name, or a parenthesized expression.".into()
+                    }),
                 );
                 Expr::Error { span: tok.span }
             }
@@ -378,6 +391,7 @@ impl Parser<'_> {
     pub(super) fn parse_string(
         &mut self,
         pieces: Vec<crate::lexer::StringPiece>,
+        lines: bool,
         span: Span,
     ) -> Expr {
         let mut parts = Vec::new();
@@ -422,6 +436,6 @@ impl Parser<'_> {
                 }
             }
         }
-        Expr::Str { parts, span }
+        Expr::Str { parts, lines, span }
     }
 }

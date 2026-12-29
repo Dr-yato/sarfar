@@ -369,7 +369,7 @@ fn collect(tokens: &[Token], names: &[&str], out: &mut Vec<(String, Span)>) {
             TokenKind::Ident(text) if names.contains(&text.as_str()) => {
                 out.push((text.clone(), token.span))
             }
-            TokenKind::String(pieces) => {
+            TokenKind::String(pieces) | TokenKind::Lines(pieces) => {
                 for piece in pieces {
                     if let StringPiece::Expr(inner) = piece {
                         collect(inner, names, out);

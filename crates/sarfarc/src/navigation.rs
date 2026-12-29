@@ -322,7 +322,7 @@ fn word_at(source: &str, line: u32, column: u32) -> Option<Word> {
 fn ident_starts_at(tokens: &[Token], pos: Pos) -> bool {
     tokens.iter().any(|token| match &token.kind {
         TokenKind::Ident(_) => token.span.start == pos,
-        TokenKind::String(pieces) => {
+        TokenKind::String(pieces) | TokenKind::Lines(pieces) => {
             contains(token.span, pos)
                 && pieces.iter().any(|piece| match piece {
                     StringPiece::Expr(inner) => ident_starts_at(inner, pos),

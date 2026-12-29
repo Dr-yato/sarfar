@@ -1,0 +1,111 @@
+// Tests of the entries, against a database that has the tables of
+// schema.sql. Every one of them is rolled back, so they can run again and
+// again, in any order:
+//
+//   sarfar test tests.sfr --allow-db-write "books=$BOOKS"
+@allow(db_write: "books")
+@allow(reveal)
+
+import "main.sfr"
+
+euros(d: decimal) -> money[EUR] {
+    return money(d, "EUR")
+}
+
+// A customer with an account, two products, and an invoice over EUR 1226.65.
+invoiced() -> Invoice {
+    customer := add_customer("Nordlicht GmbH", "books@nordlicht.example", 14).expect("a customer")
+    set_account(customer.id, secret("DE02120300000000202051")).expect("an account")
+    add_product(Product(sku: "DESK", name: "Desk", price: euros(249d), tax_rate: 0.19d)).expect("a product")
+    add_product(Product(sku: "BOOK", name: "Book", price: euros(12.90d), tax_rate: 0.07d)).expect("a product")
+    return create_invoice("order-0001", customer.id, date(2026, 1, 10), [Order(sku: "DESK", quantity: 4), Order(sku: "BOOK", quantity: 3)]).expect("an invoice")
+}
+
+pay(key: string, number: string, paid: decimal) -> Result[Balance, string] {
+    return record_payment(key, Payment(invoice: number, received: date(2026, 1, 20), amount: euros(paid), reference: "INV"))
+}
+
+test "an invoice adds up and is due when the customer has to pay" {
+    invoice := invoiced()
+    assert_eq(invoice.totals.net, euros(1034.70d))
+    assert_eq(invoice.totals.tax, euros(191.95d))
+    assert_eq(invoice.head.due, date(2026, 1, 24))
+    assert_eq(account(invoice.head.number).expect("it is there").invoice, invoice)
+}
+
+test "a request sent twice makes one invoice" {
+    first := invoiced()
+    order := [Order(sku: "DESK", quantity: 4), Order(sku: "BOOK", quantity: 3)]
+    again := create_invoice("order-0001", first.head.customer_id, date(2026, 1, 10), clone(order)).expect("the same")
+    assert_eq(again, first)
+    other := create_invoice("order-0001", first.head.customer_id, date(2026, 1, 11), order)
+    assert_eq(other, Result.Err(error: "the key order-0001 was used for another request"))
+}
+
+test "a refused invoice takes no number" {
+    first := invoiced()
+    refused := create_invoice("order-0002", first.head.customer_id, date(2026, 1, 11), [Order(sku: "DESC", quantity: 1)])
+    assert_eq(refused, Result.Err(error: "there is no product DESC"))
+    next := create_invoice("order-0003", first.head.customer_id, date(2026, 1, 11), [Order(sku: "BOOK", quantity: 1)]).expect("an invoice")
+    assert_eq(first.head.number, "INV-2026-00001")
+    assert_eq(next.head.number, "INV-2026-00002")
+}
+
+test "an invoice is paid in parts and never too much" {
+    number := invoiced().head.number
+    assert_eq(pay("payment-1", number, 1000d).expect("a part").open, euros(226.65d))
+    assert_eq(pay("payment-2", number, 226.66d), Result.Err(error: "EUR 226.66 is more than the EUR 226.65 that are open on INV-2026-00001"))
+    assert_eq(pay("payment-3", number, 226.65d).expect("the rest").open, nothing())
+}
+
+test "what is not paid is overdue from the day after" {
+    number := invoiced().head.number
+    pay("payment-1", number, 1000d).expect("a part")
+    assert_eq(len(overdue(date(2026, 1, 24)).expect("a list")), 0)
+    late := overdue(date(2026, 2, 3)).expect("a list")
+    assert_eq(len(late), 1)
+    assert_eq(late[0].days_late, 10)
+    assert_eq(late[0].invoice.open, euros(226.65d))
+}
+
+// Two desks come back after everything was paid: EUR 592.62.
+credited_after_payment() -> string {
+    number := invoiced().head.number
+    pay("payment-1", number, 1226.65d).expect("all of it")
+    note := credit_invoice("credit-01", number, date(2026, 2, 2), "damaged", [CreditItem(position: 1, quantity: 2)]).expect("a credit note")
+    assert_eq(note.number, "CN-2026-00001")
+    assert_eq(note.balance.open, euros(-592.62d))
+    return number
+}
+
+test "no more is credited than was sold" {
+    number := credited_after_payment()
+    more := credit_invoice("credit-02", number, date(2026, 2, 2), "damaged", [CreditItem(position: 1, quantity: 3)])
+    assert_eq(more, Result.Err(error: "of line 1 only 2 can still be credited"))
+}
+
+test "a small refund asks nobody, and none is more than is owed" {
+    number := credited_after_payment()
+    assert_eq(refund("refund-01", number, date(2026, 2, 5), euros(500d)).expect("paid").open, euros(-92.62d))
+    assert(refund("refund-02", number, date(2026, 2, 5), euros(92.63d)).is_err())
+}
+
+test "a large refund is paid after a yes" {
+    expect_approved("Pay EUR 592.62 back to Nordlicht GmbH, account ****2051, for INV-2026-00001?")
+    number := credited_after_payment()
+    assert_eq(refund("refund-01", number, date(2026, 2, 5), euros(592.62d)).expect("paid").open, nothing())
+}
+
+test "and not after a no" {
+    expect_denied("Pay EUR 592.62 back to Nordlicht GmbH, account ****2051, for INV-2026-00001?")
+    number := credited_after_payment()
+    refund("refund-01", number, date(2026, 2, 5), euros(592.62d)).expect("paid")
+}
+
+test "a month's report is the sum of its invoices and credit notes" {
+    credited_after_payment()
+    january := monthly_report(date(2026, 1, 1)).expect("a report")
+    assert_eq((january.invoices, january.net, january.tax, january.received), (1, euros(1034.70d), euros(191.95d), euros(1226.65d)))
+    february := monthly_report(date(2026, 2, 1)).expect("a report")
+    assert_eq((february.net, february.tax), (euros(-498d), euros(-94.62d)))
+}

@@ -1,0 +1,164 @@
+// The rules of the billing service: what an amount is and what may happen.
+// Nothing here reads or writes, so `sarfar test` needs no database for it.
+
+struct Product {
+    sku: string,
+    name: string,
+    price: money[EUR],
+    tax_rate: decimal
+    invariant tax_rate >= 0d && tax_rate < 1d
+}
+
+struct Line {
+    position: int,
+    sku: string,
+    description: string,
+    quantity: int,
+    price: money[EUR],
+    tax_rate: decimal,
+    net: money[EUR],
+    tax: money[EUR]
+    invariant quantity > 0
+    invariant net == price * quantity
+}
+
+struct Totals {
+    net: money[EUR],
+    tax: money[EUR],
+    gross: money[EUR]
+    invariant net + tax == gross
+}
+
+// What happened to an invoice, in money.
+struct Balance {
+    gross: money[EUR],
+    credited: money[EUR],
+    paid: money[EUR],
+    refunded: money[EUR],
+    open: money[EUR]
+    invariant open == gross - credited - paid + refunded
+}
+
+nothing() -> money[EUR] {
+    return money(0d, "EUR")
+}
+
+// The tax is computed for each line and rounded there, half up. The tax of
+// an invoice is the sum of what its lines say, so a reader can add it up.
+line(position: int, product: &Product, quantity: int) -> Line
+    requires quantity > 0
+{
+    net := product.price * quantity
+    return Line(position: position, sku: product.sku, description: product.name, quantity: quantity, price: product.price, tax_rate: product.tax_rate, net: net, tax: mul(net, product.tax_rate, Rounding.HalfUp))
+}
+
+totals(lines: &[Line]) -> Totals
+    ensures result.net == sum(map(lines, fn(l) { l.net }), nothing())
+{
+    net := sum(map(lines, fn(l) { l.net }), nothing())
+    tax := sum(map(lines, fn(l) { l.tax }), nothing())
+    return Totals(net: net, tax: tax, gross: net + tax)
+}
+
+// The part of a line that a credit note takes back: `quantity` of it, after
+// `before` were taken back earlier. The tax is the difference of two rounded
+// amounts, so that credit notes for all of a line add up to its tax.
+credited(line: &Line, before: int, quantity: int) -> Totals
+    requires before >= 0
+    requires quantity > 0
+    requires before + quantity <= line.quantity
+    ensures result.net <= line.net && result.tax <= line.tax
+{
+    net := line.price * quantity
+    tax := mul(line.price * (before + quantity), line.tax_rate, Rounding.HalfUp) - mul(line.price * before, line.tax_rate, Rounding.HalfUp)
+    return Totals(net: net, tax: tax, gross: net + tax)
+}
+
+all_differ(numbers: [int]) -> bool {
+    mut seen: Set[int] := {}
+    for n in &numbers {
+        seen.insert(n)
+    }
+    return seen.len() == len(numbers)
+}
+
+days_late(due: date, on: date) -> int
+    ensures result >= 0
+{
+    return max(0, days_between(due, on))
+}
+
+struct RateTotal {
+    rate: decimal,
+    net: money[EUR],
+    tax: money[EUR]
+}
+
+// A month: what was invoiced and credited for each tax rate, and what was
+// paid. `due` is what the tax office gets.
+struct Report {
+    month: date,
+    invoices: int,
+    sales: [RateTotal],
+    credits: [RateTotal],
+    net: money[EUR],
+    tax: money[EUR],
+    received: money[EUR],
+    refunded: money[EUR]
+}
+
+net_of(rates: &[RateTotal]) -> money[EUR] {
+    return sum(map(rates, fn(r) { r.net }), nothing())
+}
+
+tax_of(rates: &[RateTotal]) -> money[EUR] {
+    return sum(map(rates, fn(r) { r.tax }), nothing())
+}
+
+report(month: date, invoices: int, sales: [RateTotal], credits: [RateTotal], received: money[EUR], refunded: money[EUR]) -> Report
+    ensures result.net + net_of(&result.credits) == net_of(&result.sales)
+    ensures result.tax + tax_of(&result.credits) == tax_of(&result.sales)
+{
+    return Report(month: month, invoices: invoices, net: net_of(&sales) - net_of(&credits), tax: tax_of(&sales) - tax_of(&credits), sales: sales, credits: credits, received: received, refunded: refunded)
+}
+
+// Why this payment cannot be taken, if it cannot.
+payment_problem(balance: &Balance, amount: money[EUR]) -> Option[string] {
+    if amount <= nothing() {
+        return Option.Some(value: "a payment is more than nothing")
+    }
+    if amount > balance.open {
+        return Option.Some(value: "{amount} is more than the {balance.open} that are open")
+    }
+    return Option.None
+}
+
+test "the tax of a line is rounded half up, on the line" {
+    pen := Product(sku: "PEN", name: "Pen", price: money(0.50d, "EUR"), tax_rate: 0.19d)
+    assert_eq(line(1, &pen, 1).tax, money(0.10d, "EUR"))
+    assert_eq(line(1, &pen, 3).tax, money(0.29d, "EUR"))
+}
+
+test "an invoice says the sum of its lines" {
+    pen := Product(sku: "PEN", name: "Pen", price: money(0.50d, "EUR"), tax_rate: 0.19d)
+    book := Product(sku: "BOOK", name: "Book", price: money(12.90d, "EUR"), tax_rate: 0.07d)
+    lines := [line(1, &pen, 1), line(2, &pen, 1), line(3, &book, 1)]
+    sums := totals(&lines)
+    assert_eq(sums.net, money(13.90d, "EUR"))
+    assert_eq(sums.tax, money(1.10d, "EUR"))
+    assert_eq(sums.gross, money(15.00d, "EUR"))
+}
+
+test "credit notes for a whole line add up to it" {
+    pen := Product(sku: "PEN", name: "Pen", price: money(0.50d, "EUR"), tax_rate: 0.19d)
+    sold := line(1, &pen, 3)
+    parts := [credited(&sold, 0, 1), credited(&sold, 1, 1), credited(&sold, 2, 1)]
+    assert_eq(map(&parts, fn(p) { p.tax }), [money(0.10d, "EUR"), money(0.09d, "EUR"), money(0.10d, "EUR")])
+    assert_eq(sum(map(&parts, fn(p) { p.tax })), sold.tax)
+}
+
+test "days late start on the day after the last one" {
+    assert_eq(days_late(date(2026, 1, 31), date(2026, 1, 31)), 0)
+    assert_eq(days_late(date(2026, 1, 31), date(2026, 2, 2)), 2)
+    assert_eq(days_late(date(2026, 1, 31), date(2025, 12, 1)), 0)
+}
