@@ -31,6 +31,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::append::More;
 use super::budget;
 use super::flat::Kind;
 use super::hot::{short, Program};
@@ -182,6 +183,11 @@ impl Read {
 
     pub(super) fn ops(&self) -> usize {
         self.ops
+    }
+
+    /// Whether it is `+` of the value on the stack and another.
+    fn adds(&self) -> bool {
+        matches!(self.act, Act::Binary(BinOp::Add)) && self.stacked == 1
     }
 }
 
@@ -977,6 +983,9 @@ impl<'a> Vm<'a> {
             return self.read_charged(read, ip);
         }
         let next = ip + read.ops;
+        if read.adds() && self.add_text::<false>(More::Argument(read), (0, 0)) {
+            return Some(next);
+        }
         if let Act::Builtin(Builtin::MapInsert | Builtin::SetInsert) = read.act {
             return self.insert(read, next).map(|inserted| inserted.to);
         }
@@ -1050,6 +1059,15 @@ impl<'a> Vm<'a> {
                 _ => self.result_of::<COUNTS>(*which, read)?,
             },
         })
+    }
+
+    /// The text that a read adds to the one on the stack, which is its first
+    /// argument.
+    pub(super) fn added_argument<'v>(&'v self, read: &'v Read) -> Option<&'v str> {
+        match self.argument(read, 1)? {
+            Value::Str(text) => Some(text),
+            _ => None,
+        }
     }
 
     /// Drop the arguments on the stack and use the result.

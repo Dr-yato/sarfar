@@ -19,7 +19,10 @@ impl<'a> Builder<'_, 'a> {
                 super::super::amount::of_dec(*d)?,
             )),
             // A variant of an enum whose variants have no fields.
-            Op::MakeStruct { name, fields, .. } if fields.is_empty() => {
+            Op::MakeStruct { name, fields, .. }
+                if fields.is_empty()
+                    && self.vm.shapes.get(name).is_some_and(|s| s.tag.is_some()) =>
+            {
                 let tag = self.vm.shapes.get(name)?.tag?;
                 self.push(Entry::Const(Kind::Tag, i64::from(tag)));
             }
@@ -52,6 +55,11 @@ impl<'a> Builder<'_, 'a> {
                 self.exact_binary(*op)?;
             }
             Op::MakeTuple(0) => self.push(Entry::Const(Kind::Nothing, 0)),
+            Op::Load { .. } | Op::Str(_)
+                if matches!(self.hot[ip], Hot::TakeText(..) | Hot::TakeShown(..)) =>
+            {
+                return None
+            }
             Op::Load { var, take, .. } => {
                 if !take {
                     if let Some(next) = self.load_part(var, ip) {
@@ -60,6 +68,8 @@ impl<'a> Builder<'_, 'a> {
                 }
                 return self.load(var, *take, ip);
             }
+            // A text that goes back to its variable (v0.93).
+            Op::Assign { .. } if matches!(self.hot[ip], Hot::PutText(_)) => return None,
             Op::Bind { var, mutable } => self.bind(var, *mutable)?,
             Op::Assign { var, .. } => self.assign(var)?,
             Op::Binary { op, .. } => return self.binary_of(*op, ip),
@@ -116,6 +126,7 @@ impl<'a> Builder<'_, 'a> {
                 self.state.stack.pop();
             }
             Op::Deref { .. } => match self.state.stack.last()? {
+                Entry::Real if !self.leaf => self.emit(Ins::Owned),
                 Entry::Real | Entry::Loan(_) | Entry::Copy(_) => return None,
                 _ => {}
             },
@@ -383,6 +394,8 @@ impl<'a> Builder<'_, 'a> {
                 self.state.stack.truncate(left);
                 self.push(Entry::Real);
             }
+            // `unwrap_or` needs no frame.
+            Op::Call { .. } if matches!(self.hot[ip], Hot::Unwrap(_)) => return None,
             Op::Call { name, argc, .. } => {
                 let func = *self.vm.names.get(name)? as u32;
                 self.call(func, *argc, None)?;

@@ -33,6 +33,8 @@ mod amount;
 mod build;
 mod run;
 
+pub(super) use build::effect;
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -291,6 +293,8 @@ enum Ins {
     /// Put a value on it, below that many others.
     Put(Kind, Reg, u8),
     Drop,
+    /// Leave when the value on top of it is a loan (v0.93).
+    Owned,
     /// Bind what is on the operand stack to a variable, by its position
     /// in [`Flat::shown`].
     Bind(u32),

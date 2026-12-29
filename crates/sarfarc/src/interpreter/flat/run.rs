@@ -1039,6 +1039,11 @@ impl<'a> Vm<'a> {
                         let at = need!(self.stack.len().checked_sub(below as usize));
                         self.stack.insert(at, value);
                     }
+                    Ins::Owned => {
+                        if matches!(self.stack.last(), None | Some(Value::Ref { .. })) {
+                            leave!()
+                        }
+                    }
                     Ins::Drop => {
                         if let Some(value) = self.stack.pop() {
                             if COUNTS {

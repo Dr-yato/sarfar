@@ -16,6 +16,7 @@
 //! - what is there afterwards has the room that the ops would give it, since
 //!   room counts.
 
+use super::super::append::{grown, More};
 use super::super::budget::{self, extra, least_extra, plain, BLOCK_BYTES, VALUE_BYTES};
 use super::super::flat::Kind;
 use super::super::hot::{most_grown, short};
@@ -38,16 +39,6 @@ struct Bill {
 const UNWRAP: u64 = 2048;
 /// The scopes it has.
 pub(in super::super) const UNWRAP_SCOPES: usize = 4;
-
-/// The room of a text of `len` bytes with room for `room` after `more` bytes
-/// are added.
-fn grown(len: usize, room: usize, more: usize) -> usize {
-    if len + more <= room {
-        room
-    } else {
-        (2 * room).max(len + more).max(8)
-    }
-}
 
 impl<'a> Vm<'a> {
     /// Whether the ops could run without a limit or a count of the memory.
@@ -230,6 +221,11 @@ impl<'a> Vm<'a> {
         if let Act::Builtin(Builtin::MapInsert | Builtin::SetInsert) = read.act {
             return self.insert_charged(read, next);
         }
+        if read.adds() && matches!(self.stack.last(), Some(Value::Str(_))) {
+            let bill = self.arguments_bill(read)?;
+            let added = self.add_text::<true>(More::Argument(read), (bill.steps, bill.bytes));
+            return added.then_some(next);
+        }
         let (result, bill, freed) = self.charged(read)?;
         let inner = match (&read.then, &result) {
             (Then::Unwrap, Value::Struct { fields, .. }) => fields.first().map_or(0, extra),
@@ -291,9 +287,7 @@ impl<'a> Vm<'a> {
             if self.budget.on {
                 bill.bytes += extra(&result);
             }
-            // A text that was added to is changed, and was looked at before.
-            let changed = matches!(read.act, Act::Binary(_));
-            if !changed && !self.may(bill) {
+            if !self.may(bill) {
                 return None;
             }
         } else if matches!(read.then, Then::Unwrap) {
@@ -309,36 +303,20 @@ impl<'a> Vm<'a> {
         Some((result, bill, freed))
     }
 
-    /// `a + b` of two texts, as the ops make it: `b` is added to a copy of
-    /// `a`, or to `a` itself when that is an operand.
+    /// `a + b` of two texts, as the ops make it: `b` is added to a copy of `a`.
+    /// Where `a` is an operand, `b` is added to it ([`Vm::add_text`]).
     pub(super) fn add_texts<const COUNTS: bool>(&mut self, read: &'a Read) -> Option<Value> {
         let (Value::Str(a), Value::Str(b)) = (self.argument(read, 0)?, self.argument(read, 1)?)
         else {
             return None;
         };
-        if read.stacked > 0 {
-            let base = self.stack.len().checked_sub(read.stacked)?;
-            if read.stacked == 1 && matches!(self.stack[base], Value::Str(_)) {
-                let taken = std::mem::replace(&mut self.stack[base], Value::Bool(false));
-                let Value::Str(mut whole) = taken else {
-                    return None;
-                };
-                // The other argument is not on the stack.
-                if let Some(Value::Str(b)) = self.argument(read, 1) {
-                    whole.push_str(b);
-                }
-                return Some(Value::Str(whole));
-            }
-        }
         let room = match &read.args[0].from {
             From::Literal(_) => a.capacity(),
             From::Place(_) => a.len(),
-            // One that is lent is copied; the two of them are rare.
-            From::Stack if COUNTS => return None,
-            From::Stack => a.len(),
+            From::Stack => return None,
         };
         let room = if COUNTS {
-            grown(a.len(), room, b.len())
+            grown(room, a.len() + b.len())
         } else {
             a.len() + b.len()
         };

@@ -1,0 +1,81 @@
+// Benchmark: a rules engine. Checks n orders against a list of rules, an enum
+// with fields, by a function that is lent both and matches on the rule, and
+// books the decision, another enum, with a second `match`.
+//
+//     sarfar run bench/rules.sfr -- 30000
+
+enum Rule {
+    MaxAmount(limit: money[EUR]),
+    Country(code: string),
+    MinAge(days: int),
+    Discount(from: money[EUR], rate: decimal),
+    Blocked(customer: int)
+}
+
+enum Decision {
+    Pass,
+    Review(reason: int),
+    Reduce(by: money[EUR]),
+    Reject
+}
+
+struct Order {
+    customer: int,
+    country: string,
+    age: int,
+    amount: money[EUR]
+}
+
+decide(rule: &Rule, order: &Order) -> Decision {
+    return match rule {
+        MaxAmount(limit) if order.amount > limit { Decision.Review(reason: 1) }
+        Country(code) if order.country == code { Decision.Review(reason: 2) }
+        MinAge(days) if order.age < days { Decision.Review(reason: 3) }
+        Discount(from, rate) if order.amount >= from { Decision.Reduce(by: mul(order.amount, rate, Rounding.HalfUp)) }
+        Blocked(customer) if customer == order.customer { Decision.Reject }
+        else { Decision.Pass }
+    }
+}
+
+main {
+    argv := args()
+    mut n := 30000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    rules := [Rule.Blocked(customer: 13), Rule.Country(code: "XX"), Rule.MinAge(days: 14), Rule.MaxAmount(limit: money(900d, "EUR")), Rule.Discount(from: money(200d, "EUR"), rate: 0.03d), Rule.Blocked(customer: 77)]
+    countries := ["DE", "FR", "XX", "IT", "ES"]
+    mut reviews := [0, 0, 0, 0]
+    mut rejected := 0
+    mut passed := 0
+    mut sum := money(0d, "EUR")
+    mut seed := 17
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        order := Order(customer: seed % 500, country: countries[seed / 500 % 5], age: seed / 2500 % 365, amount: money(to_decimal(seed / 1000 % 100000) / 100d, "EUR"))
+        mut due := order.amount
+        mut good := true
+        for rule in &rules {
+            match decide(rule, &order) {
+                Pass {
+                    passed = passed + 1
+                }
+                Review(reason) {
+                    reviews[reason] = reviews[reason] + 1
+                }
+                Reduce(by) {
+                    due = due - by
+                }
+                Reject {
+                    rejected = rejected + 1
+                    good = false
+                    break
+                }
+            }
+        }
+        if good {
+            sum = sum + due
+        }
+    }
+    echo("{passed} {reviews[1]} {reviews[2]} {reviews[3]} {rejected} {sum}")
+}

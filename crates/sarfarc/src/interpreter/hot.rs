@@ -33,6 +33,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::append::{self, More};
 use super::budget::{
     self, extra, least_extra, plain, text_held, BINDING_BYTES, SLOT_BYTES, VALUE_BYTES,
 };
@@ -134,6 +135,12 @@ pub(super) enum Hot {
     Write(u32),
     Unwrap(u32),
     Checked,
+    /// Read a variable whose text comes back to it before anything else looks at
+    /// it (v0.93, see `super::append`): its own, or also the one it lends; the same
+    /// with an empty text before it (4); and give it back.
+    TakeText(At, bool),
+    TakeShown(At, bool),
+    PutText(At),
 }
 
 /// What the fast paths of a function refer to.
@@ -241,6 +248,7 @@ impl Fast {
             Hot::VarInt(..) | Hot::VarVar(..) | Hot::TestInt(..) => 3,
             Hot::BinaryInt(..) | Hot::BinaryVar(..) | Hot::Test(..) => 2,
             Hot::Text(_) | Hot::Show | Hot::Len(_) => 2,
+            Hot::TakeShown(..) => 4,
             Hot::And(_) | Hot::Or(_) | Hot::Turn | Hot::NextTurn(..) | Hot::Next(..) => {
                 return None
             }
@@ -266,7 +274,12 @@ impl Fast {
 }
 
 /// Find the fast paths of `code`.
-pub(super) fn link(func: usize, code: &[Op], program: &Program) -> Fast {
+pub(super) fn link(
+    func: usize,
+    code: &[Op],
+    kinds: &[(u32, flat::Kind)],
+    program: &Program,
+) -> Fast {
     let mut links = Links::default();
     let hot: Vec<Hot> = (0..code.len())
         .map(|ip| at(&code[ip..], (func, ip), program, &mut links))
@@ -289,6 +302,7 @@ pub(super) fn link(func: usize, code: &[Op], program: &Program) -> Fast {
             charged[found.at] = free[found.at];
         }
     }
+    append::find(code, kinds, &mut free, &mut charged);
     Fast {
         hot,
         charged,
@@ -746,12 +760,18 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(1, bytes);
                         ip += 1;
                     }
-                    Hot::Assign(to) => {
+                    Hot::PutText(to) if self.put_text(to) => ip += 1,
+                    Hot::Assign(to) | Hot::PutText(to) => {
                         check!(self.spare::<COUNTS>(1, 0) && !self.stack.is_empty());
                         check!(self.can_set::<COUNTS>(to));
                         let value = need!(self.stack.pop());
                         self.set::<COUNTS>(to, value);
                         self.spend::<COUNTS>(1, 0);
+                        ip += 1;
+                    }
+                    Hot::Binary(BinOp::Add)
+                        if (!COUNTS || PART || !self.audited()) && self.add_top::<COUNTS>() =>
+                    {
                         ip += 1;
                     }
                     Hot::Binary(op) => {
@@ -771,6 +791,14 @@ impl<'a> Vm<'a> {
                         check!(self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(2, 0));
                         self.replace_top(value);
                         self.spend::<COUNTS>(2, 0);
+                        ip += 2;
+                    }
+                    Hot::BinaryVar(BinOp::Add, b)
+                        if matches!(self.stack.last(), Some(Value::Str(_)))
+                            && (!COUNTS || PART || !self.audited())
+                            && self.has_room::<COUNTS>(1)
+                            && self.add_text::<COUNTS>(More::Variable(b), (2, 0)) =>
+                    {
                         ip += 2;
                     }
                     Hot::BinaryVar(op, b) => {
@@ -1424,6 +1452,18 @@ impl<'a> Vm<'a> {
                             self.unwrap_or(unwrap)
                         });
                         ip += 1;
+                    }
+                    Hot::TakeText(at, lent) => {
+                        let taken = match COUNTS {
+                            true => self.take_counted(at),
+                            false => self.take_text(at, lent),
+                        };
+                        check!(taken || self.load::<COUNTS>(at));
+                        ip += 1;
+                    }
+                    Hot::TakeShown(at, lent) => {
+                        check!(!COUNTS && self.take_text(at, lent));
+                        ip += 4;
                     }
                     Hot::Checked => {
                         let Op::AssertCurrency { code, each, .. } = func.code[ip] else {

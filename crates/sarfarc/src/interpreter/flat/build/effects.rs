@@ -21,6 +21,7 @@ pub(super) fn useful(ins: &Ins) -> bool {
             | Take(..)
             | Put(..)
             | Drop
+            | Owned
             | Bind(_)
             | Clear(_)
             | Jump(_)
@@ -55,6 +56,7 @@ pub(super) fn plain(ins: &Ins) -> bool {
             | Take(..)
             | Put(..)
             | Drop
+            | Owned
             | Bind(_)
             | Assign(_)
             | AssignPlain(..)
@@ -94,7 +96,7 @@ pub(super) fn plain(ins: &Ins) -> bool {
 
 /// How many operands an op uses, and how many it leaves: for the ops that a
 /// region runs as they are.
-pub(super) fn effect(op: &Op) -> Option<(usize, usize)> {
+pub(in crate::interpreter) fn effect(op: &Op) -> Option<(usize, usize)> {
     let indexes = |path: &[PathOp]| {
         path.iter()
             .filter(|step| matches!(step, PathOp::Index))

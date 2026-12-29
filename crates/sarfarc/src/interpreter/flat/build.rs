@@ -31,7 +31,8 @@ use super::{
 use crate::ast::{BinOp, Builtin};
 use crate::span::Span;
 use amounts::wanted_currency;
-use effects::{each_reg, effect, opposite, plain, result_of, target, turned, useful};
+pub(in crate::interpreter) use effects::effect;
+use effects::{each_reg, opposite, plain, result_of, target, turned, useful};
 
 /// The most instructions of a leaf whose code is put in its caller's.
 const SMALL: usize = 20;

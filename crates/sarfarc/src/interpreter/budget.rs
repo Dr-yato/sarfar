@@ -440,7 +440,7 @@ impl Vm<'_> {
                 walk::<false>(value, Some(count))
             }
         };
-        let mut total = 0u64;
+        let mut total = self.missing();
         let mut add = |bytes: u64| total = total.saturating_add(bytes);
         for scope in &self.scopes {
             add(SCOPE_BYTES + table_room(scope.bound) as u64 * SLOT_BYTES);

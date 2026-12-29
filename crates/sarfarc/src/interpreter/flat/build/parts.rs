@@ -245,8 +245,11 @@ impl<'a> Builder<'_, 'a> {
         if self.counts
             || self.vm.var_names[var.name as usize].as_str() != MATCH_SLOT
             || !matches!(
-                self.code.get(ip.wrapping_sub(1)),
-                Some(Op::Load { take: false, .. })
+                self.code.get(..ip),
+                Some(
+                    [.., Op::Load { take: false, .. }]
+                        | [.., Op::Load { take: false, .. }, Op::Enter]
+                )
             )
         {
             return false;

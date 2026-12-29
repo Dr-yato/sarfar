@@ -1,0 +1,65 @@
+// Benchmark: a CSV import and export. Writes n rows of payments as one text,
+// takes it apart again, row by row and field by field, into structs, checks
+// each, and writes the good ones as a second text with a running total.
+//
+//     sarfar run bench/csv.sfr -- 30000
+
+struct Payment {
+    id: int,
+    name: string,
+    amount: decimal,
+    status: string
+}
+
+row(text: string) -> Result[Payment, string] {
+    fields := split(text, ";")
+    if len(fields) != 4 {
+        return Result.Err(error: "4 fields expected")
+    }
+    id := parse_int(trim(fields[0]))?
+    amount := parse_decimal(fields[2])?
+    return Result.Ok(value: Payment(id: id, name: trim(fields[1]), amount: amount, status: lower(fields[3])))
+}
+
+main {
+    argv := args()
+    mut n := 30000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    states := ["Paid", "OPEN", "failed"]
+    mut rows: [string] := ["id;name;amount;status"]
+    mut seed := 9
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        if seed % 50 == 0 {
+            push(&mut rows, "{i};broken")
+        } else {
+            push(&mut rows, "{i}; Customer {seed % 1000} ;{seed % 9000}.{seed / 9000 % 90 + 10};{states[seed / 11 % 3]}")
+        }
+    }
+    text := join(rows, "\n")
+    mut out := "id,name,amount,balance\n"
+    mut total := 0.00d
+    mut bad := 0
+    mut skipped := 0
+    for i, line in split(text, "\n") {
+        if i == 0 {
+            continue
+        }
+        match row(line) {
+            Ok(payment) {
+                if payment.status == "failed" {
+                    skipped = skipped + 1
+                } else {
+                    total = total + payment.amount
+                    out = out + "{payment.id},{payment.name},{payment.amount},{total}\n"
+                }
+            }
+            Err(error) {
+                bad = bad + 1
+            }
+        }
+    }
+    echo("{len(text)} {len(out)} {total} {bad} {skipped}")
+}

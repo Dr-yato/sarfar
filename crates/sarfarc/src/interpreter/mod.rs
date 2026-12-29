@@ -24,6 +24,7 @@ use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::run_options::RunOptions;
 use crate::span::Span;
 
+mod append;
 mod approvals;
 mod budget;
 mod builtins;
@@ -527,7 +528,7 @@ impl Prepared {
             checked: &|name| invariants.contains_key(name),
         };
         for (at, func) in funcs.iter_mut().enumerate() {
-            func.fast = hot::link(at, &func.code, &linked);
+            func.fast = hot::link(at, &func.code, &func.kinds, &linked);
             func.entry_bytes = hot::entry_bytes(&func.params, &var_names);
             func.simple_params = func
                 .params
@@ -631,6 +632,7 @@ impl Prepared {
             in_test,
             budget: budget::Budget::new(options.max_memory, audited),
             counted_lists: 0,
+            absent: Vec::new(),
             output_used: 0,
             max_output: options.max_output.unwrap_or(u64::MAX),
             guarded: crate::audit::guarded_path(options),
@@ -831,6 +833,9 @@ struct Vm<'a> {
     budget: budget::Budget,
     /// What the estimate counts of the interpreter's own lists (v0.84).
     counted_lists: u64,
+    /// The texts that were moved from their variables where the ops copy them,
+    /// the last one last (v0.93, see `append`).
+    absent: Vec<append::Absent>,
     /// Bytes of output so far, and the cap on them (v0.79; `u64::MAX`
     /// without one).
     output_used: u64,
@@ -884,6 +889,9 @@ impl<'a> Vm<'a> {
         self.frames[frame_idx].ip = ip + 1;
         if self.budget.on {
             let alloc = Alloc::of(op);
+            if !self.absent.is_empty() {
+                self.bring_back(op);
+            }
             self.step(op)?;
             self.account(alloc, func, ip)?;
         } else {
