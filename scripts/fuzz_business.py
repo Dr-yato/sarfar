@@ -26,6 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fuzz_typed  # noqa: E402
 
 MODES = ["HalfUp", "HalfEven", "Up", "Down", "Ceiling", "Floor", "HalfDown"]
+# Half of an odd number of cents is a tie.
+HALVES = ["0.5d", "0.5d", "0.25d", "0.05d", "0.15d", "0.005d", "-0.5d", "2.5d", "0.125d"]
 RATES = ["0d", "1d", "0.19d", "0.07d", "1.5d", "-0.25d", "0.333333d", "12.5d", "100d", "0.005d", "2.675d"]
 # At the edges of a number that fits in a register, and far past them.
 WIDE = [
@@ -144,6 +146,17 @@ class Maker:
             if places:
                 text = self.pick(places)
                 return text if simple else f"clone({text})"
+        if type in ("int", "dec", "eur") and depth > 0 and self.chance(0.06):
+            # What is read first is not what the call leaves there.
+            changes = [(f, i) for f in self.funcs if f[2] == type for i, p in enumerate(f[1]) if p[0] == "mut"]
+            if changes:
+                (name, params, _), _ = self.pick(changes)
+                args = self.arguments(params, 0)
+                lent = [a[5:] for a in args or [] if a.startswith("&mut ")]
+                roots = [a.split(".")[0].split("[")[0] for a in lent]
+                read = [p for p in self.places(type) if p.split(".")[0].split("[")[0] in roots]
+                if read:
+                    return f"({self.pick(read)} - {name}({', '.join(args)}))"
         if depth > 0 and self.chance(0.15):
             called = self.call(type, depth - 1)
             if called:
@@ -210,7 +223,7 @@ class Maker:
     def make_bool(self, depth):
         if depth <= 0:
             return self.pick(["true", "false", *([f"{self.turn} % 3 == 0"] if self.turn else [])])
-        type = self.pick(["int", "dec", "eur", "eur", "day", "status", "mode", "text", "text", "both", "both", "has", "rule"])
+        type = self.pick(["int", "dec", "eur", "eur", "any", "day", "status", "mode", "text", "text", "both", "both", "has", "rule"])
         if type == "both":
             return f"({self.value('bool', depth - 1)} {self.pick(['&&', '||'])} {self.value('bool', depth - 1)})"
         if type == "has":
@@ -220,6 +233,9 @@ class Maker:
                 return f"{place}.has({self.value(KEYS[kind], depth - 1)})"
             type = "int"
         op = self.pick(["==", "!="] if type in ("status", "mode", "rule") else ["<", "<=", ">", ">=", "==", "!="])
+        words = self.places("words") if type == "text" else []
+        if words and self.chance(0.4):
+            return f"contains({self.pick(['', '&'])}{self.pick(words)}, {self.value('text', 0)})"
         if type == "text":
             places = self.places("text")
             if places:
@@ -238,6 +254,8 @@ class Maker:
         if kind < 3:
             return f"({v()} {self.pick(['+', '-'])} {v()})"
         if kind == 3:
+            if self.chance(0.4):
+                return f"mul({v()}, {self.pick(HALVES)}, {self.rng.randrange(4)}, {v('mode')})"
             return f"mul({v()}, {v()}, {self.rng.randrange(8)}, {v('mode')})"
         if kind == 4:
             return f"div({v()}, abs({v()}) + 1d, {self.rng.randrange(10)}, {v('mode')})"
@@ -267,7 +285,8 @@ class Maker:
         if kind < 3:
             return f"({v()} {self.pick(['+', '-'])} {v()})"
         if kind == 3:
-            return f"mul({v()}, {v(self.pick(['dec', 'dec', 'int']))}, {v('mode')})"
+            by = self.pick(HALVES) if self.chance(0.5) else v(self.pick(["dec", "dec", "int"]))
+            return f"mul({v()}, {by}, {v('mode')})"
         if kind == 4:
             return f"div({v()}, {self.pick(['3d', '7d', f'(abs({v(chr(100) + chr(101) + chr(99))}) + 1d)'])}, {v('mode')})"
         if kind == 5:
@@ -289,12 +308,18 @@ class Maker:
         return f"{v('maybe_eur')}.unwrap_or({v()})"
 
     def make_any(self, depth):
-        other = 'money(2.5d, "USD")' if self.chance(0.03) else self.value("eur", max(depth - 1, 0))
+        other = self.value("eur", max(depth - 1, 0))
+        if self.turn and self.chance(0.15):
+            # Late, when the loop is hot, or never.
+            other = f'(if {self.turn} == {self.pick([44, 58, 88, 128])} {{ money(2.5d, "USD") }} else {{ {other} }})'
         return f"({other} + {self.value('any', depth - 1)})" if depth > 0 and self.chance(0.3) else other
 
     def make_text(self, depth):
         if depth <= 0:
             return f'"{self.pick(WORDS)}"'
+        words = self.places("words")
+        if words and self.chance(0.2):
+            return f'brief(join({self.pick(["", "&"])}{self.pick(words)}, "{self.pick(["-", ", ", ""])}"))'
         if self.chance(0.7):
             holes = "".join(self.pick(["-", " ", "/", ""]) + "{" + self.shown(depth - 1) + "}" for _ in range(self.rng.randint(1, 3)))
             return f'brief("{self.pick(["", "k", "no "])}{holes}{self.pick(["", "!"])}")'
@@ -314,7 +339,7 @@ class Maker:
         return f"add_days({self.value('day', depth - 1)}, {self.value('int', depth - 1)} % 400)" if depth > 0 and self.chance(0.5) else self.pick(DAYS)
 
     def make_mode(self, depth):
-        return f"Rounding.{self.pick(MODES)}"
+        return f"Rounding.{self.pick([*MODES, 'HalfEven', 'HalfEven', 'HalfUp'])}"
 
     def make_status(self, depth):
         return f"Status.{self.pick(STATUSES)}"
@@ -406,7 +431,7 @@ class Maker:
     def statement(self, room=2):
         kinds = ["assign"] * 7 + ["let"] * 3 + ["map"] * 4 + ["text"] * 3 + ["push", "push", "call", "call", "swap", "show"]
         if room > 0:
-            kinds += ["if"] * 3 + ["match"] * 5 + ["loop"] * 3 + ["jump"]
+            kinds += ["tried"] + ["if"] * 3 + ["match"] * 5 + ["loop"] * 3 + ["jump"]
         return getattr(self, "do_" + self.pick(kinds))(room) or self.do_assign(room) or self.let()
 
     def block(self, count, room, first=()):
@@ -433,7 +458,7 @@ class Maker:
         return self.let()
 
     def do_assign(self, room):
-        type = self.pick([*PLAIN, "eur", "eur", "dec", "int", "status", "text", "rule", "line", "order"])
+        type = self.pick([*PLAIN, "eur", "eur", "any", "dec", "int", "status", "text", "rule", "line", "order"])
         places = self.places(type, change=True)
         if not places:
             return None
@@ -475,7 +500,20 @@ class Maker:
         else:
             text = f"{place} + {more}"
         reset = f'"{self.pick(WORDS)}"'
+        if self.chance(0.12):
+            # Most of what the program holds, for the memory limits.
+            text += f' + repeated("{self.pick(["ab", "é", "0123456789"])}", {self.pick([90, 700])})'
+            return [f"{place} = {text}", f"if len({place}) > {self.pick([9000, 30000])} {{", f"{place} = {reset}", "}"]
         return [f"{place} = {text}", f"if len({place}) > {self.pick([20, 60, 300])} {{", f"{place} = {reset}", "}"]
+
+    def do_tried(self, room):
+        places = self.places("text", change=True)
+        if not places:
+            return None
+        place = self.pick(places)
+        var = Var(self.fresh("f"), "int", False)
+        lines = [f"match added(&mut {place}, {self.value('int', 1)}) {{", f"Ok({var.name}) {{", *self.block(1, room - 1, [var]), "}", f"Err(error) {{", *self.block(1, room - 1), "}", "}"]
+        return [*lines, f"if len({place}) > 60 {{", f'{place} = "{self.pick(WORDS)}"', "}"]
 
     def do_push(self, room):
         type = self.pick(["lines", "orders", "rules", "amounts", "words"])
@@ -545,8 +583,9 @@ class Maker:
             # The names of the fields are not bound twice.
             if not places or any(v.name in ("rate", "cap", "amount", "price", "free", "how", "code", "weight", "line", "state") for v in self.visible()):
                 return None
-            text = self.pick(places)
+            text = place = self.pick(places)
             text = self.pick([text, text, text, f"clone({text})"])
+            changes = place in self.places("rule", change=True)
             names = self.rng.sample(list(RULES), self.rng.randint(2, 5))
             lines = [f"match {text} {{"]
             for name in names:
@@ -556,6 +595,9 @@ class Maker:
                 if self.chance(0.35):
                     self.scopes.append(bound)
                     guard = f" if {self.value('bool', 1)}"
+                    if changes and self.chance(0.4):
+                        # A guard that changes what is matched.
+                        guard = f" if freed(&mut {place}, {self.value('bool', 0)})"
                     self.scopes.pop()
                 lines += [f"{shown}{guard} {{", *small(bound), "}"]
             return [*lines, "else {", *small(), "}", "}"]
@@ -652,6 +694,11 @@ class Maker:
             "small_any(m: money) -> money {", "if abs(amount(m)) > 50000d {", 'return money(7.77d, "EUR")', "}", "return m", "}",
             "near(d: decimal) -> decimal {", "if abs(d) > 100000d {", "return 1.5d", "}", f"return round_to(d, {self.pick([4, 6, 9])})", "}",
             "brief(t: string) -> string {", "if len(t) > 90 {", "return slice(t, 1, 9)", "}", "return t", "}",
+            "freed(rule: &mut Rule, keeps: bool) -> bool {", "if keeps {", "rule = Rule.Free", "}", "return !keeps", "}",
+            "digits(n: int) -> Result[string, string] {", f"if n % {self.pick([3, 7, 20])} == 1 {{", 'return Result.Err(error: "no {n}")', "}", 'return Result.Ok(value: "{n % 100}")', "}",
+            "added(out: &mut string, n: int) -> Result[int, string] {",
+            self.pick(['out = out + "<" + digits(n)? + ">"', 'out = "{out}{digits(n)?}."', 'mut own := clone(out)\nown = own + digits(n)? + digits(n + 1)?\nout = own']),
+            "return Result.Ok(value: len(out))", "}",
             "none_of() -> Option[int] {", "return Option.None", "}",
             "some_if(c: bool, n: int) -> Option[int] {", "if c {", "return Option.Some(value: n)", "}", "return Option.None", "}",
         ]
@@ -660,7 +707,7 @@ class Maker:
             lines += self.function()
         self.scopes = [[]]
         body = []
-        for type in ["lines", "orders", "sums", "accounts", "eur", "dec", "text", *self.rng.sample(["rules", "amounts", "words", "counts", "rates", "states", "seen"], 4)]:
+        for type in ["lines", "orders", "sums", "accounts", "eur", "any", "dec", "text", "words", *self.rng.sample(["rules", "amounts", "counts", "rates", "states", "seen"], 4)]:
             name = self.fresh()
             depth = 1 if type in ("orders", "accounts") else 2
             text = self.value(type, depth)
