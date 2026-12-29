@@ -327,8 +327,8 @@ def split(m, n, leftover):
 
 def allocate(m, weights):
     if isinstance(weights[0], Amount):
-        for other in weights[1:]:
-            one_currency(weights[0], other)
+        if any(other[1] != weights[0][1] for other in weights):
+            raise Stop("SFR-E0070", "SFR-E0108")
     below = 1
     for weight in weights:
         below = max(below, fraction(weight)[1])
@@ -356,7 +356,12 @@ def add_up(values, zero=None):
         zero, values = values[0], values[1:]
     add = money_add if isinstance(zero, Amount) else dec_add if isinstance(zero, Dec) else lambda a, b: whole(a + b)
     for value in values:
-        zero = add(zero, value)
+        try:
+            zero = add(zero, value)
+        except Stop as stop:
+            # In a list whose first amount is written with its code, a plain one
+            # is looked at when it gets there.
+            raise Stop(*stop.ids, "SFR-E0108") if "SFR-E0070" in stop.ids else stop
     return zero
 
 
@@ -576,8 +581,13 @@ class Maker:
         self.places = [[]]
         self.fixed = set()  # variables that nothing may change now
         self.jumps = []  # what may be written: "continue", "break"
+        self.made = []  # closures from before the loop
         self.between = False  # in a statement inside of an expression
         self.mixed = self.rng.choice([0.005, 0.005, 0.1, 0.4])  # how many amounts are in another currency
+        # Mostly about plain amounts that go to places for one currency.
+        self.entering = self.rng.random() < 0.15
+        if self.entering:
+            self.code, self.mixed = "EUR", 0.4
         self.simple = None  # in a closure, which keeps no loan and moves no struct: what it may read all the same
 
     # ------------------------------------------------ choices
@@ -847,7 +857,7 @@ class Maker:
         if kind == 20:
             return self.op("to_decimal({})", lambda n: Dec((n, 0)), v("int"))
         if kind == 21:
-            return self.op("amount({})", lambda m: Dec((m[0], PLACES[m[1]])), v(self.pick(["eur", "any"])))
+            return self.op("amount({})", worth, v(self.pick(["eur", "any"])))
         if kind == 22:
             same = self.pick(["eur", "any"])
             return self.op("ratio({}, {}, {}, {})", ratio, v(same), v(same), self.digits(), v("mode"))
@@ -1076,6 +1086,10 @@ class Maker:
             kinds += ["if"] * 3 + ["loop"] * 2 + ["match", "each", "fee"]
         if self.jumps:
             kinds.append("jump")
+        if self.made and self.chance(0.15):
+            return self.do_made(room)
+        if self.entering and self.chance(0.75):
+            kinds = ["swap"] * 6 + ["enter"] * 3 + ["currency"] * 5 + (["if", "loop"] if room > 0 else [])
         return getattr(self, "do_" + self.pick(kinds))(room) or self.do_let(room)
 
     def block(self, count, room):
@@ -1104,7 +1118,7 @@ class Maker:
         looked at."""
         if self.code != "EUR":
             return None
-        mixed = [p for p in self.found("any") if p.text.endswith(".k")]
+        mixed = [p for p in self.found("any") if p.text.endswith(".k") or p.put]
         value = self.pick(mixed) if mixed and self.chance(0.6) else self.expr("any", self.pick([0, 1]))
         checked = Expr(value.text, lambda env: in_euros(value.get(env)))
         places = self.found("eur", change=True)
@@ -1119,6 +1133,74 @@ class Maker:
 
         return [f"{name}: money[EUR] := {value.text}"], act
 
+    def do_made(self, room):
+        """A closure that was made before the loop is called, mostly for its turn."""
+        func = name, [(_, takes)], type, run = self.pick(self.made)
+        turn = [p for p in self.found(takes) if p.text == "i"]
+        arg = self.pick(turn) if turn and self.chance(0.8) else self.expr(takes, 1)
+        value, held = self.bounded(type, Expr(f"{name}({arg.text})", lambda env: run([arg.get(env)]))), self.fresh("v")
+        self.declare(held, type, False)
+
+        def act(env):
+            env[held] = value.get(env)
+
+        return [f"{held}: {TYPES[type]} := {value.text}"], act
+
+    def do_swap(self, room):
+        """A plain amount gets one that may be in another currency."""
+        places = self.found("any", change=True)
+        if not places:
+            return None
+        place, other = self.pick(places), self.pick(self.found("any"))
+        # Of one amount: it is in the same currency, whatever that is.
+        way = self.rng.randrange(7)
+        if way < 2:
+            value = other
+        elif way == 2:
+            value = self.op("{} + {}", money_add, other, other)
+        elif way == 3:
+            value = self.op("{} * {}", lambda m, n: amount(m[0] * n, m[1]), other, self.number(self.pick([1, 2, -1])))
+        elif way == 4:
+            value = self.pick([self.op("abs({})", magnitude, other), self.op("-{}", lambda m: amount(-m[0], m[1]), other)])
+        elif way == 5:
+            value = self.op("{} + {}", money_add, other, self.pick(self.found("any")))
+        else:
+            name = self.fresh("f")
+            closed = [p for p in self.found("any") if p.text == p.root]
+            if closed:
+                other = self.pick(closed)
+                return [f"{name} := fn(n: int) -> money {{ {other.text} * n }}", f"{place.text} = {name}(1)"], lambda env: place.put(env, other.get(env))
+            value = other
+        return [f"{place.text} = {value.text}"], lambda env: place.put(env, value.get(env))
+
+    def do_currency(self, room):
+        """An amount goes to a function for euros or for dollars, or to one of
+        them by its currency; in a closure too, in a branch that comes late."""
+        whats, places = self.found("any"), self.found("dec", change=True)
+        if not whats or not places:
+            return None
+        what = self.pick(whats)
+        place, way = self.pick(places), self.rng.randrange(5)
+        one, code = self.pick([("euros", "EUR"), ("dollars", "USD")])
+        near_ = lambda env, value: place.put(env, near(value))
+        if way == 0:
+            text = f'(if currency({what.text}) == "{code}" {{ {one}({what.text}) }} else {{ 1d }})'
+            return [f"{place.text} = near({text})"], lambda env: near_(env, worth(what.get(env)) if what.get(env)[1] == code else Dec((1, 0)))
+        entered = lambda env: worth(in_currency(what.get(env), code))
+        if way < 3:
+            return [f"{place.text} = near({one}({what.text}))"], lambda env: near_(env, entered(env))
+        closed = [p for p in self.found("any") if p.text == p.root]
+        if not closed or not any(p.text == "i" for p in self.found("int")):
+            return None
+        what, name, late = self.pick(closed), self.fresh("f"), self.pick([3, 9, 30, 52])
+        lines = [f"{name} := fn(n: int) -> decimal {{", "mut t := 0d", f"if n > {late} {{", f"t = t + {one}({what.text})", "}", f"t + amount({what.text})", "}"]
+
+        def called(env):
+            total = worth(in_currency(what.get(env), code)) if env["i"] > late else Dec((0, 0))
+            near_(env, dec_add(total, worth(what.get(env))))
+
+        return [*lines, f"{place.text} = near({name}(i))"], called
+
     def do_assign(self, room):
         type = self.pick([*NUMBERS, *PLAIN, "rate", "fee"])
         places = self.found(type, change=True)
@@ -1129,9 +1211,12 @@ class Maker:
         if type in ("dec", "eur", "any", "int") and self.chance(0.5):
             add, sub = {"dec": (dec_add, dec_sub), "int": (lambda a, b: whole(a + b), lambda a, b: whole(a - b))}.get(type, (money_add, money_sub))
             value = self.op("{} + {}", add, place, value) if self.chance(0.7) else self.op("{} - {}", sub, place, value)
-        if type == "any" and self.chance(0.2):
-            # Whatever currency it is in.
-            value = self.expr(type)
+        if type == "any" and self.chance(0.2 + self.mixed):
+            # Whatever currency it is in: so a variable may change to another one.
+            others = [p for p in self.found("any") if p.text.endswith(".k")]
+            value = self.pick(others) if others and self.chance(self.mixed) else self.expr(type)
+            twice = self.pick(self.found("any"))
+            value = self.op("{} + {}", money_add, twice, twice) if self.chance(0.2) else value
         value = self.given(type) if type == "eur" and self.chance(0.3) else self.bounded(type, value)
 
         def act(env):
@@ -1575,12 +1660,12 @@ class Maker:
         env, table = {}, f"cases{number}"
         state = {
             "book": ("book", self.new_book()), "books": ("books", [self.new_book() for _ in range(3)]),
-            "total": ("any", Amount((0, self.code))), "net": ("eur", Amount((0, "EUR"))), "rest": ("dec", Dec((0, 0))),
+            "total": ("any", Amount((0, self.code))), "other": ("any", self.random_amount(self.code)), "net": ("eur", Amount((0, "EUR"))), "rest": ("dec", Dec((0, 0))),
             "top": ("dec", self.random_dec()), "turns": ("int", 0), "text": ("text", ""), "decs": ("decs", []),
             "eurs": ("eurs", []), "anys": ("anys", []), "sums": ("sums", {}), "rates": ("rates", {}),
             "cash": ("cash", {}), "ledger": ("ledger", {}),
         }  # fmt: skip
-        kept = {n: state[n] for n in state if n in ("book", "total", "rest") or self.chance(0.55)}
+        kept = {n: state[n] for n in state if n in ("book", "total", "rest") or n == "other" and self.entering or self.chance(0.55)}
         form = self.pick(["each", "each", "loan", "index", "while", "step", "step"])
         self.places = [[]]
         for name, (type, value) in kept.items():
@@ -1592,6 +1677,18 @@ class Maker:
             kept = {n: v for n, v in kept.items() if n in lent}
             self.places = [[p for p in self.places[0] if p.root in lent and (p.text != p.root or p.type not in FIELDS)]]
         env = {name: value for name, (_, value) in kept.items()}
+        funcs, closed = self.funcs, []
+        if form != "step" and self.chance(0.4):
+            if self.chance(0.4):
+                other = next((p for p in self.places[0] if p.text == "total"), None)
+                if other:
+                    # What they keep may be in another currency.
+                    kept["total"] = ("any", self.random_amount(self.pick(["USD", "EUR"])))
+                    env["total"] = kept["total"][1]
+            self.funcs = list(funcs)
+            closed, made = self.closures(kept)
+            made(env)
+            self.made = self.funcs[len(funcs) :]
         self.places.append([])
         self.declare("i", "int", False)
         self.declare("c", "case", False, f"{table}[i]" if form in ("index", "while") else "c")
@@ -1599,7 +1696,7 @@ class Maker:
         lines, body = self.block(rng.randint(4, 10), 2)
         self.places.pop()
         self.jumps = []
-        before = len(self.out)
+        before, self.funcs, self.made = len(self.out), funcs, []
         cases, stop = self.go_through(cases, env, body, before)
         after = []
         if stop is None:
@@ -1614,6 +1711,7 @@ class Maker:
         for name, (type, _) in kept.items():
             value = self.first[name]
             start.append(f"mut {name}: {TYPES[type]} := {literal(value) if not isinstance(value, dict) else '{}'}")
+        start += closed
         if form == "each":
             loop = [f"for i, c in &{table} {{", *lines, "}"]
         elif form == "loan":
@@ -1630,6 +1728,43 @@ class Maker:
             return own, [*start, f"for i, c in &{table} {{", f"last := {name}({args})", "}", *after], stop
         return [], [*start, *loop, *after], stop
 
+    def closures(self, kept):
+        """Closures made before the loop, which keep what the variables are
+        then, and are called in it."""
+        lines, makes = [], []
+        for _ in range(self.rng.randint(1, 3)):
+            name, param = self.fresh("g"), self.fresh("p")
+            takes, type = self.pick(["int", "dec", "any", "eur"]), self.pick(["dec", "dec", "int", "eur", "any"])
+            self.places.append([])
+            self.declare(param, takes, False)
+            self.simple = set()
+            inner = []
+            held = self.found("any")
+            if held and takes == "int" and type == "dec" and self.chance(0.7):
+                # One that asks for a currency where not every turn comes.
+                what, (one, code) = self.pick(held), self.pick([("euros", "EUR"), ("dollars", "USD")])
+                late = self.pick([2, 9, 30, 52])
+                inner = ["mut t := 0d", f"if {param} > {late} {{", f"t = t + {one}({what.text})", "}"]
+                last = Expr(f"t + amount({what.text})", lambda env, p=param, w=what, late=late, code=code: dec_add(
+                    worth(in_currency(w.get(env), code)) if env[p] > late else Dec((0, 0)), worth(w.get(env))))
+            else:
+                last = self.expr(type, 2)
+            self.simple = None
+            self.places.pop()
+            lines += [f"{name} := fn({param}: {TYPES[takes]}) -> {TYPES[type]} {{", *inner, last.text, "}"]
+            makes.append((name, param, takes, type, last))
+
+        def made(env):
+            for name, param, takes, type, last in makes:
+                own = {k: v for k, v in env.items() if not isinstance(v, (Record, list, dict))}
+
+                def run(args, own=own, param=param, last=last):
+                    return last.get(Below({**own, param: args[0]}))
+
+                self.funcs.append((name, [("own", takes)], type, run))
+
+        return lines, made
+
     def go_through(self, cases, env, body, before):
         """Run the loop. A case that stops the program is taken out, mostly."""
         self.first = copied(env)
@@ -1641,7 +1776,7 @@ class Maker:
             try:
                 left = body(env)
             except Stop as stop:
-                if (keep_stop or stop.ids[0] in ("SFR-E0070", "SFR-E0108") and self.chance(0.1)) and len(kept) > (3 if self.short else 45):
+                if (keep_stop or stop.ids[0] in ("SFR-E0070", "SFR-E0108") and self.chance(0.4 if self.entering else 0.1)) and len(kept) > (3 if self.short else 45):
                     kept.append(case)
                     return kept, stop
                 del self.out[printed:]
@@ -1707,10 +1842,19 @@ def magnitude(x):
     return amount(abs(x[0]), x[1]) if isinstance(x, Amount) else whole(abs(x))
 
 
-def in_euros(m):
-    if m[1] != "EUR":
+def in_currency(m, code):
+    if m[1] != code:
         raise Stop("SFR-E0108")
     return m
+
+
+def in_euros(m):
+    return in_currency(m, "EUR")
+
+
+def worth(m):
+    """`amount(m)`."""
+    return Dec((m[0], PLACES[m[1]]))
 
 
 # What HEAD declares.
@@ -1793,6 +1937,14 @@ small_eur(m: money[EUR]) -> money[EUR] {{
 
 in_euros(m: money) -> money[EUR] {{
     return m
+}}
+
+euros(m: money[EUR]) -> decimal {{
+    return amount(m)
+}}
+
+dollars(m: money[USD]) -> decimal {{
+    return amount(m)
 }}
 
 size(text: &string) -> int {{
