@@ -87,6 +87,7 @@ const FAR: usize = 64;
 /// counts.
 pub(super) fn find(code: &[Op], kinds: &[(u32, Kind)], free: &mut [Hot], charged: &mut [Hot]) {
     let mut targets: Option<HashSet<usize>> = None;
+    let kinds: HashSet<usize> = kinds.iter().map(|(ip, _)| *ip as usize).collect();
     for (at, op) in code.iter().enumerate() {
         let Op::Load {
             var, take: false, ..
@@ -94,7 +95,7 @@ pub(super) fn find(code: &[Op], kinds: &[(u32, Kind)], free: &mut [Hot], charged
         else {
             continue;
         };
-        if var.at & Var::GLOBAL != 0 || kinds.iter().any(|(ip, _)| *ip as usize == at) {
+        if var.at & Var::GLOBAL != 0 || kinds.contains(&at) {
             continue;
         }
         // `"{out}{line}"` begins with an empty text.
@@ -104,7 +105,7 @@ pub(super) fn find(code: &[Op], kinds: &[(u32, Kind)], free: &mut [Hot], charged
                 if empty.is_empty()
         );
         let from = if shown { at + 3 } else { at + 1 };
-        let Some((end, returns)) = assigned(code, kinds, var.at, from) else {
+        let Some((end, returns)) = assigned(code, &kinds, var.at, from) else {
             continue;
         };
         let targets = targets.get_or_insert_with(|| code.iter().filter_map(target).collect());
@@ -128,7 +129,7 @@ pub(super) fn find(code: &[Op], kinds: &[(u32, Kind)], free: &mut [Hot], charged
 /// The op that assigns the variable at `at` what became of the text on top of
 /// the stack at `from`, when that is only added to on the way, and nothing
 /// else can look at the variable; and whether the function may return before.
-fn assigned(code: &[Op], kinds: &[(u32, Kind)], at: u32, from: usize) -> Option<(usize, bool)> {
+fn assigned(code: &[Op], kinds: &HashSet<usize>, at: u32, from: usize) -> Option<(usize, bool)> {
     // How many operands are on the stack, that one and those above it.
     let mut depth = 1usize;
     let mut returns = false;
@@ -157,9 +158,7 @@ fn assigned(code: &[Op], kinds: &[(u32, Kind)], at: u32, from: usize) -> Option<
             // It takes the text: to add to it.
             let adds = match op {
                 Op::Concat { .. } => true,
-                Op::Binary { op: BinOp::Add, .. } => {
-                    !kinds.iter().any(|(at, _)| *at as usize == ip)
-                }
+                Op::Binary { op: BinOp::Add, .. } => !kinds.contains(&ip),
                 _ => false,
             };
             if !adds || depth != 2 {
