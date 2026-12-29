@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use super::budget::{self, MAP_NODE_BYTES, VALUE_BYTES};
 use super::value::{MapKey, Value};
 use super::{Rt, Vm};
 use crate::ast::*;
@@ -26,8 +27,17 @@ impl Vm<'_> {
             _ => None,
         };
         let receiver = self.pop(span)?;
+        let mut grown = 0;
         let found = self.with_map(receiver, span, |map| match (which, key) {
-            (Builtin::MapInsert, Some(key)) => Found::Maybe(map.insert(key, value)),
+            (Builtin::MapInsert, Some(key)) => {
+                let before = map.len();
+                let old = map.insert(key, value);
+                if map.len() > before {
+                    grown = VALUE_BYTES
+                        + (budget::nodes(map.len()) - budget::nodes(before)) * MAP_NODE_BYTES;
+                }
+                Found::Maybe(old)
+            }
             (Builtin::MapRemove, Some(key)) => {
                 let removed = map.remove(&key);
                 // An emptied map gives its last node back (limits).
@@ -45,6 +55,9 @@ impl Vm<'_> {
             (Builtin::MapValues, _) => Found::Plain(Value::Array(map.values().cloned().collect())),
             _ => Found::Bad,
         })?;
+        // A new entry's place, and its node when it needs a new one: at
+        // once (v0.84).
+        self.budget.add(grown);
         match found {
             Found::Maybe(Some(v)) => self.variant("Option.Some", vec![v], span),
             Found::Maybe(None) => self.variant("Option.None", Vec::new(), span),

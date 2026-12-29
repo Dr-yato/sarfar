@@ -692,7 +692,8 @@ impl<'a> Compiler<'a> {
             } => {
                 // `for v in &xs` iterates a copy; the checker forbids writes to
                 // `xs` and moves of `v` in the body, so no one can tell it apart
-                // from iterating `xs` in place.
+                // from iterating `xs` in place, which a run that does not count
+                // the copy does (v0.84, `reads`).
                 match iter {
                     // `for v in &mut xs` iterates `xs` in place and lends each
                     // element; `for k, v in &mut m` (v0.51) each value.
@@ -730,6 +731,10 @@ impl<'a> Compiler<'a> {
                     index,
                     after,
                     span: *span,
+                    lent: matches!(
+                        iter,
+                        Expr::Borrow { mutable: false, expr, .. } if place_parts(expr).is_some()
+                    ),
                 };
             }
             Stmt::Expr { expr, .. } => {

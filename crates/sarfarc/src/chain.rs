@@ -23,7 +23,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::audit::{aborted_reason, AuditRecord};
-use crate::package::sha256::{hex, Sha256};
+use crate::package::sha256::{hex, hex_digits, Sha256};
 
 /// The hash before the first record: 64 zeros.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -145,18 +145,18 @@ impl AuditKey {
 
 /// The hash of the record `body` (its JSON object without the `hash`
 /// field, in one or more pieces) after the hash `prev`.
-fn digest(key: Option<&AuditKey>, prev: &str, body: &[&[u8]]) -> String {
+fn digest(key: Option<&AuditKey>, prev: &str, body: &[&[u8]]) -> [u8; 32] {
     let mut hash = key.map_or_else(Sha256::new, |key| key.inner.clone());
     hash.update(prev.as_bytes());
     for piece in body {
         hash.update(piece);
     }
     match key {
-        None => hash.hex(),
+        None => hash.bytes(),
         Some(key) => {
             let mut outer = key.outer.clone();
             outer.update(&hash.bytes());
-            outer.hex()
+            outer.bytes()
         }
     }
 }
@@ -178,6 +178,13 @@ impl ChainedRecord {
         line.push('\n');
         line
     }
+}
+
+/// A hash as its 64 digits.
+pub(crate) type Digits = [u8; 64];
+
+pub(crate) fn text_of(digits: &Digits) -> &str {
+    std::str::from_utf8(digits).expect("hexadecimal digits")
 }
 
 /// The writer's end of a chain.
@@ -205,13 +212,27 @@ impl Chain {
     /// goes on from it only after [`Chain::wrote`]: a line that could not
     /// be written is not part of the log.
     pub fn line(&self, record: &AuditRecord) -> Result<(String, String), String> {
-        let mut line = serde_json::to_string(record).map_err(|err| err.to_string())?;
-        let hash = digest(self.key.as_ref(), &self.prev, &[line.as_bytes()]);
+        let mut line = serde_json::to_vec(record).map_err(|err| err.to_string())?;
+        let digits = self.close(&mut line);
+        let line = String::from_utf8(line).map_err(|err| err.to_string())?;
+        Ok((line, text_of(&digits).to_string()))
+    }
+
+    /// Make the record's JSON object in `line` its line, as [`Chain::line`]
+    /// does, and return the hash.
+    pub(crate) fn close(&self, line: &mut Vec<u8>) -> Digits {
+        let digits = hex_digits(&digest(self.key.as_ref(), &self.prev, &[line]));
         line.pop();
-        line.push_str(FIELD);
-        line.push_str(&hash);
-        line.push_str("\"}\n");
-        Ok((line, hash))
+        line.extend_from_slice(FIELD.as_bytes());
+        line.extend_from_slice(&digits);
+        line.extend_from_slice(b"\"}\n");
+        digits
+    }
+
+    /// [`Chain::wrote`], for the hash [`Chain::close`] returned.
+    pub(crate) fn closed(&mut self, digits: &Digits) {
+        self.prev.clear();
+        self.prev.push_str(text_of(digits));
     }
 
     /// The line with this hash is in the log.
@@ -587,8 +608,8 @@ impl<'k> Checker<'k> {
         }
         // The record as it was hashed: the line without the field.
         let body = &line[..line.len() - SUFFIX];
-        let found = digest(self.key, &self.prev, &[body, b"}"]);
-        if found != stored {
+        let found = hex_digits(&digest(self.key, &self.prev, &[body, b"}"]));
+        if found != stored.as_bytes() {
             return altered(
                 Change::Edited,
                 match (expected, self.key) {

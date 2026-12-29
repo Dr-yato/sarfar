@@ -7,6 +7,12 @@
 //! below that. The numbers were read off the v0.82 binary, not worked out: a
 //! change that moves one changes where programs stop under the limits they
 //! are run with, and must say so. `scripts/fuzz_runs.py` looks for more.
+//!
+//! v0.84 moved some of the counts of memory, and no steps: what v0.83 saw
+//! only at its next count (room of the interpreter's own lists, the node of a
+//! small map) counts at once, so the least limit of two programs is higher,
+//! by 134 and 23 bytes. And a log's peak is now within an eighth of the
+//! largest count, or 1 KiB, whatever the program does: tested for each.
 
 use sarfarc::{
     render_human, run_source_with, AuditOptions, AuditTo, Report, RunOptions, DEFAULT_AUDIT_BYTES,
@@ -22,6 +28,15 @@ fn run(src: &str, max_steps: Option<u64>, max_memory: Option<u64>) -> Report {
             max_records: DEFAULT_AUDIT_RECORDS,
             max_bytes: DEFAULT_AUDIT_BYTES,
         }),
+        ..RunOptions::default()
+    };
+    run_source_with("p.sfr", src, &options)
+}
+
+/// The same without an audit log.
+fn run_unaudited(src: &str, max_memory: u64) -> Report {
+    let options = RunOptions {
+        max_memory: Some(max_memory),
         ..RunOptions::default()
     };
     run_source_with("p.sfr", src, &options)
@@ -55,7 +70,7 @@ struct Counts {
     memory: (u64, u32, u32, u64),
 }
 
-/// `src` ends, prints `stdout`, and counts what it did in v0.82.
+/// `src` ends, prints `stdout`, and counts what it did before.
 #[track_caller]
 fn ends(src: &str, stdout: &str, counts: &Counts) {
     let plain = run_source_with("p.sfr", src, &RunOptions::default());
@@ -85,10 +100,19 @@ fn ends(src: &str, stdout: &str, counts: &Counts) {
         message.contains(&format!("take {bytes} bytes")),
         "{message}"
     );
+
+    // The least limit is the largest count (v0.84): an audit log tells no
+    // more than that, and at the most an eighth or 1 KiB less.
+    let peak = counts.totals[1];
+    assert!(peak <= need, "a peak of {peak} above {need}");
+    assert!(need < peak + (peak / 8).max(1024), "{peak} for {need}");
+    // Whether a log is written changes nothing about the limit.
+    assert!(run_unaudited(src, need).ok);
+    assert_eq!(run_unaudited(src, need - 1).diagnostics, short.diagnostics);
 }
 
 /// `src` prints `stdout` and stops with `diagnostic`, having counted the
-/// same as in v0.82; a step limit does not change that.
+/// same as before; a step limit does not change that.
 #[track_caller]
 fn stops(
     src: &str,
@@ -129,7 +153,7 @@ main {
         src,
         "41!\n",
         &Counts {
-            totals: [30, 2636, 2],
+            totals: [30, 2773, 2],
             limited: (30, 11, 10),
             memory: (2815, 6, 20, 2815),
         },
@@ -195,7 +219,7 @@ fn blocks_side_by_side_share_places() {
         src,
         "[\"a0\", \"d\", \"d\", \"a2\", \"d\"]\n",
         &Counts {
-            totals: [111, 3272, 2],
+            totals: [111, 2913, 2],
             limited: (116, 13, 10),
             memory: (3290, 7, 28, 3290),
         },
@@ -230,7 +254,7 @@ main {
         src,
         "l4\nr6\nnone\n",
         &Counts {
-            totals: [142, 5047, 2],
+            totals: [142, 4917, 2],
             limited: (176, 17, 5),
             memory: (5265, 10, 18, 5265),
         },
@@ -291,7 +315,7 @@ main {
         src,
         "a 11\nsame outer 2\nOption.Some(value: (3, \"b\")) outer\nouter 2\nouter 5\n",
         &Counts {
-            totals: [351, 7212, 2],
+            totals: [351, 7184, 2],
             limited: (459, 16, 10),
             memory: (7381, 6, 56, 7381),
         },
@@ -323,7 +347,7 @@ main {
         src,
         "3 5 300\n430\n",
         &Counts {
-            totals: [104, 2586, 2],
+            totals: [104, 1664, 2],
             limited: (104, 16, 10),
             memory: (2586, 4, 18, 2586),
         },
@@ -353,7 +377,7 @@ fn a_closure_that_returns_with_half_an_expression_done() {
         src,
         "[6, 7, -3, 97]\n",
         &Counts {
-            totals: [92, 3079, 2],
+            totals: [92, 2567, 2],
             limited: (92, 13, 38),
             memory: (3079, 5, 13, 3079),
         },
@@ -411,7 +435,7 @@ fn jumps_out_of_nested_blocks() {
         src,
         "d6 c10 d50 e78 14\n",
         &Counts {
-            totals: [283, 5210, 2],
+            totals: [283, 5135, 2],
             limited: (283, 42, 10),
             memory: (5268, 17, 40, 5268),
         },
@@ -548,7 +572,7 @@ main {
         src,
         ".282930\n",
         &Counts {
-            totals: [131, 6105, 2],
+            totals: [131, 6101, 2],
             limited: (131, 11, 10),
             memory: (6657, 3, 18, 6657),
         },
@@ -595,7 +619,7 @@ fn a_closure_copies_the_list_it_took() {
         src,
         "[3, 1, 2, 4] [3, 1, 2, 5] 4\n",
         &Counts {
-            totals: [62, 3722, 2],
+            totals: [62, 3506, 2],
             limited: (80, 8, 10),
             memory: (3722, 5, 9, 3722),
         },
@@ -686,7 +710,7 @@ main {
         &Counts {
             totals: [123, 5181, 2],
             limited: (126, 12, 5),
-            memory: (5181, 3, 32, 5181),
+            memory: (5181, 7, 14, 5181),
         },
     );
 }
@@ -766,7 +790,7 @@ main {
         src,
         "43\n",
         &Counts {
-            totals: [50, 3527, 4],
+            totals: [50, 3206, 4],
             limited: (62, 14, 10),
             memory: (3769, 8, 15, 3769),
         },
@@ -824,7 +848,7 @@ main {
         src,
         "Result.Err(error: \"odd 3\")\nResult.Ok(value: 2)\nResult.Err(error: \"odd 5\")\nResult.Ok(value: 3)\n",
         &Counts {
-            totals: [113, 3105, 3],
+            totals: [113, 2707, 3],
             limited: (113, 11, 5),
             memory: (3186, 5, 40, 3186),
         },
@@ -904,7 +928,7 @@ main {
         src,
         "Result.Ok(value: Order(id: 1, lines: [Line(name: \"a\", count: 3, tags: [\"2\"]), Line(name: \"b\", count: 7, tags: [\"2\"])]))\n5\n",
         &Counts {
-            totals: [66, 5119, 5],
+            totals: [66, 4549, 5],
             limited: (102, 22, 10),
             memory: (5119, 14, 19, 5119),
         },
@@ -936,7 +960,7 @@ main {
         src,
         "303\n421\n",
         &Counts {
-            totals: [9010, 464943, 2],
+            totals: [9010, 463649, 2],
             limited: (9410, 16, 10),
             memory: (497498, 5, 20, 497498),
         },
@@ -1022,9 +1046,9 @@ main {
         src,
         "12\n13\n[Row(cells: [2, 24, 2], sum: 0), Row(cells: [26, -10], sum: 7)]\n71\n",
         &Counts {
-            totals: [179, 4705, 2],
+            totals: [179, 4824, 2],
             limited: (190, 32, 10),
-            memory: (4824, 28, 19, 4824),
+            memory: (4824, 27, 24, 4824),
         },
     );
 }
@@ -1062,7 +1086,7 @@ main {
         src,
         "5\n[1, 3, 9, 12]\n[\"ab\", \"a\"]\n",
         &Counts {
-            totals: [298, 4735, 2],
+            totals: [298, 3917, 2],
             limited: (308, 23, 10),
             memory: (4735, 6, 18, 4735),
         },
@@ -1110,7 +1134,7 @@ main {
         src,
         "420\n840\n",
         &Counts {
-            totals: [1332, 63880, 2],
+            totals: [1332, 59499, 2],
             limited: (2804, 31, 10),
             memory: (64332, 23, 21, 64332),
         },
@@ -1148,7 +1172,7 @@ main {
         src,
         "a=20\nb=30\n{1: [2, 2], 2: [4]}\n",
         &Counts {
-            totals: [141, 6616, 2],
+            totals: [141, 6698, 2],
             limited: (152, 22, 10),
             memory: (6698, 15, 9, 6698),
         },
@@ -1350,9 +1374,9 @@ fn a_list_that_grows_while_a_loop_binds_two_names() {
         src,
         "202\n3199\n",
         &Counts {
-            totals: [27437, 162002, 2],
+            totals: [27437, 161103, 2],
             limited: (28239, 22, 5),
-            memory: (162109, 18, 33, 162109),
+            memory: (162243, 17, 31, 162243),
         },
     );
 }
@@ -1438,7 +1462,7 @@ fn texts_built_part_by_part() {
         src,
         "80\nn = 29, 43.5, false, EUR 72.50, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,\n",
         &Counts {
-            totals: [1785, 7125, 2],
+            totals: [1785, 6891, 2],
             limited: (1785, 10, 10),
             memory: (7406, 7, 26, 7406),
         },
@@ -1465,9 +1489,9 @@ fn divisions_that_drop_a_remainder_are_recorded() {
         src,
         "29 -3 -1 1\n",
         &Counts {
-            totals: [183, 2345, 12],
+            totals: [183, 1780, 12],
             limited: (183, 10, 10),
-            memory: (2345, 6, 15, 2345),
+            memory: (2345, 5, 17, 2345),
         },
     );
 }
@@ -1497,7 +1521,7 @@ main {
         src,
         "Box(items: [3, 4], name: \"b\")\n0\n",
         &Counts {
-            totals: [34, 2465, 2],
+            totals: [34, 2368, 2],
             limited: (38, 16, 10),
             memory: (2465, 14, 10, 2465),
         },
@@ -1533,7 +1557,7 @@ main {
         src,
         "3 x 1\n1x[2, 3]d5\n01p\n12q\ntrue\n",
         &Counts {
-            totals: [139, 4572, 2],
+            totals: [139, 4082, 2],
             limited: (149, 18, 5),
             memory: (4653, 16, 19, 4653),
         },
@@ -1567,7 +1591,7 @@ main {
         src,
         "[1, 3, 5, 6] false true 2\n",
         &Counts {
-            totals: [142, 2818, 2],
+            totals: [142, 2726, 2],
             limited: (146, 17, 10),
             memory: (2934, 17, 12, 2934),
         },
@@ -1597,9 +1621,9 @@ fn comparisons_of_every_kind() {
         src,
         "111\n",
         &Counts {
-            totals: [120, 1262, 2],
+            totals: [120, 1238, 2],
             limited: (120, 13, 10),
-            memory: (1551, 10, 44, 1574),
+            memory: (1574, 10, 44, 1574),
         },
     );
 }
@@ -1623,7 +1647,7 @@ fn the_prelude_s_functions_over_a_list() {
         src,
         "[\"fig\", \"pear\", \"kiwi\", \"apple\"]\n[\"pear\", \"kiwi\"]\nfpka\nOption.Some(value: 3)\nfalse\n",
         &Counts {
-            totals: [891, 6967, 2],
+            totals: [891, 6633, 2],
             limited: (923, 9, 47),
             memory: (6967, 3, 49, 6967),
         },
@@ -1834,7 +1858,7 @@ main {
         src,
         "6\n",
         ("SFR-E0105", 6, 9, "contract broken: `f` returned a value that does not meet `ensures result > n` (line 2): result = -8, n = 6"),
-        [44, 2168, 4],
+        [44, 1719, 4],
         44,
     );
 }
@@ -1871,7 +1895,7 @@ main {
         src,
         "8\n",
         ("SFR-E0105", 8, 9, "contract broken: `int.twice` returned a value that does not meet `ensures result < 10` (line 5), which it inherits from `Sized`: result = 10"),
-        [59, 3443, 4],
+        [59, 2698, 4],
         59,
     );
 }
@@ -2063,18 +2087,18 @@ fn every_memory_limit_stops_where_it_did() {
     let expected: &[(u64, u32, u32)] = &[
         (416, 1, 1),
         (416, 1, 1),
+        (416, 1, 1),
+        (416, 1, 1),
+        (672, 1, 1),
+        (672, 1, 1),
         (752, 1, 1),
         (1202, 1, 1),
         (1202, 1, 1),
         (1202, 1, 1),
         (1202, 1, 1),
-        (1202, 1, 1),
         (1221, 1, 1),
-        (1226, 17, 21),
         (1370, 17, 10),
-        (1579, 17, 10),
-        (1579, 17, 10),
-        (1579, 17, 10),
+        (1483, 17, 10),
         (1579, 17, 10),
         (1694, 17, 10),
         (2257, 17, 10),
@@ -2086,11 +2110,11 @@ fn every_memory_limit_stops_where_it_did() {
         (2465, 17, 10),
         (2465, 17, 10),
         (3123, 20, 5),
-        (3685, 20, 5),
-        (3685, 20, 5),
-        (3685, 20, 5),
-        (3685, 20, 5),
-        (3685, 20, 5),
+        (3123, 20, 5),
+        (3123, 20, 5),
+        (3123, 20, 5),
+        (3123, 20, 5),
+        (3123, 20, 5),
         (3685, 20, 5),
         (3685, 20, 5),
         (3685, 20, 5),

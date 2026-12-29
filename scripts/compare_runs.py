@@ -4,6 +4,7 @@
 Usage:
     python3 scripts/compare_runs.py OLD_BINARY NEW_BINARY [--jobs N] [--quick | --deep]
         [--filter TEXT] [--timeout SECONDS] [--seed N] [--keep DIR]
+        [--peaks-may-differ] [--earlier-memory-stops]
 
 For a change to the interpreter that must not be seen from outside: same
 standard output, standard error, exit code, JSON reports, files written, step
@@ -68,6 +69,26 @@ holds is replaced by a placeholder, so a wrong hash still shows. A run that
 took longer than --timeout in both binaries has no output to compare: it is
 counted and named, never called equal. When only one timed out, both run again
 with four times the time, and if that is the same, it is a difference.
+
+With --peaks-may-differ, for a change to when the memory is counted, the
+`memory_peak` that ends an audit log may be another one, as far as the new one
+keeps the rule of docs/security.md if the old one is no more than the true one:
+a log's peak is never below that by more than an eighth of itself, or 1 KiB
+when that is more. It may be above the old one, by as much as the old one was
+allowed to miss; a new peak further above is accepted too, and counted apart,
+since only a version that counts after every operation can tell whether it is
+the old one that missed more. The hashes then follow from other lines, and are
+checked and replaced as for two versions. Everything else must still be equal:
+where a memory limit stops the program, and the count its message names, among
+it. The summary says how many peaks differed.
+
+With --earlier-memory-stops, for a change that counts at once what the old
+version saw only when it next counted, a run that stops at the memory limit
+(SFR-E0109) with the new binary may have gone on with the old one, to its end
+or to a later stop: after at least as many steps, where a log says them, and
+what it printed until then must be how the old one's output begins. The summary counts these
+runs too. Without it, each is a difference. `sarfar test` runs on after a stop,
+so its reports are always compared as they are.
 
 Both binaries run at the same relative paths, each in its own copy of the
 tree. Where a message gives the whole path of an imported file, the directory
@@ -501,7 +522,7 @@ def without_version(outcome, version):
     """Replace the version in the audit log's header, and the hashes that
     depend on it as far as they are the right ones."""
     log = outcome.parts["audit log"]
-    if not log:
+    if not log or outcome.code is None:
         return
     previous, lines, seal = b"0" * 64, [], None
     for line in log.splitlines(keepends=True):
@@ -527,6 +548,93 @@ def without_version(outcome, version):
             outcome.parts["stdout"] = head + b'"audit_seal": "<last hash of the log>"' + tail
 
 
+PEAK = re.compile(rb'("record":"end",.*"memory_peak":)(\d+)')
+
+
+def without_peak(old, new):
+    """Replace the memory peak of two audit logs when the new one may be that
+    of the same run. `other` or `higher` when they were different ones, the
+    second when the old one would have broken the rule."""
+    logs = [outcome.parts["audit log"] or b"" for outcome in (old, new)]
+    ends = [PEAK.search(log) for log in logs]
+    if not all(ends):
+        return None
+    a, b = (int(end[2]) for end in ends)
+    if a == b or a > b + max(b // 8, 1024):
+        return None
+    for outcome, log, end in zip((old, new), logs, ends):
+        outcome.parts["audit log"] = log[: end.start(2)] + b"<peak>" + log[end.end(2) :]
+    return "higher" if b > a + max(a // 8, 1024) else "other"
+
+
+def memory_stop(outcome, in_json):
+    """(what the program printed, its steps when a log says them, whether the
+    memory limit stopped it), or None when that cannot be told."""
+    out, err = outcome.parts["stdout"], outcome.parts["stderr"]
+    if out is None:
+        return None
+    stopped = b"error[SFR-E0109]" in err
+    if in_json:
+        try:
+            report = json.loads(out)
+            out = report["stdout"].encode()
+            stopped = any(d["id"] == "SFR-E0109" for d in report["diagnostics"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+    end = end_record(outcome.parts["audit log"] or b"")
+    return out, end and end["steps"], stopped
+
+
+def tests_of(outcome):
+    """{test: (its result, what is told of it)} of a `sarfar test`, or None."""
+    lines = (outcome.parts["stdout"] or b"").split(b"\n")
+    tests, name = {}, None
+    for line in lines:
+        ran = re.match(rb"test (.*) \.\.\. (\w+)$", line)
+        told = re.match(rb"---- (.*) ----$", line)
+        if ran and name is None:
+            tests[ran[1]] = [ran[2], b""]
+        elif told and told[1] in tests:
+            name = told[1]
+        elif line.startswith(b"test result: "):
+            return tests
+        elif name is not None:
+            tests[name][1] += line + b"\n"
+    return None
+
+
+def earlier_test_stops(old, new):
+    """Whether two runs of tests differ only in tests that the memory limit
+    stopped at an operation they passed before, or at the same one."""
+    a, b = tests_of(old), tests_of(new)
+    if not a or not b or a.keys() != b.keys() or old.parts["stderr"] != new.parts["stderr"]:
+        return False
+    for name, (result, told) in b.items():
+        printed, stop, _ = told.partition(b"error[SFR-E0109]")
+        if a[name] != [result, told] and not (stop and a[name][1].startswith(printed.rstrip(b"\n"))):
+            # What a test that passes printed is not told.
+            if not (stop and a[name] == [b"ok", b""]):
+                return False
+    return True
+
+
+def earlier_stop(old, new, mode):
+    """Whether the runs differ only in that the memory limit stopped the new
+    one at an operation the old one passed."""
+    if old.parts.keys() != new.parts.keys():
+        return False
+    if mode.command == "test":
+        return earlier_test_stops(old, new)
+    in_json = "json" in mode.options
+    a, b = memory_stop(old, in_json), memory_stop(new, in_json)
+    if not a or not b or not b[2]:
+        return False
+    # A stop while the constants are worked out tells their steps, which are
+    # not among those of `main`: the old one may have reached its first op.
+    in_order = not a[1] or b[1] is not None and b[1] <= a[1]
+    return a[0].startswith(b[0]) and in_order
+
+
 class Mode:
     def __init__(self, name, command, options=(), audit=False, env=None, args=False):
         self.name = name
@@ -538,9 +646,13 @@ class Mode:
 
 
 class Runner:
-    def __init__(self, old, new, timeout):
+    def __init__(self, old, new, timeout, peaks=False, stops=False):
         self.old, self.new = old, new
         self.timeout = timeout
+        self.peaks = peaks  # whether memory peaks may differ
+        self.other_peaks = Counter()
+        self.stops_earlier = stops  # whether memory stops may come earlier
+        self.earlier = 0
         self.lock = threading.Lock()
         self.by_mode = Counter()
         self.stops = Counter()  # diagnostics that ended audited runs
@@ -617,10 +729,18 @@ class Runner:
             if old.code is None and new.code is None:
                 self.timeouts.append((program, mode))
                 return None
-        if self.old.version != self.new.version:
+        if self.old.version != self.new.version or self.peaks:
             without_version(old, self.old.version)
             without_version(new, self.new.version)
+        peak = without_peak(old, new) if self.peaks else None
+        if peak:
+            with self.lock:
+                self.other_peaks[peak] += 1
         if old.code != new.code or old.parts != new.parts:
+            if self.stops_earlier and earlier_stop(old, new, mode):
+                with self.lock:
+                    self.earlier += 1
+                return old
             with self.lock:
                 self.differences.append((program, mode, difference(old, new)))
                 self.differ[program.label] += 1
@@ -958,7 +1078,7 @@ def compare_all(args, scratch):
         print(f"new: sarfar {new.version}  {paths[1]}")
         print(f"{len(programs)} programs, put together in {built - started:.0f} s")
         sys.stdout.flush()
-        runner = Runner(old, new, args.timeout)
+        runner = Runner(old, new, args.timeout, args.peaks_may_differ, args.earlier_memory_stops)
         # Those with the most limits first, so that no thread ends up alone.
         order = sorted(programs, key=lambda p: not p.dense)
         try:
@@ -986,6 +1106,13 @@ def summary(runner, programs, states, seconds):
     for name, count in sorted(runner.by_mode.items()):
         print(f"  {count:6d}  {name}")
     print(f"audit logs: {runner.logs}, {runner.totals} of them with a step total and a memory peak")
+    if runner.peaks:
+        print(
+            f"  {runner.other_peaks['other']} of them with another memory peak, and "
+            f"{runner.other_peaks['higher']} with one that the old binary missed by more than it may"
+        )
+    if runner.stops_earlier:
+        print(f"stopped earlier at the memory limit: {runner.earlier}")
     print("  how they ended: " + ", ".join(f"{k} {v}" for k, v in runner.stops.most_common()))
     if runner.timeouts:
         print(f"NOT compared, no exit in {runner.timeout:g} s in either binary: {len(runner.timeouts)}")
@@ -1017,6 +1144,16 @@ def main():
     )
     parser.add_argument("--seed", type=int, default=0, metavar="N", help="pick other limits")
     parser.add_argument("--keep", metavar="DIR", help="leave the programs in DIR (made; must not exist)")
+    parser.add_argument(
+        "--peaks-may-differ",
+        action="store_true",
+        help="accept another memory peak in an audit log when both can be that of one run",
+    )
+    parser.add_argument(
+        "--earlier-memory-stops",
+        action="store_true",
+        help="accept a run that the memory limit stops at an earlier operation than before",
+    )
     args = parser.parse_args()
     if args.jobs < 1 or args.timeout <= 0:
         parser.error("--jobs and --timeout must be more than 0")

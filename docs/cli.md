@@ -1,6 +1,6 @@
 # Command line
 
-| Command | What it does in v0.83 |
+| Command | What it does in v0.84 |
 | --- | --- |
 | `sarfar run [<file>] [--allow-read[=DIR]] [--allow-write[=DIR]] [--allow-env[=NAMES]] [--output human\|json] [-- args...]` | Type-check, move-check, then interpret the program. Output streams as it runs. Files are off limits unless allowed (v0.18), and so are environment variables (v0.67); a program's `@allow` declarations narrow the grant, and one the grant does not cover stops the program before it starts (v0.52). Without a file, inside a package, runs the package's main file (v0.59) |
 | `sarfar check [<file>] [--output human\|json]` | Parse, type-check, and move-check without running. A file with `test` blocks and no `main` checks as a test file (v0.47). Checks `@allow` declarations against the file calls and prints each with the flag it needs (v0.52). Without a file, inside a package, checks every file of the package, a file without `main` as a library (v0.59) |
@@ -12,7 +12,7 @@
 | `sarfar audit summarize <file>`, `sarfar audit verify <file> [--seal HASH]`, both with `[--audit-key-file FILE] [--output human\|json]` | Add up an audit log that `sarfar run --audit FILE` or `sarfar call --audit FILE` wrote (v0.79); check its hash chain, and that it ends in the seal the run gave (v0.82). `verify` exits with 0 for a log that is intact and complete, 4 for one that is intact as far as it goes, and 1 for one that was altered, has no chain, or was not checked. See [docs/audit.md](audit.md) |
 | `sarfar lsp` | Language server for editors: errors as you type, formatting, hover types (v0.21), go to definition, completion, and an outline of the file (v0.39), find references and rename (v0.43), workspace symbols and signature help (v0.57). Setup: [docs/editors.md](editors.md) |
 | `sarfar mcp` | Model Context Protocol server for AI agents over stdio, with tools to check, run, test, format, and explain diagnostic ids (v0.44), to list symbols and find the type, declaration, and uses at a position (v0.57), and to call an entry and list the entries (v0.78). Setup: [docs/mcp.md](mcp.md) |
-| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.83.0`) or usage |
+| `sarfar --version` / `sarfar --help` | Print the version (`sarfar 0.84.0`) or usage |
 | `sarfar build` | ⛔ **Not implemented yet.** Reserved for native compilation; exits with code 2 |
 
 **Exit codes:** `0` success · `1` diagnostics reported, a test failed, or `fmt --check` would change the file · `2` usage error or unimplemented command · `3` I/O error · `4` `call`: the function returned the `Err` of its `Result`; `audit verify`: the log is intact but incomplete · `5` `call`: refused for what the caller passed · `6` the command's worker process was stopped by a hard limit or ended abnormally (`SFR-E0112`, `SFR-E0113`, v0.80).

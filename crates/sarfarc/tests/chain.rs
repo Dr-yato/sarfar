@@ -810,3 +810,101 @@ fn a_line_longer_than_any_record_is_refused_after_a_bounded_read() {
     );
     assert!(read.get() < MAX_LINE + (1 << 20), "{}", read.get());
 }
+
+/// The file of a log and the same log in a result are the same bytes,
+/// though the interpreter writes a file's roundings by a shorter way:
+/// with and without a key, whole and at each cap.
+#[test]
+fn a_log_in_a_file_is_the_log_in_the_result() {
+    let dir = temp_dir("same");
+    let key = AuditKey::read(&key_file(&dir, "k.key", &[7; 40])).unwrap();
+    // A method's name in a log is `Type.method`, which can be long enough
+    // to be cut.
+    let (kind, method) = ("S".repeat(200), "f".repeat(100));
+    let events = r#"struct KIND {
+    x: int
+}
+
+impl KIND {
+    METHOD(self: &KIND) -> int {
+        return self.x / 7
+    }
+}
+
+main {
+    third := fn(x: int) -> int { x / 3 }
+    mut total := money(0d, "EUR")
+    for i in 1..30 {
+        total = total + mul(money(1.05d, "EUR"), 0.5d, Rounding.HalfUp)
+        total = total - div(money(1d, "EUR"), 3d, Rounding.HalfEven)
+        echo("{third(0 - i)} {KIND(x: i).METHOD()} {round_to(1.005d, 2)} {to_fixed(0.1, 3)}")
+        echo("{convert(money(1.01d, "USD"), "EUR", 0.93d, Rounding.HalfUp)}")
+    }
+    echo("{split(total, 7, Leftover.Spread)} {allocate(total, [5, 3, 2])}")
+    echo("{0.1 + 0.2} {floor(2.5)} {len(args())}")
+}
+"#
+    .replace("KIND", &kind)
+    .replace("METHOD", &method);
+    let mut programs = vec![("p.sfr".to_string(), events)];
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for entry in std::fs::read_dir(examples).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "sfr") {
+            let source = std::fs::read_to_string(&path).unwrap();
+            programs.push((path.display().to_string(), source));
+        }
+    }
+    let file = dir.join("run.jsonl");
+    let mut roundings = 0;
+    for (name, source) in &programs {
+        for (max_records, max_bytes, key) in [
+            (100_000, DEFAULT_AUDIT_BYTES, None),
+            (99_999, DEFAULT_AUDIT_BYTES, Some(&key)),
+            (11, DEFAULT_AUDIT_BYTES, None),
+            (100_000, 4_000, None),
+        ] {
+            // The examples once each, the program above in every way.
+            if name != "p.sfr" && (max_records, max_bytes) != (100_000, DEFAULT_AUDIT_BYTES) {
+                continue;
+            }
+            let run = |to: AuditTo| {
+                let options = RunOptions {
+                    audit: Some(AuditOptions {
+                        to,
+                        max_records,
+                        max_bytes,
+                    }),
+                    audit_key: key.cloned(),
+                    max_steps: Some(100_000),
+                    ..RunOptions::default()
+                };
+                run_source_with(name, source, &options)
+            };
+            let report = run(AuditTo::Report);
+            let _ = std::fs::remove_file(&file);
+            let filed = run(AuditTo::File(file.clone()));
+            assert_eq!(report.audit_seal, filed.audit_seal, "{name}");
+            assert_eq!(report.stdout, filed.stdout, "{name}");
+            // A program that does not check has no log at all.
+            let written = std::fs::read_to_string(&file).unwrap_or_default();
+            let kept: String = report.audit.iter().map(|record| record.line()).collect();
+            assert!(written == kept, "{name}:\n{written}\n{kept}");
+            roundings += written.matches("\"record\":\"rounding\"").count();
+            if name == "p.sfr" {
+                assert!(!written.is_empty(), "{}", render_human(&report.diagnostics));
+                let found = verify(written.as_bytes(), key, None).unwrap();
+                assert_ne!(found.status, ChainStatus::Altered, "{found:?}");
+                if max_records > 11 && max_bytes > 4_000 {
+                    assert_eq!(found.status, ChainStatus::Intact, "{found:?}");
+                    assert!(written.contains("\"function\":\"<closure>\""));
+                    assert!(written.contains("\"function_cut\":{\"bytes\":301"));
+                    assert!(written.contains("\"record\":\"conversion\""));
+                    assert!(written.contains("\"difference\":\"-1/300\""));
+                }
+            }
+        }
+    }
+    assert!(roundings > 300, "{roundings}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
