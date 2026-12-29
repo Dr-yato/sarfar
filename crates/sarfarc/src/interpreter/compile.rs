@@ -1682,22 +1682,10 @@ impl<'a> Compiler<'a> {
             Expr::Str { parts, .. } => literal_text(parts),
             _ => None,
         };
-        let kinds = args.get(2..)?.iter().map(|arg| {
-            let ty = self.types.get(&arg.span())?.referent();
-            let ty = match ty {
-                Type::Enum(name, args) if name == "Option" => args.first()?,
-                other => other,
-            };
-            Some(match ty {
-                Type::Int => Kind::Int,
-                Type::Float => Kind::Float,
-                Type::Decimal => Kind::Decimal,
-                Type::Date => Kind::Date,
-                Type::String => Kind::Str,
-                Type::Bool => Kind::Bool,
-                _ => return None,
-            })
-        });
+        let kinds = args
+            .get(2..)?
+            .iter()
+            .map(|arg| Kind::of(self.types.get(&arg.span())?));
         let codec = self.checks.json.get(span).cloned().map(Rc::new);
         if codec.is_none() != (which == Builtin::DbExecute) {
             return None;

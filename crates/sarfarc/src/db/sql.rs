@@ -201,6 +201,25 @@ fn verb_of(word: &str) -> Result<Verb, Problem> {
     }
 }
 
+/// The words PostgreSQL 16 reads as something else than the name of a column
+/// in one place or another: every keyword that `pg_get_keywords` does not
+/// call unreserved, and those of the versions before.
+const KEYWORDS: &str = "all analyse analyze and any array as asc asymmetric authorization between bigint binary bit boolean both case cast char character check coalesce collate collation column concurrently constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp current_user dec decimal default deferrable desc distinct do else end except exists extract false fetch float for foreign freeze from full grant greatest group grouping having ilike in initially inner inout int integer intersect interval into is isnull join json_array json_arrayagg json_object json_objectagg lateral leading least left like limit localtime localtimestamp national natural nchar none normalize not notnull null nullif numeric offset on only or order out outer overlaps overlay placing position precision primary real references returning right row select session_user setof similar smallint some substring symmetric system_user table tablesample then time timestamp to trailing treat trim true union unique user using values varchar variadic verbose when where window with xmlattributes xmlconcat xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable";
+
+/// `name` as a statement has to write it: in quotes when PostgreSQL would
+/// read it as something else. `user` without them is the user of the
+/// session, and `Stock` is `stock`.
+pub fn quoted(name: &str) -> String {
+    let plain = name
+        .bytes()
+        .enumerate()
+        .all(|(at, b)| b.is_ascii_lowercase() || b == b'_' || (at > 0 && b.is_ascii_digit()));
+    if plain && !name.is_empty() && !KEYWORDS.split(' ').any(|word| word == name) {
+        return name.to_string();
+    }
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
 /// What stands before a word.
 #[derive(Clone, Copy)]
 enum Before {
@@ -310,6 +329,19 @@ fn dollar_quoted_end(text: &str, at: usize) -> Result<usize, Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_would_be_read_as_something_else_is_in_quotes() {
+        for name in ["stock", "_x1", "status", "name", "key", "a_order"] {
+            assert_eq!(quoted(name), name);
+        }
+        for name in [
+            "user", "order", "end", "Stock", "a b", "1x", "größe", "?column?", "",
+        ] {
+            assert_eq!(quoted(name), format!("\"{name}\""));
+        }
+        assert_eq!(quoted("a\"b"), "\"a\"\"b\"");
+    }
 
     fn ok(text: &str) -> (Verb, usize) {
         let found = read(text).unwrap_or_else(|why| panic!("{text}: {why:?}"));

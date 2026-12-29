@@ -157,6 +157,112 @@ $[0].note: NULL, where only an `Option` may be missing: declare the type as an `
 
 **What the database does with a value is the database's.** A `19.999` inserted into a `numeric(12, 2)` column is rounded by PostgreSQL, without a word. Round in the program, where the rule has a name and a record, or use a `check` of the table.
 
+## Checking the statements before the program runs (v0.91)
+
+`sarfar check` knows no table, so a column that is not there is an `Err` when the statement runs. `sarfar db check` asks the database first. It takes every statement of the program, has PostgreSQL read and describe each one, and compares the answer with the types of the program. **No statement of the program is executed, and nothing of the program runs.**
+
+[`examples/errors/stale-columns.sfr`](../examples/errors/stale-columns.sfr) passes `sarfar check`. Against the tables of the warehouse:
+
+```text
+$ sarfar db check examples/errors/stale-columns.sfr --allow-db-read 'shop=postgres://clerk@localhost/shop?password_file=clerk.pw'
+database shop: 3 statements, none executed: 0 fit, 3 do not fit
+1 warning
+error[SFR-E0134]: the column `stock` is of the type bigint, and the field `stock` of `Shelf` is `decimal`, read from numeric: change the type, or write `stock::numeric` in the query where the database can convert it
+  --> examples/errors/stale-columns.sfr:17:29
+   |
+17 |     return db_query("shop", "select id, stock, note from products where stock = 0")
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = expected type: decimal
+   = actual type: bigint, read as int
+   = suggested fix: Declare the field as the column is, `stock: int`, or, if the field is right, have the query convert the column, `stock::numeric as stock`.
+   = docs: docs/diagnostics.md#sfr-e0134
+
+warning[SFR-E0135]: the column `note` may be NULL, which would be an `Err` for the whole query, and the field `note` of `Shelf` is no `Option`. The table `products` allows NULL in `note`; whether this query can give such a row is not known
+  --> examples/errors/stale-columns.sfr:17:29
+   |
+17 |     return db_query("shop", "select id, stock, note from products where stock = 0")
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = expected type: Option[string]
+   = actual type: string
+   = suggested fix: Declare the field as an `Option`, `note: Option[string]`, or leave such rows out of the query, `where note is not null`. If the query leaves them out already, nothing is wrong.
+   = docs: docs/diagnostics.md#sfr-e0135
+
+error[SFR-E0133]: the database `shop` takes a value of the type date for `$1`, and this one, of the type `string`, is sent as text: SQLSTATE 42883: operator does not exist: date >= text
+  --> examples/errors/stale-columns.sfr:22:76
+   |
+22 |     return db_query("shop", "select name from products where since >= $1", day)
+   |                                                                            ^^^
+   |
+   = expected type: date
+   = actual type: string
+   = suggested fix: Pass a value of the type `date`, or have the SQL convert it, `$1::date`.
+   = docs: docs/diagnostics.md#sfr-e0133
+
+error[SFR-E0133]: the database `shop` does not take this statement: SQLSTATE 42703: column "stok" does not exist
+  --> examples/errors/stale-columns.sfr:27:46
+   |
+27 |     return db_query_optional("shop", "select stok from products where name = $1", name)
+   |                                              ^^^^
+   |
+   = suggested fix: The database says: Perhaps you meant to reference the column "products.stock".
+   = docs: docs/diagnostics.md#sfr-e0133
+```
+
+It is a command of its own, and not a flag of `sarfar check`, because `check` speaks to nobody and gives the same answer everywhere, and this answer holds for one database as its tables are now. It takes the grants of `run`. `--allow-db-read` is enough for a program that writes too, since nothing is written; with `--allow-db-write` it does the same. Without the grant nothing is asked:
+
+```console
+$ sarfar db check examples/warehouse.sfr
+error[SFR-E0076]: the database `shop` is not granted, so nothing was checked
+  --> examples/warehouse.sfr:10:1
+   |
+10 | @allow(db_write: "shop")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: Check it with `--allow-db-read shop=postgres://USER@localhost/DATABASE`, with the user and the database of your server; `?password_file=FILE` or `?password_env=NAME` at the end says where a password is (docs/databases.md). To read is enough, also for a program that writes: no statement of it is executed.
+   = docs: docs/diagnostics.md#sfr-e0076
+```
+
+**What is checked**: every call of `db_query`, `db_query_one`, `db_query_optional`, and `db_execute` in the file and the files it imports, also in functions that nothing calls, in tests, and in generic functions. The type of a row and the types of the values are always known, because the checker takes no statement whose types depend on a type parameter.
+
+| Id | What the database said |
+| --- | --- |
+| `SFR-E0133` | It does not take the statement: a wrong name, a syntax error, or a value of the wrong type. The place is the word in the SQL, or the value. |
+| `SFR-E0134` | The rows do not fit: the number, names, and types of the columns by the rules of "Types" above, a query that returns no rows, or a `db_execute` that does. |
+| `SFR-E0135` | A warning: a column may be `NULL`, and the program reads it into something that is no `Option`. |
+| `SFR-E0136` | The statement changes a table, or locks rows of one, in a file that declares only `db_read`. |
+| `SFR-E0137` | The database could not be asked. This is no finding about the program. |
+
+All problems of a statement are told at once, up to 20: a value of the wrong type does not hide a wrong column. The fix names the field to write (`stock: int`), the cast (`status::text as status`), or what the server proposes. A name that SQL would read as something else is in quotes there, `"user"::text as "user"`, since `user` alone is the user of the session; and where the query computes the column or names it itself, the fix has `(…)` for what the query gives now, `(…)::numeric as total`.
+
+**Why `NULL` is a warning.** The catalogue says whether a table's column may hold `NULL`. It does not say whether this query can return such a row: a `where note is not null` leaves them out, and an outer join makes a `NULL` of a column that has none. So a warning can be wrong, and where there is none a `NULL` can still come: nothing is known of a value that the query computes, or of a column of a view. Money is read from two columns, and only one of them `NULL` is an `Err` also for an `Option[money]`: where the table allows that, the warning comes for both types, and the fix is two fields, `net_amount: Option[decimal]` and `net_currency: string`.
+
+**What a statement changes** is not guessed from its text. While PostgreSQL reads a statement it locks the tables, those to be changed in another mode than those to be read, and `pg_locks` shows it: through `with`, through a view that can be written to, and through a rule. What a function does that the statement calls is not known to anybody before it runs.
+
+**For a program that is written**: `--output json` has, for each statement, the columns with their types and `row`, a struct that takes the rows; `--structs` prints the structs. So write the query first, with any struct, and take the struct that comes back:
+
+```text
+$ sarfar db check examples/errors/stale-columns.sfr --structs --allow-db-read "$GRANT" 2>/dev/null
+// examples/errors/stale-columns.sfr:17:29: `db_query` in `empty_shelves`
+struct Shelf {
+    id: int,
+    stock: int,
+    note: Option[string]
+}
+
+database shop: 3 statements, none executed: 0 fit, 3 do not fit
+1 warning
+```
+
+A name of a column that no field can have, such as `?column?`, gives no struct: name the column with `as`. A column of a type SARFAR does not read is a `string` with a comment that says what to select. A plain `money` is proposed for `net_amount` and `net_currency`, and `money[EUR]` where the program's struct has it; where only one of the two may be `NULL` they stay two fields. It is a list of fields and no more: an `invariant` or a default of the struct in the program is not in it, so change the fields there and keep the rest.
+
+**Exit codes**: 0 when every statement was checked and fits, warnings or not; 1 when one does not fit, or the program does not check; 3 when one was not checked, whatever else was found, so that a server that is down never looks like a program that is right.
+
+**What is sent to the server**, for each statement: `BEGIN ... READ ONLY`, the statement in the messages `Parse` and `Describe`, which read it, questions of SARFAR's own to `pg_catalog`, and `ROLLBACK`. The message that would run it, `Execute`, is not sent for a statement of the program, nor is `Bind`, in which PostgreSQL would plan it and compute functions that are marked `immutable`. A function of the database is called in one case: PostgreSQL turns a literal into its type while it reads the statement, and where the type is an array or a row type with a domain in it, `'{1,2}'::code[]`, it holds the value against the `check` of the domain, with whatever function that `check` names. The same holds for every client that prepares such a statement. The function runs in the transaction that may only read, within `--db-seconds`; what it does outside of a transaction, such as a call to another server, is not undone. While a statement is read its tables are locked as a program that sends it would lock them, for as long as the exchange takes. That stops nobody who reads and writes; it can wait for somebody who changes the table, and then ends with `--db-seconds`. Were the check stopped in the middle, the server would end its session, and with it the locks, after the same time (`idle_in_transaction_session_timeout`). A standby answers as well as the server it follows.
+
+**What it does not find**: a right that the user lacks, which PostgreSQL asks for only when the statement runs; a value that is out of range, breaks a constraint, or has more digits than a `decimal` or its currency takes; how many rows there are; what PostgreSQL finds only when it plans a statement, such as an `on conflict (name)` for which the table has no unique constraint; and everything that changes between the check and the run. The run checks the columns again, always.
+
 ## Errors
 
 A call returns an `Err` for whatever happens at the server or on the way to it; only a limit of the run, or a mistake of the program (`SFR-E0127`), stops the program. The text says what it was:
@@ -220,7 +326,7 @@ test result: ok. 1 passed; 0 failed; 0 filtered out
 - **The rights of the user in the grant are the outer wall.** `READ ONLY` stops changes; it does not stop a query from reading every table the user may read, and a superuser's `select` reads files of the server. Make a role for the program with the rights it needs.
 - **A `select` can call functions**, and a function can do what its owner lets it, such as `pg_notify` or a call to another server through an extension. `READ ONLY` stops what PostgreSQL counts as a change of the database, which those two are not; before PostgreSQL 16, neither is a change of a large object (`lo_create`, `lo_put`).
 - **A program can write what it reads** into its output or a file it was granted. Name a column `secret[T]` in the struct where that must not happen ([secrets.md](secrets.md)).
-- **SQL is not checked against the database.** A table that does not exist is an `Err` when the statement runs. The checker has no connection, and the same program checks the same everywhere.
+- **`sarfar check` does not know the tables.** A table that does not exist is an `Err` when the statement runs. The checker has no connection, and the same program checks the same everywhere. `sarfar db check` asks the database (v0.91, above), and is right about it only until a table changes.
 
 ## For an AI model: the database card
 
@@ -259,8 +365,9 @@ This is the text a model writing SARFAR is given, in the style of the language c
 - An error of the server begins with its code: `starts_with(error, "SQLSTATE 23505")` is a duplicate key, `40001` a conflict with another transaction, where the caller may call again. Pass errors on with `?`; after one, the transaction only rolls back.
 - No transaction inside another. Only select, insert, update, delete, merge, values, table, and with: no `begin`, no `create table`.
 - Keep rules in functions that take their data as arguments, and test those: `sarfar test` needs no database for them.
+- Before the first run, and after every change of a statement or a table: `sarfar db check FILE --allow-db-read 'shop=...' --output json`. It runs nothing and lists every statement that does not fit the database, with a fix, and for each query the struct that takes its rows (`statements[].row`).
 ```
 
-## What v0.86 leaves out
+## What is left out
 
-TLS, and MD5 or plain-text passwords. Every database but PostgreSQL. Migrations and any other change of tables. Arrays as parameters and as columns, and `timestamp`, `uuid`, and `json` as types of their own. Savepoints. Reading a result row by row instead of whole. A pool of connections. A cancel request to a server that does not keep its own timeout. SQL checked against the tables it names. A fake database for tests, and a test that is rolled back at its end. A grant for `sarfar mcp`. A SQL text over several lines, since no text of the language has several.
+TLS, and MD5 or plain-text passwords. Every database but PostgreSQL. Migrations and any other change of tables. Arrays as parameters and as columns, and `timestamp`, `uuid`, and `json` as types of their own. Savepoints. Reading a result row by row instead of whole. A pool of connections. A cancel request to a server that does not keep its own timeout. A fake database for tests, and a test that is rolled back at its end. A grant for `sarfar mcp`. A SQL text over several lines, since no text of the language has several.

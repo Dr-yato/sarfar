@@ -79,6 +79,24 @@ Other known gaps fixed in v0.54:
 - Under `sarfar mcp`, capability paths and `SFR-E0076` fixes are relative to `root`. Relative grants and the program's own relative file paths start from `root` too, so a pasted fix grants the directory the program reads.
 - The language server completes inside a call that is not closed yet (`map(&points, Point.`), and reports no `SFR-E0013` for a library file without `main`.
 
+## Statements against the real database: `sarfar db check`
+
+An agent that writes a query guesses the names and types of columns, and `sarfar check` cannot say that it guessed wrong. Since v0.91 the database can, before the program runs once ([docs/databases.md](databases.md), "Checking the statements before the program runs"):
+
+```sh
+sarfar db check shop.sfr --allow-db-read 'shop=postgres://reader@localhost/shop?password_file=reader.pw' --output json
+```
+
+A loop that ends:
+
+1. Write the query and any struct for its rows, and run the command. No statement of the program is executed, so it is safe to repeat, also for `update` and `delete`.
+2. Exit code 1: go through `diagnostics`. Each has the place in the SQL or at the value, `expected_type`, `actual_type`, and a `suggested_fix`. For the rows of a query take `statements[].row`, a struct with a field for every column, and write it into the program whole. All problems of a statement are told at once.
+3. `SFR-E0135` is a warning about `NULL`. Declare the field as an `Option`, unless the query leaves such rows out.
+4. Exit code 3 is not about the program: the database could not be asked. Do not change the program; tell the person.
+5. Exit code 0: every statement fits. Then run the tests.
+
+The person gives the command its grant, as for `run`: the agent needs the name of a file with the password, never the password. A user that may connect and has `usage` of the schemas is enough, because PostgreSQL asks for the rights to a table when a statement runs. So a right that is missing is not found here. `sarfar mcp` has no tool for it, for the reason it grants no database: an address in a tool call would let an agent choose what this machine connects to.
+
 ## Editor support
 
 `sarfar lsp` is a language server, so any editor with an LSP client can use it; [docs/editors.md](editors.md) has the setup for Neovim, Helix, VS Code, and others. It publishes errors as you type, formats, and shows the type under the cursor (v0.21). Since v0.39 it also navigates, and since v0.43 it finds references and renames:
@@ -122,8 +140,8 @@ $ cat mcp-session.jsonl
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sarfar_run","arguments":{"source":"main {\n    echo(\"hi from mcp\")\n}\n"}}}
 $ sarfar mcp < mcp-session.jsonl
-sarfar mcp 0.90.0: serving the Model Context Protocol on stdin and stdout
-{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, `input` as its standard input, and no file access unless the call grants it; sarfar_call calls one of its `@entry` functions with the arguments as a JSON object and returns the result as JSON, and sarfar_entries lists those functions with their parameter types, JSON Schemas, and contracts; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.90.0"}}}
+sarfar mcp 0.91.0: serving the Model Context Protocol on stdin and stdout
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"Tools for SARFAR, a statically typed programming language (`.sfr` files). Pass the program text as `source`. sarfar_check parses, type-checks, and ownership-checks it; sarfar_run runs it with a step limit, `input` as its standard input, and no file access unless the call grants it; sarfar_call calls one of its `@entry` functions with the arguments as a JSON object and returns the result as JSON, and sarfar_entries lists those functions with their parameter types, JSON Schemas, and contracts; sarfar_test runs its `test` blocks; sarfar_fmt prints it in canonical form; sarfar_explain describes an SFR-E diagnostic id; sarfar_symbols lists its declarations with their signatures; sarfar_type_at, sarfar_definition, and sarfar_references take a 1-based `line` and `column` (columns count Unicode scalars) and give the type, the declaration, and the uses of what is there. Diagnostics are JSON with stable ids, spans, and suggested fixes. Imports are read only under `root`, a directory the call names.","protocolVersion":"2025-11-25","serverInfo":{"name":"sarfar","title":"SARFAR","version":"0.91.0"}}}
 {"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"diagnostics\":[],\"exit_code\":0,\"ok\":true,\"stdout\":\"hi from mcp\\n\"}","type":"text"}],"isError":false,"structuredContent":{"diagnostics":[],"exit_code":0,"ok":true,"stdout":"hi from mcp\n"}}}
 ```
 

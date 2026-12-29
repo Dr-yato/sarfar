@@ -192,6 +192,11 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
+/// Whether a field may have the name `name`.
+pub(crate) fn is_field_name(name: &str) -> bool {
+    check_name(name).is_ok()
+}
+
 /// True when the lexer does not read `word` as a name.
 fn is_keyword(word: &str) -> bool {
     !matches!(

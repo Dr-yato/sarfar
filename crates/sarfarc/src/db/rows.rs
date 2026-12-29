@@ -8,7 +8,9 @@
 //! query that does not fit its type changes nothing.
 
 use super::shown;
+use super::sql::quoted;
 use super::wire::{cells, Column};
+use crate::ast::{Builtin, Type};
 use crate::date::Date;
 use crate::decimal::Dec;
 use crate::json::{Codec, Shape, Tree};
@@ -39,6 +41,37 @@ impl Kind {
         }
     }
 
+    /// What a value of the type `ty` is sent as, itself or in an `Option`.
+    pub(crate) fn of(ty: &Type) -> Option<Kind> {
+        let ty = match ty.referent() {
+            Type::Enum(name, args) if name == "Option" => args.first()?,
+            other => other,
+        };
+        Some(match ty {
+            Type::Int => Kind::Int,
+            Type::Float => Kind::Float,
+            Type::Decimal => Kind::Decimal,
+            Type::Date => Kind::Date,
+            Type::String => Kind::Str,
+            Type::Bool => Kind::Bool,
+            _ => return None,
+        })
+    }
+
+    /// What a column of the type `id` is read as.
+    pub fn reading(id: u32) -> Option<Kind> {
+        [
+            Kind::Int,
+            Kind::Float,
+            Kind::Decimal,
+            Kind::Date,
+            Kind::Str,
+            Kind::Bool,
+        ]
+        .into_iter()
+        .find(|kind| kind.reads(id))
+    }
+
     /// Whether a column of the type `id` is read as this.
     fn reads(self, id: u32) -> bool {
         match self {
@@ -49,7 +82,7 @@ impl Kind {
     }
 
     /// The type of SARFAR.
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::Int => "int",
             Kind::Float => "float",
@@ -60,8 +93,16 @@ impl Kind {
         }
     }
 
+    /// The type a value of this is sent as.
+    pub fn sent_as(self) -> &'static str {
+        match self {
+            Kind::Float => "double precision",
+            kind => kind.cast(),
+        }
+    }
+
     /// The type to cast a column to.
-    fn cast(self) -> &'static str {
+    pub fn cast(self) -> &'static str {
         match self {
             Kind::Int => "bigint",
             Kind::Float => "float8",
@@ -73,9 +114,17 @@ impl Kind {
     }
 }
 
-/// The name of a type by its object id: those a program is likely to meet.
-fn type_name(id: u32) -> String {
-    let name = match id {
+/// The name of a type by its object id.
+pub(crate) fn type_name(id: u32) -> String {
+    match known(id) {
+        Some(name) => name.to_string(),
+        None => format!("a type of its own (number {id})"),
+    }
+}
+
+/// The types that have a name here: those a program is likely to meet.
+pub(crate) fn known(id: u32) -> Option<&'static str> {
+    Some(match id {
         16 => "boolean",
         17 => "bytea",
         20 => "bigint",
@@ -103,9 +152,8 @@ fn type_name(id: u32) -> String {
         1700 => "numeric",
         2950 => "uuid",
         3802 => "jsonb",
-        other => return format!("a type of its own (number {other})"),
-    };
-    name.to_string()
+        _ => return None,
+    })
 }
 
 /// How one part of a row is read.
@@ -140,7 +188,7 @@ pub struct Plan {
 }
 
 /// `shape` without its `Option` and `secret`, and whether it had them.
-fn unwrapped(codec: &Codec, mut shape: usize) -> (&Shape, bool, bool) {
+pub(crate) fn unwrapped(codec: &Codec, mut shape: usize) -> (&Shape, bool, bool) {
     let (mut optional, mut secret) = (false, false);
     loop {
         match &codec.shapes[shape] {
@@ -178,6 +226,123 @@ fn listed(names: impl Iterator<Item = String>) -> String {
     }
 }
 
+/// One way in which the columns of a query are not what its type reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// The whole of it, as the program's `Err` says it.
+    pub message: String,
+    pub what: Misfit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Misfit {
+    /// The type is no row of a database, which the checker refuses.
+    NoRow,
+    /// One value is wanted, and there is another number of columns.
+    NotOne,
+    /// This column is of a type that is not read as `kind`.
+    Type { column: usize, kind: Kind },
+    /// Two columns have this name.
+    Twice(String),
+    /// There is no column of this name, which the field reads as `kind`.
+    Missing {
+        column: String,
+        field: String,
+        kind: Kind,
+    },
+    /// This column has no field.
+    Extra(usize),
+}
+
+/// One column that a type reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    /// `None` for a type that is one value: its column has any name.
+    pub column: Option<String>,
+    /// The field, `None` for a type that is one value.
+    pub field: Option<String>,
+    pub kind: Kind,
+    /// The value is an `Option`, so its column may hold `NULL`.
+    pub optional: bool,
+    /// The column is one of the two of an amount of money.
+    pub money: bool,
+    /// The value is a `secret`.
+    pub secret: bool,
+    /// The type the program reads it into, without the `Option`:
+    /// `secret[string]`, `money[EUR]`.
+    pub ty: String,
+}
+
+/// `ty`, or a secret of it.
+pub(crate) fn hidden(ty: String, secret: bool) -> String {
+    match secret {
+        true => format!("secret[{ty}]"),
+        false => ty,
+    }
+}
+
+/// The columns the type `row` of `codec` reads, in the order of its fields.
+pub fn wanted(codec: &Codec, row: usize) -> Vec<Wanted> {
+    let Shape::Struct(record) = &codec.shapes[row] else {
+        let (shape, optional, secret) = unwrapped(codec, row);
+        let one = kind_of(shape).map(|kind| Wanted {
+            column: None,
+            field: None,
+            kind,
+            optional,
+            money: false,
+            secret,
+            ty: hidden(kind.name().to_string(), secret),
+        });
+        return one.into_iter().collect();
+    };
+    let mut out = Vec::new();
+    for field in &record.fields {
+        let (shape, optional, secret) = unwrapped(codec, field.shape);
+        let mut add = |column: String, kind: Kind, money| {
+            let ty = match shape {
+                Shape::Money(Some(code)) => format!("money[{code}]"),
+                Shape::Money(None) => "money".to_string(),
+                _ => kind.name().to_string(),
+            };
+            out.push(Wanted {
+                column: Some(column),
+                field: Some(field.name.clone()),
+                kind,
+                optional,
+                money,
+                secret,
+                ty: hidden(ty, secret),
+            })
+        };
+        if let Shape::Money(_) = shape {
+            add(format!("{}_amount", field.name), Kind::Decimal, true);
+            add(format!("{}_currency", field.name), Kind::Str, true);
+        } else if let Some(kind) = kind_of(shape) {
+            add(field.name.clone(), kind, false);
+        }
+    }
+    out
+}
+
+/// The shape of one row in the codec of a query's result.
+pub(crate) fn row_shape(codec: &Codec, which: Builtin) -> usize {
+    match (&codec.shapes[codec.root], which) {
+        (Shape::Array(row), Builtin::DbQuery) | (Shape::Option(row), Builtin::DbQueryOptional) => {
+            *row
+        }
+        _ => codec.root,
+    }
+}
+
+/// Why `db_execute` takes no statement that returns rows.
+pub(crate) const RETURNS_ROWS: &str = "the statement returns rows, and `db_execute` gives only their number: leave out `returning`, or read them with `db_query`";
+
+/// Why the query `name` takes no statement that returns none.
+pub(crate) fn returns_none(name: &str) -> String {
+    format!("the statement returns no rows for `{name}`: add `returning` and the columns, or run it with `db_execute`")
+}
+
 /// Find the column a kind is read from.
 fn column(
     columns: &[Column],
@@ -185,7 +350,8 @@ fn column(
     kind: Kind,
     place: &str,
     wanted: &str,
-) -> Result<Option<usize>, String> {
+    names: &Names,
+) -> Result<Option<usize>, Problem> {
     let mut found = columns
         .iter()
         .enumerate()
@@ -194,22 +360,35 @@ fn column(
         return Ok(None);
     };
     if found.next().is_some() {
-        return Err(format!(
-            "the query gives two columns the name `{name}`: name each once, with `as`"
-        ));
+        return Err(Problem {
+            message: format!(
+                "the query gives two columns the name `{name}`: name each once, with `as`"
+            ),
+            what: Misfit::Twice(name.to_string()),
+        });
     }
-    fits(column, kind, place, wanted)?;
+    fits(column, at, kind, place, wanted, names)?;
     Ok(Some(at))
 }
 
-fn fits(column: &Column, kind: Kind, place: &str, wanted: &str) -> Result<(), String> {
+/// The name of a type by its object id.
+type Names<'a> = dyn Fn(u32) -> String + 'a;
+
+fn fits(
+    column: &Column,
+    at: usize,
+    kind: Kind,
+    place: &str,
+    wanted: &str,
+    names: &Names,
+) -> Result<(), Problem> {
     if kind.reads(column.type_id) {
         return Ok(());
     }
     let name = shown(&column.name, 63);
-    Err(format!(
-        "the column `{name}` is of the type {}, and {place} is {wanted}, read from {}: change the type, or write `{name}::{}` in the query where the database can convert it",
-        type_name(column.type_id),
+    let message = format!(
+        "the column `{name}` is of the type {}, and {place} is {wanted}, read from {}: change the type, or write `{}::{}` in the query where the database can convert it",
+        names(column.type_id),
         match kind {
             Kind::Int => "smallint, integer, or bigint",
             Kind::Str => "text, character varying, or character",
@@ -220,24 +399,56 @@ fn fits(column: &Column, kind: Kind, place: &str, wanted: &str) -> Result<(), St
                 _ => "boolean",
             },
         },
+        quoted(&name),
         kind.cast(),
-    ))
+    );
+    Err(Problem {
+        message,
+        what: Misfit::Type { column: at, kind },
+    })
 }
 
 impl Plan {
     /// How rows of `columns` become the type `row` of `codec`.
     pub fn new(columns: &[Column], codec: &Codec, row: usize) -> Result<Plan, String> {
+        Plan::find(columns, codec, row, &type_name, 1).map_err(|problems| {
+            let first = problems.into_iter().next();
+            first.map_or_else(String::new, |problem| problem.message)
+        })
+    }
+
+    /// [`Plan::new`] with every problem there is, up to `most`, and types
+    /// named by `names`.
+    pub fn find(
+        columns: &[Column],
+        codec: &Codec,
+        row: usize,
+        names: &Names,
+        most: usize,
+    ) -> Result<Plan, Vec<Problem>> {
+        let no_row = |message: String| Problem {
+            message,
+            what: Misfit::NoRow,
+        };
         let Shape::Struct(record) = &codec.shapes[row] else {
             let (shape, optional, secret) = unwrapped(codec, row);
-            let kind = kind_of(shape).ok_or("a row is read into a struct or one plain value")?;
+            let kind = kind_of(shape).ok_or_else(|| {
+                vec![no_row(
+                    "a row is read into a struct or one plain value".into(),
+                )]
+            })?;
             let [column] = columns else {
-                return Err(format!(
-                    "the query gives {} columns, and the type is one {}: select one column, or declare a struct with a field for each",
-                    columns.len(),
-                    kind.name()
-                ));
+                return Err(vec![Problem {
+                    message: format!(
+                        "the query gives {} columns, and the type is one {}: select one column, or declare a struct with a field for each",
+                        columns.len(),
+                        kind.name()
+                    ),
+                    what: Misfit::NotOne,
+                }]);
             };
-            fits(column, kind, "the type", &format!("`{}`", kind.name()))?;
+            let wants = format!("`{}`", kind.name());
+            fits(column, 0, kind, "the type", &wants, names).map_err(|why| vec![why])?;
             return Ok(Plan {
                 columns: 1,
                 sources: vec![Source {
@@ -251,59 +462,88 @@ impl Plan {
         };
         let mut sources = Vec::with_capacity(record.fields.len());
         let mut wanted = Vec::new();
+        let mut problems = Vec::new();
         for field in &record.fields {
             let (shape, optional, secret) = unwrapped(codec, field.shape);
             let place = format!("the field `{}` of `{}`", field.name, record.display);
             let mut find = |name: String, kind: Kind, wants: &str| {
-                let at = column(columns, &name, kind, &place, wants)?;
-                let missing = || {
-                    let have = if columns.is_empty() {
-                        "no column".to_string()
-                    } else {
-                        listed(columns.iter().map(|c| shown(&c.name, 63)))
-                    };
-                    format!(
-                        "the query has no column `{name}` for {place}: it gives {have}. A column is named as its field is, with `as` where the table calls it something else"
-                    )
-                };
-                let at = at.ok_or_else(missing)?;
+                let at = column(columns, &name, kind, &place, wants, names).and_then(|at| {
+                    at.ok_or_else(|| {
+                        let have = if columns.is_empty() {
+                            "no column".to_string()
+                        } else {
+                            listed(columns.iter().map(|c| shown(&c.name, 63)))
+                        };
+                        Problem {
+                            message: format!(
+                                "the query has no column `{name}` for {place}: it gives {have}. A column is named as its field is, with `as` where the table calls it something else"
+                            ),
+                            what: Misfit::Missing {
+                                column: name.clone(),
+                                field: field.name.clone(),
+                                kind,
+                            },
+                        }
+                    })
+                });
                 wanted.push(name);
-                Ok::<usize, String>(at)
+                at.map_err(|why| problems.push(why)).ok()
             };
             let from = if let Shape::Money(code) = shape {
-                Cells::Money {
-                    amount: find(
-                        format!("{}_amount", field.name),
-                        Kind::Decimal,
-                        "`money`, whose amount",
-                    )?,
-                    currency: find(
-                        format!("{}_currency", field.name),
-                        Kind::Str,
-                        "`money`, whose currency",
-                    )?,
+                let amount = find(
+                    format!("{}_amount", field.name),
+                    Kind::Decimal,
+                    "`money`, whose amount",
+                );
+                let currency = find(
+                    format!("{}_currency", field.name),
+                    Kind::Str,
+                    "`money`, whose currency",
+                );
+                amount.zip(currency).map(|(amount, currency)| Cells::Money {
+                    amount,
+                    currency,
                     code: *code,
-                }
-            } else {
-                let kind = kind_of(shape)
-                    .ok_or_else(|| format!("{place} is of a type no column holds"))?;
+                })
+            } else if let Some(kind) = kind_of(shape) {
                 let wants = format!("`{}`", kind.name());
-                Cells::Column(find(field.name.clone(), kind, &wants)?, kind)
+                find(field.name.clone(), kind, &wants).map(|at| Cells::Column(at, kind))
+            } else {
+                problems.push(no_row(format!("{place} is of a type no column holds")));
+                None
             };
-            sources.push(Source {
-                name: field.name.clone(),
-                optional,
-                secret,
-                from,
+            if problems.len() >= most {
+                break;
+            }
+            if let Some(from) = from {
+                sources.push(Source {
+                    name: field.name.clone(),
+                    optional,
+                    secret,
+                    from,
+                });
+            }
+        }
+        for (at, extra) in columns.iter().enumerate() {
+            if problems.len() >= most {
+                break;
+            }
+            if wanted.contains(&extra.name) {
+                continue;
+            }
+            problems.push(Problem {
+                message: format!(
+                    "the query gives a column `{}`, and `{}` has no such field: it takes {}. Leave the column out of the query, or declare the field",
+                    shown(&extra.name, 63),
+                    record.display,
+                    listed(wanted.iter().cloned())
+                ),
+                what: Misfit::Extra(at),
             });
         }
-        if let Some(extra) = columns.iter().find(|c| !wanted.contains(&c.name)) {
-            return Err(format!(
-                "the query gives a column `{}`, and `{}` has no such field: it takes {}. Leave the column out of the query, or declare the field",
-                shown(&extra.name, 63),
-                record.display,
-                listed(wanted.iter().cloned())
-            ));
+        if !problems.is_empty() {
+            problems.truncate(most);
+            return Err(problems);
         }
         Ok(Plan {
             columns: columns.len(),
