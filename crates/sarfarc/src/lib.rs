@@ -533,6 +533,8 @@ struct ReadyCall {
     listed: Vec<Capability>,
     /// The options of the run, its grants narrowed to what is declared.
     granted: RunOptions,
+    /// What the entry can do (v0.94).
+    reach: Option<reach::Reach>,
 }
 
 /// Everything of a call that does not depend on its arguments but for
@@ -600,7 +602,7 @@ fn prepare_call(
             .any(|p| matches!(p.ty, ast::Type::RefMut(_)));
     let driver = callable.then(|| entry::driver(&func, numbers));
     let extra = driver.as_ref().map(|d| d.items.clone()).unwrap_or_default();
-    let compiled = compile_loaded(
+    let mut compiled = compile_loaded(
         path,
         source,
         Mode::Tests,
@@ -648,12 +650,6 @@ fn prepare_call(
             return Err(out);
         }
     };
-    // The call gets no more than what the entry was found to use (v0.94), so
-    // what is said of an entry holds also where the finding were wrong.
-    let granted = match compiled.reaches.get(function) {
-        Some(reach) => reach.narrow(granted),
-        None => granted,
-    };
     let returns_result = sig.returns_result;
     Ok(ReadyCall {
         function: function.to_string(),
@@ -668,6 +664,7 @@ fn prepare_call(
         json,
         listed,
         granted,
+        reach: compiled.reaches.remove(function),
     })
 }
 
@@ -696,6 +693,7 @@ impl ReadyCall {
             json,
             listed,
             granted,
+            reach,
         } = self;
         let function = function.as_str();
         let report = |status, diagnostics| call_report(function, status, diagnostics);
@@ -737,6 +735,12 @@ impl ReadyCall {
             }
             None => None,
         };
+        // The call gets no more than what the entry was found to use (v0.94),
+        // so what is said of an entry would hold also if that were wrong. The
+        // log says what was granted, as before.
+        if let Some(reach) = &reach {
+            run = reach.narrow(run);
+        }
         let exec = match run.enter_sandbox(path) {
             Ok(()) => interpreter::execute_entry(
                 path,

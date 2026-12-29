@@ -721,16 +721,12 @@ neither(n: int) -> int {
             let mode = format!("begin isolation level serializable {};", mode.unwrap());
             assert!(begin.starts_with(&mode), "{}: {begin}", entry.name);
         }
-        // The log of the call says what the call was given.
+        // The log says what the person granted, as it did before v0.94.
         let header = serde_json::to_value(&call.audit[0]).unwrap();
-        let given = &header["access"]["databases"];
-        match mode {
-            Some(mode) => {
-                let access = mode.trim_start_matches("read ").replace("only", "read");
-                assert_eq!(given[0]["access"], access, "{header}");
-            }
-            None => assert!(given.is_null(), "{header}"),
-        }
+        assert_eq!(
+            header["access"]["databases"][0]["access"], "write",
+            "{header}"
+        );
     }
 }
 
