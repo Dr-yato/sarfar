@@ -27,7 +27,8 @@
 //! audit log, has a list of its own since v0.84 ([`Fast::free`]), with paths
 //! that leave out the copies the others count (`super::reads`), and a copy of
 //! [`Vm::run_hot`] made without the counting. Its step total shows nowhere
-//! and is not kept.
+//! and is not kept. Runs that count have those paths too since v0.93, charged
+//! for each copy that they leave out ([`Fast::charged`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

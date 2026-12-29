@@ -2,11 +2,12 @@
 //!
 //! The ops copy a variable onto the stack before anything reads it: `len(xs)`,
 //! `contains(name, "x")`, `order.lines[i].price`, and `for line in &lines`
-//! each copy more than they look at. What such a copy costs is counted under
-//! a step limit, a memory limit, and in an audit log, so runs with one of
-//! them go on making it. A run without any (`Vm::metered` is false) uses a
-//! second list of fast paths ([`super::hot::Fast::free`]), which this module
-//! finds and runs:
+//! each copy more than they look at. A run that counts neither steps nor memory
+//! (`Vm::metered` is false) uses a second list of fast paths
+//! ([`super::hot::Fast::free`]), which this module finds and runs. Under a step
+//! limit, a memory limit, and in an audit log, what such a copy costs is
+//! counted: [`charged`] works that out for the same paths (v0.93).
+//! The paths are:
 //!
 //! - a built-in, a comparison, or an operator reads its arguments where they
 //!   are, when each is a literal, a variable, or a place inside one

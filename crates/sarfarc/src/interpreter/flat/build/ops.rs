@@ -631,8 +631,11 @@ impl<'a> Builder<'_, 'a> {
         let plain = match self.state.stack.last()? {
             Entry::Real => like.filter(|_| !lent),
             Entry::Copy(at) => {
-                let behind = self.behind.get(at).copied().or(like)?;
-                (!lent).then_some(behind)
+                let behind = self.behind.get(at).copied().or(like);
+                if behind.is_none() && !self.matched_in_place(var, self.ip) {
+                    return None;
+                }
+                behind.filter(|_| !lent)
             }
             Entry::Loan(_) => return None,
             entry => Builder::kind(*entry).filter(|_| !lent),

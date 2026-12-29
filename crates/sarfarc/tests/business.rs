@@ -796,6 +796,115 @@ main {
     at_each_step(src, 500..=640, 0x34f1cf3b53e2d548);
 }
 
+/// A `match` reads the variable where it is in a run without limits: what its
+/// arms bind is from before they write to it, or move it.
+#[test]
+fn matches_of_a_variable_that_its_arms_change() {
+    let src = r#"enum Rule {
+    Flat(amount: int, tags: [string]),
+    Named(code: string),
+    Nested(rule: [int], word: string),
+    Free
+}
+take(r: Rule) -> int {
+    match r {
+        Flat(amount, tags) { return amount + len(tags) }
+        Named(code) { return len(code) }
+        else { return 1 }
+    }
+}
+struct Box { r: Rule, n: int }
+by_value(x: Rule, n: int) -> string {
+    mut r := x
+    mut out := ""
+    for i in 0..6 {
+        match r {
+            Flat(amount, tags) {
+                r = Rule.Named(code: "n{amount}{tags}")
+                out = out + "{tags}{amount}"
+            }
+            Named(code) if n > 3 {
+                moved := clone(r)
+                r = Rule.Nested(rule: [i, n], word: code)
+                out = out + code + "{moved}"
+            }
+            Named(code) { r = Rule.Free
+                out = out + code }
+            Nested(rule, word) {
+                match r {
+                    Nested(rule: a, word: b) {
+                        r = Rule.Flat(amount: len(a), tags: [b, word])
+                        out = out + "{a}{b}{rule}{word}"
+                    }
+                    else { }
+                }
+            }
+            Free { r = Rule.Flat(amount: i, tags: ["z"]) }
+        }
+    }
+    return out
+}
+main {
+    mut all := 0
+    mut text := ""
+    mut boxes := [Box(r: Rule.Free, n: 1), Box(r: Rule.Named(code: "zz"), n: 5)]
+    for i in 0..120 {
+        r := if i % 3 == 0 { Rule.Flat(amount: i, tags: ["a", "b{i}"]) } else { Rule.Named(code: "c{i}") }
+        first := clone(r)
+        match r {
+            Flat(amount, tags) {
+                all = all + take(clone(r)) + len(tags) + amount
+                text = tags[1]
+            }
+            Named(code) {
+                k := r
+                all = all + take(k)
+                text = text + code
+            }
+            else { all = 0 }
+        }
+        mut b := clone(boxes[i % 2])
+        match b {
+            Box(r, n) if n > 3 { b.n = n + 1
+                boxes[1] = clone(b)
+                all = all + take(clone(r)) }
+            Box(r, n) { b.r = Rule.Named(code: "q{n}")
+                all = all + take(clone(r)) + take(clone(b.r)) }
+        }
+        if i % 7 == 0 { text = by_value(clone(first), i % 5) }
+        if i % 10 == 9 { echo("{all} {text} {b}") }
+    }
+}
+"#;
+    prints(src, "89 b9 Box(r: Rule.Named(code: \"zz\"), n: 10)\n237 b18c19 Box(r: Rule.Named(code: \"zz\"), n: 15)\n439 c28[\"z\"]1n1[\"z\"][\"z\"]4c29 Box(r: Rule.Named(code: \"zz\"), n: 20)\n774 b39 Box(r: Rule.Named(code: \"zz\"), n: 25)\n1102 c49Rule.Named(code: \"c49\")[0, 4]c49[0, 4]c49[\"c49\", \"c49\"]2n2[\"c49\", \"c49\"]Rule.Named(code: \"n2[\\\"c49\\\", \\\"c49\\\"]\")[3, 4]n2[\"c49\", \"c49\"][3, 4]n2[\"c49\", \"c49\"][\"n2[\\\"c49\\\", \\\"c49\\\"]\", \"n2[\\\"c49\\\", \\\"c49\\\"]\"]2 Box(r: Rule.Named(code: \"zz\"), n: 30)\n1484 b57c58c59 Box(r: Rule.Named(code: \"zz\"), n: 35)\n2059 b69 Box(r: Rule.Named(code: \"zz\"), n: 40)\n2567 b78c79 Box(r: Rule.Named(code: \"zz\"), n: 45)\n3129 b87c88c89 Box(r: Rule.Named(code: \"zz\"), n: 50)\n3944 b99 Box(r: Rule.Named(code: \"zz\"), n: 55)\n4639 b108c109 Box(r: Rule.Named(code: \"zz\"), n: 60)\n5388 c119Rule.Named(code: \"c119\")[0, 4]c119[0, 4]c119[\"c119\", \"c119\"]2n2[\"c119\", \"c119\"]Rule.Named(code: \"n2[\\\"c119\\\", \\\"c119\\\"]\")[3, 4]n2[\"c119\", \"c119\"][3, 4]n2[\"c119\", \"c119\"][\"n2[\\\"c119\\\", \\\"c119\\\"]\", \"n2[\\\"c119\\\", \\\"c119\\\"]\"]2 Box(r: Rule.Named(code: \"zz\"), n: 65)\n", (23756, 29726));
+    at_each_step(src, 8000..=8080, 0x569dae0e24f987c6);
+}
+
+#[test]
+fn keys_and_values_of_a_map_in_a_struct() {
+    let src = r#"struct Stock {
+    counts: Map[string, int],
+    name: string
+}
+sizes(stock: &Stock, n: int) -> int {
+    return len(stock.counts.keys()) + n + len(stock.counts.values())
+}
+main {
+    mut stock := Stock(counts: {"a": 1, "b": 2}, name: "x")
+    mut n := 0
+    for i in 0..60 {
+        n = n + len(stock.counts.keys()) + sizes(&stock, i)
+        if i % 9 == 0 {
+            stock.counts.insert("k{i}", i)
+        }
+    }
+    echo(n)
+}
+"#;
+    prints(src, "2802\n", (2034, 4098));
+    at_each_step(src, 900..=1000, 0xf406ee5c2dab8771);
+}
+
 #[test]
 fn an_invariant_after_many_turns() {
     let src = r#"struct Stock {
