@@ -7,6 +7,7 @@ pub(super) fn useful(ins: &Ins) -> bool {
     !matches!(
         ins,
         Leave
+            | LeaveFor(_)
             | Ops(_)
             | Read(_)
             | ReadPlain(..)
@@ -23,6 +24,7 @@ pub(super) fn useful(ins: &Ins) -> bool {
             | Bind(_)
             | Clear(_)
             | Jump(_)
+            | BackTop(_)
     )
 }
 
@@ -68,12 +70,25 @@ pub(super) fn plain(ins: &Ins) -> bool {
             | Over(_)
             | Turn(..)
             | TurnOther(..)
+            | TurnLent(..)
             | NextTurn(_)
             | Step(..)
             | EndLoop
             | ReturnTop(_)
             | Room(_)
             | Lendable(_)
+            | CallFramed(_)
+            | Back(..)
+            | BackTop(_)
+            | Part(..)
+            | PartAt(..)
+            | PartWhole(..)
+            | SetPart(..)
+            | SetPartAt(..)
+            | IfNotVariant(..)
+            | IfNotVariantWhole(..)
+            | Make(_)
+            | Try
     )
 }
 
@@ -144,6 +159,8 @@ pub(super) fn target(ins: &mut Ins) -> Option<&mut u32> {
         | IfEq(_, _, to)
         | IfNe(_, _, to)
         | IfDec(_, _, _, to)
+        | IfNotVariant(_, _, to)
+        | IfNotVariantWhole(_, _, to)
         | IfMoney(_, _, _, to)
         | IfLtInt(_, _, to)
         | IfLeInt(_, _, to)
@@ -307,6 +324,9 @@ pub(super) fn result_of(ins: &mut Ins) -> Option<&mut Reg> {
         | InsertItem(to, _, _)
         | GetOrText(_, to, _, _, _)
         | Len(to, _)
+        | Part(_, to, _, _)
+        | PartAt(_, to, _, _, _)
+        | PartWhole(_, to, _, _)
         | Element(_, to, _, _) => Some(to),
         _ => None,
     }

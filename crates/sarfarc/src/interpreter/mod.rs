@@ -605,6 +605,7 @@ impl Prepared {
                 loops: Loops::default(),
                 call_span: None,
                 kind: None,
+                again: 0,
             }],
             scopes: Vec::new(),
             slots: Vec::new(),
@@ -663,6 +664,7 @@ impl Prepared {
                 loops: Loops::default(),
                 call_span: None,
                 kind: None,
+                again: 0,
             }];
             // A step limit is for `main` or the test (v0.40). Constants
             // cannot loop or call, so computing them always ends, and it
@@ -759,6 +761,9 @@ struct Frame {
     /// the `return`, the struct literal, or the assignment.
     call_span: Option<Span>,
     kind: Option<Box<FrameKind>>,
+    /// Where the region that left this frame for one op goes on after it, as
+    /// one more than its position in `Flat::doors` (v0.93); 0 for none.
+    again: u32,
 }
 
 type Rt<T> = Result<T, Box<Diagnostic>>;
@@ -1863,6 +1868,7 @@ impl<'a> Vm<'a> {
             loops: Loops::at(self.loops.len()),
             call_span: Some(span),
             kind: None,
+            again: 0,
         });
         self.push_scope();
         for (param, value) in func.params.iter().zip(args) {
@@ -1945,6 +1951,7 @@ impl<'a> Vm<'a> {
                 loops: Loops::at(self.loops.len()),
                 call_span: Some(span),
                 kind: Some(Box::new(FrameKind::Ensures(wrap))),
+                again: 0,
             });
             self.push_scope();
             for (param, value) in funcs[checker].params.iter().zip(bound) {
@@ -2032,6 +2039,7 @@ impl<'a> Vm<'a> {
             loops: Loops::at(self.loops.len()),
             call_span: Some(span),
             kind: Some(Box::new(kind)),
+            again: 0,
         });
         self.push_scope();
         Ok(())

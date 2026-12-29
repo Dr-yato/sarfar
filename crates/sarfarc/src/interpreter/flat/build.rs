@@ -12,6 +12,7 @@ mod amounts;
 mod calls;
 mod effects;
 mod ops;
+mod parts;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::{size_of, size_of_val};
@@ -23,10 +24,11 @@ use super::super::slots::Var;
 use super::super::value::Value;
 use super::super::{CompiledFn, Vm};
 use super::{
-    kinds_of, Captured, Cost, Crossing, Entry, Flat, Group, Head, Ins, Kind, Local, Needs, Operand,
-    Point, Reg, Shown, State, Test, Turns, Unit, NESTED, NONE, WINDOW,
+    kinds_of, Captured, Cost, Crossing, Door, Entry, Flat, Group, Head, Ins, Kind, Local, Needs,
+    Operand, Point, Reg, Shown, State, Test, Turns, Unit, NESTED, NONE, WINDOW,
 };
 use crate::ast::{BinOp, Builtin};
+use crate::span::Span;
 use amounts::wanted_currency;
 use effects::{each_reg, effect, opposite, plain, result_of, target, turned, useful};
 
@@ -38,6 +40,9 @@ const LARGEST: usize = 4000;
 /// How many leaves may be compiled at once, each for a call in the one before:
 /// each takes some of this thread's stack.
 const DEEPEST: usize = 64;
+
+/// The unit of a door, until its unit is made.
+const NO_UNIT: u32 = u32::MAX;
 
 /// Compile the region whose head is `head`, where the running frame is.
 /// `None` when it is not one that can be.
@@ -89,9 +94,17 @@ pub(super) fn region(vm: &Vm, flat: &mut Flat, head: Head) -> Option<u32> {
             *state.loops.last_mut()? = Turns::Range(reg, *var);
         }
     }
+    if let (Some(Op::RepeatNext { body, .. }), Some(Loop::Repeat { .. })) =
+        (func.code.get(until - 1), loops.last())
+    {
+        if *body == from {
+            *state.loops.last_mut()? = Turns::Repeat(builder.loop_reg(loops.len() - 1)?);
+        }
+    }
     builder.look(&state)?;
     let closures = builder.closures.clone();
     let first = builder.flat.code.len();
+    let doors = builder.flat.doors.len();
     let entry = state.clone();
     let made = builder.build(state);
     // The leaves are all made now, too.
@@ -130,43 +143,56 @@ pub(super) fn region(vm: &Vm, flat: &mut Flat, head: Head) -> Option<u32> {
         return None;
     }
     let plain = code[made.start as usize..].iter().all(plain);
-    units.push(Unit {
+    let unit = units.len() as u32;
+    for door in &mut flat.doors[doors..] {
+        if door.unit == NO_UNIT {
+            door.unit = unit;
+        }
+    }
+    let door = flat.doors.len() as u32;
+    flat.doors.push(Door {
+        unit,
+        ip: head.ip,
+        start: made.start,
+        bytes: vm.state_bytes(&entry),
+        state: entry,
+    });
+    flat.units.push(Unit {
         plain,
-        entry_bytes: vm.state_bytes(&entry),
-        entry,
+        door,
         closures,
         ..made
     });
-    Some(units.len() as u32 - 1)
+    Some(unit)
 }
 
-/// The leaf of the function at `func` for arguments of these kinds, and the
-/// kind it returns.
-fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kind)> {
+/// The leaf of the function at `func` for arguments of these kinds, where one
+/// that is not plain has none. One that can have all it needs in registers has
+/// no frame.
+fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Option<Kind>]) -> Option<u32> {
     let key = (func, kinds.to_vec());
     if let Some(found) = flat.leaves.get(&key) {
-        let unit = (*found)?;
-        // One that is being compiled is known by its declared type.
-        let gives = flat.units[unit as usize].gives?;
-        return Some((unit, gives));
+        return *found;
     }
     if flat.making >= DEEPEST {
         return None;
     }
     let compiled = vm.funcs.get(func as usize)?;
+    let facts = Facts::of(vm, flat, func)?;
     let id = flat.units.len() as u32;
     let mut state = State {
         scopes: vec![(0, kinds.len() as u32)],
         ..State::default()
     };
+    // One that is lent has a place, where loans find it.
+    let lent = |var: &Var| facts.lent.contains(&(var.at, var.name));
     for (reg, (var, kind)) in compiled.params.iter().zip(kinds).enumerate() {
         state.locals.push(Local {
             name: var.name,
             mutable: false,
-            plain: Some(*kind),
+            plain: kind.filter(|kind| *kind != Kind::Nothing && !lent(var)),
             reg: u8::try_from(reg).ok()?,
-            // The caller does not say.
-            currency: None,
+            currency: facts.currency_of(var.at, var.name),
         });
     }
     let needs = Needs {
@@ -175,11 +201,18 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
         scopes: 1,
         stack: 0,
     };
+    let params = state
+        .locals
+        .iter()
+        .map(|local| (local.plain, local.currency))
+        .collect();
     // Until it is made, and if it cannot be, it leaves at its first op.
     flat.units.push(Unit {
         start: flat.code.len() as u32,
         gives: compiled.gives,
         needs,
+        func,
+        params,
         ..Unit::default()
     });
     flat.code.push(Ins::Leave);
@@ -194,31 +227,86 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Kind]) -> Option<(u32, Kin
     });
     flat.leaves.insert(key.clone(), Some(id));
     flat.making += 1;
-    let made = (compiled.simple_params
+    let simple = compiled.simple_params
         && compiled.params.len() == kinds.len()
         && compiled.ensures.is_none()
-        && compiled.code.len() <= LARGEST)
-        .then(|| {
-            let mut builder = Builder::new(vm, flat, func, (0, compiled.code.len()), true)?;
-            builder.gives = compiled.gives;
-            let lent = |var: &Var| builder.facts.lent.contains(&(var.at, var.name));
-            if compiled.params.iter().any(lent) {
-                return None;
-            }
-            let unit = builder.build(state)?;
-            // It has no frame, so nothing but registers of its own.
-            let code = &flat.code[unit.start as usize..unit.end as usize];
-            code.iter().all(plain).then_some(unit)
-        })
-        .flatten();
+        && compiled.code.len() <= LARGEST;
+    let all = state.locals.iter().all(|local| local.plain.is_some());
+    let mut made = None;
+    if simple && all {
+        made = one_leaf(vm, flat, func, &state, None);
+    }
+    if made.is_none() && simple && framed(compiled) {
+        flat.units[id as usize].framed = true;
+        made = one_leaf(vm, flat, func, &state, Some(id));
+    }
     flat.making -= 1;
-    let Some((unit, gives)) = made.and_then(|unit| Some((unit.gives?, unit)).map(|(g, u)| (u, g)))
-    else {
+    let Some(unit) = made else {
         flat.leaves.insert(key, None);
         return None;
     };
-    flat.units[id as usize] = unit;
-    Some((id, gives))
+    let known = &mut flat.units[id as usize];
+    *known = Unit {
+        params: std::mem::take(&mut known.params),
+        framed: known.framed,
+        func,
+        ..unit
+    };
+    Some(id)
+}
+
+/// The code of a leaf: one with registers only, or one with a frame, which is
+/// the unit `framed`.
+fn one_leaf(
+    vm: &Vm,
+    flat: &mut Flat,
+    func: u32,
+    state: &State,
+    framed: Option<u32>,
+) -> Option<Unit> {
+    let compiled = &vm.funcs[func as usize];
+    let doors = flat.doors.len();
+    let mut builder = Builder::new(vm, flat, func, (0, compiled.code.len()), framed.is_none())?;
+    builder.framed = framed.is_some();
+    builder.gives = compiled.gives;
+    let unit = builder.build(state.clone())?;
+    match framed {
+        Some(id) => {
+            for door in &mut flat.doors[doors..] {
+                // Those of leaves made for its calls are theirs already.
+                if door.unit == NO_UNIT {
+                    door.unit = id;
+                }
+            }
+            // One that nothing is gained in is called by the ops.
+            let code = &flat.code[unit.start as usize..unit.end as usize];
+            code.iter().any(useful).then_some(unit)
+        }
+        None => {
+            let code = &flat.code[unit.start as usize..unit.end as usize];
+            let fits = code.iter().all(plain) && unit.gives.is_some();
+            fits.then_some(unit)
+        }
+    }
+}
+
+/// Whether a function may be called with a frame from code in registers. The
+/// loops of one that calls what it was given are compiled for each function
+/// that they are given (`Builder::look`), and those of the prelude for each
+/// kind of element.
+fn framed(compiled: &CompiledFn) -> bool {
+    let prelude = |span: &Span| crate::prelude::in_prelude(span.start.line);
+    let mut returns = compiled.code.iter().filter_map(|op| match op {
+        Op::Return { span } => Some(span),
+        _ => None,
+    });
+    let generic = returns.next().is_some_and(prelude);
+    !compiled.code.iter().enumerate().any(|(ip, op)| match op {
+        Op::CallValue { .. } => true,
+        Op::For { .. } | Op::ForRange { .. } | Op::Repeat { .. } => generic,
+        Op::Jump(to) => generic && *to <= ip,
+        _ => false,
+    })
 }
 
 /// What the ops of a function say of all of it. It is looked for once: a
@@ -227,6 +315,8 @@ pub(super) struct Facts {
     kinds: HashMap<u32, Kind>,
     /// Variables that are lent somewhere, by position and name.
     lent: HashSet<(u32, u32)>,
+    /// Variables whose value is moved out of them somewhere.
+    taken: HashSet<(u32, u32)>,
     /// The currency that the type of a variable names, by its place in the
     /// table, where the ops look for it (v0.93).
     currencies: HashMap<(u32, u32), Option<u8>>,
@@ -256,6 +346,7 @@ impl Facts {
 
     fn find(compiled: &CompiledFn) -> Facts {
         let mut lent = HashSet::new();
+        let mut taken = HashSet::new();
         let mut targets = HashSet::new();
         let mut ends = HashMap::new();
         let (mut top, mut max_loops) = (compiled.params.len(), 0);
@@ -269,6 +360,12 @@ impl Facts {
                 if *to <= ip {
                     ends.insert(*to, ip + 1);
                 }
+            }
+            if let Op::Load {
+                var, take: true, ..
+            } = op
+            {
+                taken.insert((var.at, var.name));
             }
             match op {
                 Op::Borrow { var, .. } | Op::Snapshot { var, .. } => {
@@ -329,6 +426,7 @@ impl Facts {
         Facts {
             kinds: kinds_of(compiled),
             lent,
+            taken,
             currencies,
             targets,
             ends,
@@ -358,12 +456,15 @@ struct Leaving {
 }
 
 /// A jump on the way to another, at the end of the code: what it puts in a
-/// register, and the steps of the ops passed over.
+/// register, the variables that go, and the steps of the ops passed over.
 struct Way {
     label: u32,
+    clears: Option<Reg>,
     makes: Option<(Reg, i32)>,
     to: u32,
     steps: u16,
+    /// What was where before.
+    state: State,
 }
 
 struct Builder<'b, 'a> {
@@ -373,7 +474,9 @@ struct Builder<'b, 'a> {
     hot: &'a [Hot],
     facts: Rc<Facts>,
     range: (usize, usize),
+    /// Whether it is a leaf without a frame, or one that has one.
     leaf: bool,
+    framed: bool,
     /// Whether the run counts steps or memory: then only what it costs is
     /// known here is compiled, and the paths for counted runs are used.
     counts: bool,
@@ -415,6 +518,8 @@ struct Builder<'b, 'a> {
     ways: Vec<Way>,
     /// The groups that this code runs.
     groups: Vec<u32>,
+    /// Where it is entered again: the label, the op, and with what.
+    doors: Vec<(u32, u32, State)>,
     nested: usize,
     /// The most that the ops need where no instruction has a point: scopes
     /// and operands that come and go within one.
@@ -422,6 +527,9 @@ struct Builder<'b, 'a> {
     /// The body of a loop after its variables were bound: a label and, for a
     /// loop over an array, what binds them.
     turns: HashMap<usize, (u32, Option<Bound>)>,
+    /// The variables of loops over arrays that are not plain, by position and
+    /// name.
+    turning: HashSet<(Reg, u32)>,
     /// Where the registers for loops, and for operands, begin.
     loop_regs: usize,
     max_loops: usize,
@@ -443,6 +551,7 @@ struct Mark {
     leaves: usize,
     ways: usize,
     groups: usize,
+    doors: usize,
     state: State,
 }
 
@@ -483,6 +592,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             facts,
             range,
             leaf,
+            framed: false,
             func,
             gives: None,
             closures: Vec::new(),
@@ -504,9 +614,11 @@ impl<'b, 'a> Builder<'b, 'a> {
             leaves: Vec::new(),
             ways: Vec::new(),
             groups: Vec::new(),
+            doors: Vec::new(),
             nested: 0,
             most: Needs::default(),
             turns: HashMap::new(),
+            turning: HashSet::new(),
             loop_regs: top,
             max_loops,
             first_free,
@@ -600,6 +712,10 @@ impl<'b, 'a> Builder<'b, 'a> {
             self.place(way.label);
             self.start(self.range.0);
             self.pending = way.steps;
+            if let Some(from) = way.clears {
+                self.state = way.state;
+                self.emit(Ins::Clear(from));
+            }
             if let Some((reg, value)) = way.makes {
                 self.emit(Ins::Int(reg, value));
             }
@@ -628,8 +744,26 @@ impl<'b, 'a> Builder<'b, 'a> {
             if let Some(to) = target(&mut ins) {
                 *to = place(*to)?;
             }
+            match &mut ins {
+                Ins::LeaveFor(door) => *door += self.flat.doors.len() as u32,
+                Ins::CallFramed(id) => {
+                    self.flat.entering[*id as usize].door += self.flat.doors.len() as u32;
+                }
+                _ => {}
+            }
             placed.push(ins);
         }
+        let mut doors = Vec::with_capacity(self.doors.len());
+        for (label, ip, state) in std::mem::take(&mut self.doors) {
+            doors.push(Door {
+                unit: NO_UNIT,
+                ip,
+                start: start + self.labels[label as usize]?,
+                bytes: self.vm.state_bytes(&state),
+                state,
+            });
+        }
+        self.flat.doors.append(&mut doors);
         for &group in &self.groups {
             for (_, to) in &mut self.flat.groups[group as usize].jumps {
                 *to = place(*to)?;
@@ -688,7 +822,12 @@ impl<'b, 'a> Builder<'b, 'a> {
         loop {
             if ip != start && (self.facts.targets.contains(&ip) || ip >= self.range.1) {
                 self.settle(self.state.stack.len())?;
-                let state = self.state.clone();
+                let mut state = self.state.clone();
+                if let Some(from) = self.before_exit(ip, &mut state) {
+                    self.start(ip);
+                    self.emit(Ins::Clear(from));
+                }
+                self.state = state.clone();
                 let label = self.goto(ip, state);
                 let follows = self.todo.first() == Some(&ip)
                     && self
@@ -776,9 +915,65 @@ impl<'b, 'a> Builder<'b, 'a> {
                 return None;
             }
             self.start(ip);
+            if let Some(next) = self.leave_for(ip) {
+                ip = next;
+                continue;
+            }
+            self.start(ip);
             self.emit(Ins::Leave);
             return Some(());
         }
+    }
+
+    /// Leave for the op at `ip` alone: what follows is entered again after it,
+    /// with its result. `None` when that is not known to be its end.
+    fn leave_for(&mut self, ip: usize) -> Option<usize> {
+        let op = self.code.get(ip)?;
+        if self.leaf || ip + 1 >= self.range.1 {
+            return None;
+        }
+        let (pops, pushes) = match op {
+            // Its result is there once it returned.
+            Op::Call { argc, .. } => (*argc, 1),
+            Op::CallValue { argc, .. } => (argc + 1, 1),
+            Op::CallDyn { argc, .. } => (*argc, 1),
+            Op::MakeSet(count) => (*count, 1),
+            Op::MakeMap(count) => (2 * count, 1),
+            Op::MakeClosure { count, .. } => (*count, 1),
+            Op::Index { .. } | Op::MakeRange { .. } => (2, 1),
+            Op::FuncRef { .. } => (0, 1),
+            Op::Untuple { count, .. } => (1, *count),
+            Op::Unfields { names, .. } => (1, names.len()),
+            Op::Echo { .. } => (1, 0),
+            Op::JumpIfFalse { .. } | Op::JumpIfTrue { .. } => return None,
+            op => effect(op)?,
+        };
+        let left = self.state.stack.len().checked_sub(pops)?;
+        self.spend(2)?;
+        self.firm(left)?;
+        self.emit(Ins::LeaveFor(self.doors.len() as u32));
+        self.state.stack.truncate(left);
+        for _ in 0..pushes {
+            let kind = self.facts.kinds.get(&(ip as u32)).copied();
+            let temp = self.temp(self.state.stack.len())?;
+            self.push(match kind.filter(|kind| *kind != Kind::Nothing) {
+                Some(kind) => Entry::Reg(kind, temp),
+                None => Entry::Real,
+            });
+        }
+        self.door(ip + 1);
+        Some(ip + 1)
+    }
+
+    /// The code is entered here, too, at the op at `ip`, with everything as it
+    /// is now.
+    fn door(&mut self, ip: usize) -> u32 {
+        self.coins.clear();
+        let label = self.label();
+        self.place(label);
+        self.doors.push((label, ip as u32, self.state.clone()));
+        self.point = None;
+        self.doors.len() as u32 - 1
     }
 
     /// Take what `count` instructions need out of [`Flat::room`]: a point of
@@ -855,6 +1050,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             leaves: self.leaves.len(),
             ways: self.ways.len(),
             groups: self.groups.len(),
+            doors: self.doors.len(),
             state: self.state.clone(),
         }
     }
@@ -871,6 +1067,7 @@ impl<'b, 'a> Builder<'b, 'a> {
         self.ways.truncate(mark.ways);
         // They may jump to one of those labels, which has no place now.
         self.groups.truncate(mark.groups);
+        self.doors.truncate(mark.doors);
         self.state = mark.state;
         self.point = None;
         self.coins.clear();
@@ -904,7 +1101,23 @@ impl<'b, 'a> Builder<'b, 'a> {
 
     /// The label of the op at `ip`, reached with `state`, whose operands are
     /// settled.
-    fn goto(&mut self, ip: usize, state: State) -> u32 {
+    fn goto(&mut self, ip: usize, mut state: State) -> u32 {
+        if matches!(self.code.get(ip), Some(Op::Exit)) {
+            let before = state.clone();
+            if let Some(from) = self.before_exit(ip, &mut state) {
+                let to = self.goto(ip, state);
+                let label = self.label();
+                self.ways.push(Way {
+                    label,
+                    clears: Some(from),
+                    makes: None,
+                    to,
+                    steps: 0,
+                    state: before,
+                });
+                return label;
+            }
+        }
         let inside = (self.range.0..self.range.1).contains(&ip);
         if inside {
             match self.blocks.get(&ip) {
@@ -1117,6 +1330,16 @@ impl<'b, 'a> Builder<'b, 'a> {
         Some(())
     }
 
+    /// Before code that may change any variable runs: none of the first `count`
+    /// operands is a copy that is not made yet, or reads a variable's register.
+    /// `None` when one of them would be, and has to be made where it was.
+    fn firm(&mut self, count: usize) -> Option<()> {
+        self.settle(count)?;
+        self.point = None;
+        let copy = |entry: &Entry| matches!(entry, Entry::Copy(_));
+        (!self.state.stack[..count].iter().any(copy)).then_some(())
+    }
+
     /// Before the variable `at` changes: whatever still reads its register.
     fn release(&mut self, at: u8) -> Option<()> {
         for position in 0..self.state.stack.len() {
@@ -1211,6 +1434,38 @@ impl<'b, 'a> Builder<'b, 'a> {
         }
     }
 
+    /// An `Exit` that several ways lead to, as after the patterns and the guard
+    /// of an arm: it drops the variables of its scope, and one way has bound
+    /// more of them than another. They go before it, so that all ways meet it
+    /// alike. The answer is the first of them, when one is not in a register.
+    fn before_exit(&self, ip: usize, state: &mut State) -> Option<Reg> {
+        let Some(Op::Exit) = self.code.get(ip) else {
+            return None;
+        };
+        let scope = state.scopes.last_mut()?;
+        let start = scope.0;
+        let read = |entry: &Entry| matches!(entry, Entry::Copy(at) | Entry::Loan(at) if u32::from(*at) >= start);
+        if scope.1 == 0 || state.stack.iter().any(read) {
+            return None;
+        }
+        scope.1 = 0;
+        let from = self.held_from(&state.locals, start as usize);
+        state.locals.truncate(start as usize);
+        from
+    }
+
+    /// The first of the variables from `start` on that is not in a register and
+    /// must be dropped when they go. The variable of a loop over an array stays
+    /// where it is until the next turn, which may use its loan again
+    /// ([`Ins::TurnOther`]), or something else, takes its place.
+    fn held_from(&self, locals: &[Local], start: usize) -> Option<Reg> {
+        let held = |(at, local): &(usize, &Local)| {
+            local.plain.is_none() && !self.turning.contains(&(*at as Reg, local.name))
+        };
+        let (at, _) = locals.iter().enumerate().skip(start).find(held)?;
+        Some(at as Reg)
+    }
+
     /// Jump to the op at `ip` when `entry` is `when`, with the operands that
     /// are left. `keep`: with that value on top of them besides. `steps`: of
     /// ops passed over on the way.
@@ -1220,6 +1475,12 @@ impl<'b, 'a> Builder<'b, 'a> {
         when: bool,
         (ip, keep, steps): (usize, Option<bool>, u16),
     ) -> Option<()> {
+        let label = self.way(ip, keep, steps)?;
+        self.jump_if(entry, when, label)
+    }
+
+    /// The label for a jump to the op at `ip` ([`Builder::branch`]).
+    fn way(&mut self, ip: usize, keep: Option<bool>, steps: u16) -> Option<u32> {
         self.settle(self.state.stack.len())?;
         let mut state = self.state.clone();
         let mut makes = None;
@@ -1229,9 +1490,11 @@ impl<'b, 'a> Builder<'b, 'a> {
             makes = Some((temp, i32::from(value)));
         }
         let to = self.goto(ip, state);
-        let label = if makes.is_some() || steps > 0 && self.counts {
+        Some(if makes.is_some() || steps > 0 && self.counts {
             let label = self.label();
             self.ways.push(Way {
+                state: self.state.clone(),
+                clears: None,
                 label,
                 makes,
                 to,
@@ -1240,8 +1503,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             label
         } else {
             to
-        };
-        self.jump_if(entry, when, label)
+        })
     }
 
     fn jump_if(&mut self, entry: Entry, when: bool, label: u32) -> Option<()> {

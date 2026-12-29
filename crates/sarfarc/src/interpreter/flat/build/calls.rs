@@ -2,6 +2,7 @@
 //! a region runs as they are.
 
 use super::super::super::hot::Hot;
+use super::super::{Arg, Entering, Source};
 use super::*;
 
 impl<'a> Builder<'_, 'a> {
@@ -9,20 +10,43 @@ impl<'a> Builder<'_, 'a> {
     /// first registers, after what the closure captured.
     pub(super) fn call(&mut self, func: u32, argc: usize, closure: Option<Captured>) -> Option<()> {
         let from = self.state.stack.len().checked_sub(argc)?;
-        let mut kinds = closure
-            .as_ref()
-            .map_or(Vec::new(), |closure| closure.kinds.clone());
+        let mut kinds: Vec<Option<Kind>> = closure.as_ref().map_or(Vec::new(), |closure| {
+            closure.kinds.iter().copied().map(Some).collect()
+        });
         for i in (0..argc).rev() {
-            kinds.push(self.known(i)?);
+            kinds.push(self.known(i));
         }
-        let (unit, gives) = leaf(self.vm, self.flat, func, &kinds)?;
+        let captured = kinds.len() - argc;
+        let unit = leaf(self.vm, self.flat, func, &kinds)?;
+        // Each amount in the currency that the type of its parameter names.
+        for i in 0..argc {
+            let (_, wanted) = self.flat.units[unit as usize].params[captured + i];
+            let (Some(wanted), Some(Kind::Money)) = (wanted, kinds[captured + i]) else {
+                continue;
+            };
+            let entry = self.state.stack[from + i];
+            match self.currency(entry) {
+                Some(known) if known == wanted => {}
+                None if matches!(entry, Entry::Reg(..)) => {
+                    let Entry::Reg(_, reg) = entry else {
+                        return None;
+                    };
+                    self.emit(Ins::Currency(reg, wanted));
+                    self.coins.insert(reg, wanted);
+                }
+                _ => return None,
+            }
+        }
+        if self.flat.units[unit as usize].framed {
+            return self.call_framed(unit, argc, closure);
+        }
+        let gives = self.flat.units[unit as usize].gives?;
         self.hold();
         if self.inline(unit, gives, argc, closure.as_ref()).is_some() {
             return Some(());
         }
         let taken = argc + usize::from(closure.is_some());
         let result = self.temp(from + argc - taken)?;
-        let captured = kinds.len() - argc;
         // In place when each argument is above what was captured; else above
         // all of them.
         let in_place = (0..argc).all(|i| {
@@ -74,6 +98,129 @@ impl<'a> Builder<'_, 'a> {
         } else {
             Entry::Reg(gives, result)
         });
+        Some(())
+    }
+
+    /// Call a leaf that has a frame: what is plain goes to its registers, and
+    /// what is not to the places of its variables.
+    fn call_framed(&mut self, unit: u32, argc: usize, closure: Option<Captured>) -> Option<()> {
+        if self.leaf {
+            return None;
+        }
+        let first = self.out.len();
+        let from = self.state.stack.len().checked_sub(argc)?;
+        let taken = argc + usize::from(closure.is_some());
+        let captured = closure.as_ref().map_or(0, |closure| closure.kinds.len());
+        let params: Vec<_> = self.flat.units[unit as usize].params.clone();
+        // It may change what it is lent.
+        self.firm(self.state.stack.len() - taken)?;
+        // A copy that was put off is made now, if nothing lies above it.
+        for position in from..self.state.stack.len() {
+            let plain = params.get(captured + position - from)?.0.is_some();
+            let Entry::Copy(at) = self.state.stack[position] else {
+                continue;
+            };
+            if plain || self.behind.contains_key(&at) {
+                let temp = self.temp(position)?;
+                let kind = self.bring(Entry::Copy(at), temp)?;
+                self.state.stack[position] = Entry::Reg(kind, temp);
+            } else {
+                if self.counts || self.state.stack[position..].contains(&Entry::Real) {
+                    return None;
+                }
+                self.emit(Ins::Copy(at));
+                self.state.stack[position] = Entry::Real;
+            }
+            self.point = None;
+        }
+        let result = self.temp(from + argc - taken)?;
+        // Above every operand, so that each is as it is until the call.
+        let base = self.temp(from + argc + 2)? as usize;
+        if base + params.len() + 4 >= WINDOW {
+            return None;
+        }
+        if let Some(closure) = &closure {
+            for i in 0..captured {
+                self.emit(Ins::Mov((base + i) as Reg, closure.first + i as Reg));
+            }
+        }
+        let func = &self.vm.funcs[self.flat.units[unit as usize].func as usize];
+        let (mut args, mut stacked) = (Vec::new(), 0);
+        for i in 0..argc {
+            let entry = self.state.stack[from + i];
+            let at = captured + i;
+            if params[at].0.is_some() {
+                self.bring(entry, (base + at) as Reg)?;
+                continue;
+            }
+            let arg = match entry {
+                Entry::Real => {
+                    stacked += 1;
+                    Arg::Plain(Source::Stack)
+                }
+                Entry::Loan(var) => Arg::Loan(var),
+                Entry::Reg(kind, reg) => Arg::Plain(Source::Reg(kind, reg)),
+                Entry::Const(kind, cell) if kind != Kind::Nothing => {
+                    Arg::Plain(Source::Cell(kind, cell))
+                }
+                _ => return None,
+            };
+            args.push((u8::try_from(at).ok()?, func.params[at].name, arg));
+        }
+        let span = self.code[self.ip].span()?;
+        // The arguments are the call's from here on.
+        self.spend(2)?;
+        self.points.push(Point {
+            func: self.func,
+            ip: self.ip as u32,
+            gives: u8::try_from(taken).ok()?,
+            inside: None,
+            state: self.state.clone(),
+        });
+        self.point = Some((self.ip, self.points.len() as u32 - 1));
+        let id = self.flat.entering.len();
+        self.flat.entering.push(Entering {
+            unit,
+            base: base as Reg,
+            slots: self.state.locals.len(),
+            args,
+            stacked,
+            span,
+            door: self.doors.len() as u32,
+            scopes: self.state.scopes.len(),
+            stack: self.state.stack.len() - taken,
+        });
+        self.emit(Ins::CallFramed(id as u32));
+        // It is paid for: what follows leaves after it.
+        self.charged = true;
+        self.costs[first].all += 1;
+        for cost in &mut self.costs[first..] {
+            cost.own = 1;
+        }
+        let left = self.state.stack.len() - taken;
+        self.state.stack.truncate(left);
+        let next = self.ip + 1;
+        let gives = self.flat.units[unit as usize].gives;
+        match gives {
+            Some(Kind::Nothing) => self.push(Entry::Const(Kind::Nothing, 0)),
+            Some(kind) => {
+                self.after(next, Entry::Reg(kind, base as Reg));
+                self.emit(Ins::Mov(result, base as Reg));
+                self.push(Entry::Reg(kind, result));
+            }
+            None => {
+                self.push(Entry::Real);
+                self.start(next);
+                // What a function of any type gives here.
+                let kind = self.facts.kinds.get(&(next as u32 - 1)).copied();
+                if let Some(kind) = kind.filter(|kind| *kind != Kind::Nothing) {
+                    self.emit(Ins::Take(kind, result));
+                    self.state.stack.pop();
+                    self.push(Entry::Reg(kind, result));
+                }
+            }
+        }
+        self.door(next);
         Some(())
     }
 

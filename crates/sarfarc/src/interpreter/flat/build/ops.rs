@@ -52,7 +52,14 @@ impl<'a> Builder<'_, 'a> {
                 self.exact_binary(*op)?;
             }
             Op::MakeTuple(0) => self.push(Entry::Const(Kind::Nothing, 0)),
-            Op::Load { var, take, .. } => return self.load(var, *take, ip),
+            Op::Load { var, take, .. } => {
+                if !take {
+                    if let Some(next) = self.load_part(var, ip) {
+                        return Some(next);
+                    }
+                }
+                return self.load(var, *take, ip);
+            }
             Op::Bind { var, mutable } => self.bind(var, *mutable)?,
             Op::Assign { var, .. } => self.assign(var)?,
             Op::Binary { op, .. } => return self.binary_of(*op, ip),
@@ -140,9 +147,8 @@ impl<'a> Builder<'_, 'a> {
                 if self.state.stack.iter().any(read) {
                     return None;
                 }
-                let gone = &self.state.locals[start as usize..];
-                if gone.iter().any(|local| local.plain.is_none()) {
-                    self.emit(Ins::Clear(u8::try_from(start).ok()?));
+                if let Some(from) = self.held_from(&self.state.locals, start as usize) {
+                    self.emit(Ins::Clear(from));
                 }
                 self.state.scopes.pop();
                 self.state.locals.truncate(start as usize);
@@ -268,6 +274,31 @@ impl<'a> Builder<'_, 'a> {
                     self.push(Entry::Loan(at));
                 }
             }
+            // `for x in &order.lines`: the whole walk is one instruction.
+            Op::ReadPlace { .. }
+                if !self.leaf && !self.counts && matches!(self.hot[ip], Hot::Walk(_)) =>
+            {
+                return self.walk(ip);
+            }
+            Op::ReadPlace { var, path, .. }
+                if !self.leaf
+                    && var.at & Var::GLOBAL == 0
+                    && matches!(path.last(), Some(PathOp::Field(_))) =>
+            {
+                self.read_part(var, path, ip)?;
+            }
+            Op::PlaceAssign { var, path, .. }
+                if !self.leaf && matches!(path.last(), Some(PathOp::Field(_))) =>
+            {
+                self.write_part(var, path)?;
+            }
+            Op::MakeStruct {
+                name,
+                fields,
+                base: false,
+                ..
+            } if !self.leaf => self.make(name, fields)?,
+            Op::Try { .. } if !self.leaf => self.unwrap(ip)?,
             Op::ReadPlace { var, path, .. } => {
                 if !matches!(path[..], [PathOp::Index]) {
                     return None;
@@ -366,9 +397,12 @@ impl<'a> Builder<'_, 'a> {
                 self.call(closure.func, *argc, Some(closure))?;
             }
             Op::Return { span } => {
-                if self.vm.funcs[self.func as usize].ensures.is_some() || !self.leaf && self.counts
-                {
+                if self.vm.funcs[self.func as usize].ensures.is_some() {
                     return None;
+                }
+                if self.framed {
+                    self.back(*span)?;
+                    return Some(next);
                 }
                 self.flat.returns.push(*span);
                 let id = self.flat.returns.len() as u32 - 1;
@@ -415,6 +449,39 @@ impl<'a> Builder<'_, 'a> {
             _ => return None,
         }
         Some(next)
+    }
+
+    /// `return` in a leaf that has a frame: what it gives is in a register when
+    /// its type says so, and else on the operand stack.
+    fn back(&mut self, span: Span) -> Option<()> {
+        self.flat.returns.push(span);
+        let id = self.flat.returns.len() as u32 - 1;
+        match self.gives {
+            Some(kind) => {
+                let entry = self.plain(Some(kind))?;
+                let temp = self.temp(self.state.stack.len())?;
+                let (found, reg) = self.reg(entry, temp)?;
+                if found != kind {
+                    return None;
+                }
+                self.emit(Ins::Back(kind, reg, id));
+            }
+            None => {
+                match *self.state.stack.last()? {
+                    Entry::Real => {}
+                    Entry::Copy(at) if !self.behind.contains_key(&at) && !self.counts => {
+                        self.emit(Ins::Copy(at));
+                        self.state.stack.pop();
+                        self.push(Entry::Real);
+                        self.point = None;
+                    }
+                    _ => self.show_top(1)?,
+                }
+                self.emit(Ins::BackTop(id));
+            }
+        }
+        self.ended = true;
+        Some(())
     }
 
     /// A literal text, or a part of one with values in it, and the texts that
@@ -572,6 +639,14 @@ impl<'a> Builder<'_, 'a> {
         } else {
             if self.pending(at) || self.state.stack.contains(&Entry::Loan(at)) {
                 return None;
+            }
+            if let Entry::Copy(from) = *self.state.stack.last()? {
+                if !self.behind.contains_key(&from) && self.matched_in_place(var, self.ip) {
+                    self.emit(Ins::Lend(from));
+                    self.state.stack.pop();
+                    self.push(Entry::Real);
+                    self.point = None;
+                }
             }
             self.show_top(1)?;
             self.flat.shown.push(Shown {
@@ -1187,6 +1262,7 @@ impl<'a> Builder<'_, 'a> {
                     }
                     None if self.counts => return None,
                     None => {
+                        self.turning.insert((at, var.name));
                         self.flat.shown.push(Shown {
                             at,
                             kind: Kind::Nothing,
@@ -1199,7 +1275,11 @@ impl<'a> Builder<'_, 'a> {
                             },
                         });
                         let shown = self.flat.shown.len() as u32 - 1;
-                        self.emit(Ins::TurnOther(index_at, shown));
+                        self.emit(if self.facts.taken.contains(&(var.at, var.name)) {
+                            Ins::TurnOther(index_at, shown)
+                        } else {
+                            Ins::TurnLent(index_at, shown)
+                        });
                     }
                 }
                 if let Some(index) = index {

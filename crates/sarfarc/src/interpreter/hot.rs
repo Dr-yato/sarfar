@@ -633,6 +633,10 @@ impl<'a> Vm<'a> {
         let funcs: &'a [CompiledFn] = self.funcs;
         'frame: loop {
             let depth = self.frames.len() - 1;
+            // A region left for an op, or for the call that has just returned.
+            if !PART && self.frames[depth].again != 0 && self.come_back::<COUNTS>() {
+                continue 'frame;
+            }
             let func = &funcs[self.frames[depth].func];
             let hot: &'a [Hot] = if COUNTS {
                 &func.fast.hot
@@ -1523,6 +1527,7 @@ impl<'a> Vm<'a> {
             loops: Loops::at(self.loops.len()),
             call_span: Some(span),
             kind: None,
+            again: 0,
         };
         self.push_frame(frame);
     }
@@ -1547,7 +1552,7 @@ impl<'a> Vm<'a> {
 
     /// What a copy of `value` costs besides the op that makes it, in steps
     /// and in bytes, without making it.
-    fn copied(&self, value: &Value) -> (u64, u64) {
+    pub(super) fn copied(&self, value: &Value) -> (u64, u64) {
         let steps = if self.limited() { weight(value) } else { 0 };
         let bytes = if self.budget.on {
             budget::copy_extra(value)
@@ -1638,7 +1643,7 @@ impl<'a> Vm<'a> {
     }
 
     #[inline(always)]
-    fn replace_top(&mut self, value: Value) {
+    pub(super) fn replace_top(&mut self, value: Value) {
         if let Some(top) = self.stack.last_mut() {
             *top = value;
         }
@@ -1738,7 +1743,7 @@ fn push_pair(text: &mut String, pair: u8) {
 
 /// The part of `value` that `fields` lead to.
 #[inline(always)]
-fn part_of<'v>(value: &'v Value, fields: &[FieldAt]) -> Option<&'v Value> {
+pub(super) fn part_of<'v>(value: &'v Value, fields: &[FieldAt]) -> Option<&'v Value> {
     let mut value = value;
     for field in fields {
         let Value::Struct { shape, fields } = value else {

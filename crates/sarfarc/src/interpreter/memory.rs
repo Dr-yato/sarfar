@@ -115,9 +115,16 @@ impl Vm<'_> {
     #[inline(always)]
     pub(super) fn truncate_scopes(&mut self, len: usize) {
         if let Some(scope) = self.scopes.get(len) {
-            let start = scope.start;
-            self.uncount(start, len);
-            self.drop_slots(start);
+            self.uncount(scope.start, len);
+            self.drop_scopes(len);
+        }
+    }
+
+    /// The same, when they are out of the memory estimate.
+    #[inline(always)]
+    pub(super) fn drop_scopes(&mut self, len: usize) {
+        if let Some(scope) = self.scopes.get(len) {
+            self.drop_slots(scope.start);
             self.scopes.truncate(len);
             // The room a deep recursion leaves behind is given back: the
             // memory model counts none for it.

@@ -123,13 +123,37 @@ pub(super) type Name = Rc<String>;
 /// A loan's path inside its owner: nothing for the variable itself, which
 /// is what most loans lend (v0.83).
 #[derive(Default)]
-// Boxed on purpose: a loan must fit in a value.
-#[allow(clippy::box_collection)]
-pub(super) struct Steps(Option<Box<Vec<RefStep>>>);
+// Boxed on purpose: a loan must fit in a value. Shared by loans of one part in
+// a run that counts nothing ([`Steps::shared`]).
+#[allow(clippy::rc_buffer)]
+pub(super) struct Steps(Option<Rc<Vec<RefStep>>>);
 
 impl Steps {
     pub(super) fn push(&mut self, step: RefStep) {
-        self.0.get_or_insert_with(Box::default).push(step);
+        Rc::make_mut(self.0.get_or_insert_with(Rc::default)).push(step);
+    }
+
+    /// The same path, not a copy of it (v0.93: for a run that does not count
+    /// memory, where the room a copy has shows nowhere).
+    #[inline(always)]
+    pub(super) fn shared(&self) -> Steps {
+        Steps(self.0.clone())
+    }
+
+    /// Make the last step, a position, another one, when nothing else has this
+    /// path and it has `len` steps (v0.93).
+    #[inline(always)]
+    pub(super) fn turn_to(&mut self, len: usize, position: usize) -> bool {
+        match self.0.as_mut().and_then(Rc::get_mut) {
+            Some(steps) if steps.len() == len => {
+                if let Some(RefStep::At(last)) = steps.last_mut() {
+                    *last = position;
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
     }
 
     /// The path with one more step, in one block of its size (v0.84: for a
@@ -138,7 +162,7 @@ impl Steps {
         let mut steps = Vec::with_capacity(self.len() + 1);
         steps.extend_from_slice(self);
         steps.push(step);
-        Steps(Some(Box::new(steps)))
+        Steps(Some(Rc::new(steps)))
     }
 
     /// The steps it has room for, which the memory count includes.
@@ -158,7 +182,7 @@ impl From<&[RefStep]> for Steps {
         if steps.is_empty() {
             Steps(None)
         } else {
-            Steps(Some(Box::new(steps.to_vec())))
+            Steps(Some(Rc::new(steps.to_vec())))
         }
     }
 }

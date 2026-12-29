@@ -346,7 +346,7 @@ pub(super) fn compile_block(
 }
 
 /// Hidden local holding a `match` subject. `$` cannot start a SARFAR name.
-const MATCH_SLOT: &str = "$match";
+pub(super) const MATCH_SLOT: &str = "$match";
 
 fn is_place(expr: &Expr) -> bool {
     place_parts(expr).is_some()
@@ -922,8 +922,12 @@ impl<'a> Compiler<'a> {
         fails: &mut Vec<usize>,
     ) {
         match pattern {
-            Pattern::Name { name, .. } => {
+            Pattern::Name {
+                name,
+                span: name_span,
+            } => {
                 self.load_match_path(path, span);
+                self.note_kind(self.types.get(name_span));
                 let var = self.declare(name);
                 self.code.push(Op::Bind {
                     var,
@@ -932,6 +936,7 @@ impl<'a> Compiler<'a> {
             }
             Pattern::Literal(literal) => {
                 self.load_match_path(path, span);
+                self.note_kind(self.types.get(&literal.span()));
                 self.expr(literal, Use::Read);
                 self.code.push(Op::Binary {
                     op: BinOp::Eq,
@@ -950,6 +955,7 @@ impl<'a> Compiler<'a> {
                 for (bound, op) in bounds {
                     if let Some(value) = bound.as_ref().and_then(int_pattern_value) {
                         self.load_match_path(path, span);
+                        self.note_kind(Some(&Type::Int));
                         self.code.push(Op::Int(value));
                         self.code.push(Op::Binary { op, span });
                         fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
@@ -1004,8 +1010,14 @@ impl<'a> Compiler<'a> {
                     self.patch_jump(jump, after);
                 }
             }
-            Pattern::At { name, pattern, .. } => {
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
                 self.load_match_path(path, span);
+                self.note_kind(self.types.get(name_span));
                 let var = self.declare(name);
                 self.code.push(Op::Bind {
                     var,
