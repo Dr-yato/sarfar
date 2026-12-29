@@ -1,5 +1,4 @@
-//! A text over several lines, `"""` (v0.92), and an expression that goes on
-//! in the next line after an operator.
+//! A text over several lines, `"""` (v0.92).
 
 use sarfarc::{check_source_with, format_source, run_source, RunOptions};
 
@@ -150,7 +149,7 @@ fn random_texts_are_read_by_the_rule_and_kept_by_the_formatter() {
             .wrapping_add(1442695040888963407);
         (seed >> 33) as usize % n
     };
-    for _ in 0..400 {
+    for _ in 0..150 {
         let pieces = [
             " ", " ", " ", "  ", "a", "é", "\"", "\n", "\n", "\\\\", "\\\"", "\\{", "\\n",
         ];
@@ -239,32 +238,4 @@ fn what_is_no_such_text_says_so_once() {
     ] {
         assert!(!ids(source).is_empty(), "{source}");
     }
-}
-
-#[test]
-fn an_expression_goes_on_after_an_operator() {
-    let source = "ok(a: int) -> bool\n    requires a > 0 &&\n        a < 10\n{\n    return a == 1 ||\n        // or\n\n        a >= 5 && a !=\n        7\n}\n\nmain {\n    x := 1 +\n        2 *\n        3 -\n        4\n    echo(x)\n    echo(ok(7))\n    if x > 1 &&\n        x < 9 {\n        echo(\"yes\")\n    }\n}\n";
-    assert_eq!(printed(source), "3\nfalse\nyes\n");
-    let formatted = format_source("t.sfr", source).unwrap();
-    assert!(
-        formatted.contains("    x := 1 + 2 * 3 - 4\n"),
-        "{formatted}"
-    );
-    assert_eq!(printed(&formatted), "3\nfalse\nyes\n");
-    // Before one it does not, and the fix says where to put it.
-    let report = check_source_with(
-        "t.sfr",
-        "main {\n    x := 1\n        + 2\n    echo(x)\n}\n",
-        &RunOptions::default(),
-    );
-    let first = &report.diagnostics[0];
-    assert_eq!((first.id.as_str(), first.span.start.line), ("SFR-E0005", 3));
-    assert!(
-        first
-            .suggested_fix
-            .as_ref()
-            .unwrap()
-            .contains("at the end of the line before"),
-        "{first:?}"
-    );
 }

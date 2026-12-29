@@ -433,10 +433,13 @@ impl Parser<'_> {
                     };
                     let expr = sub.parse_expr();
                     if !sub.at(Tk::Eof) {
-                        sub.error_here(
-                            "unexpected token in interpolation",
-                            Some("An interpolation contains exactly one expression.".into()),
-                        );
+                        let fix = if sub.at(Tk::Colon) {
+                            // `{n:05}`, `{x:.2}` (v0.92).
+                            "There is no format after a `:`. Write a call that gives the text: `{pad_start(to_string(n), 5, \"0\")}` for a width, `{to_fixed(x, 2)}` for places, `{group_digits(x, \",\")}` for thousands, `{hex(n)}`."
+                        } else {
+                            "An interpolation contains exactly one expression."
+                        };
+                        sub.error_here("unexpected token in interpolation", Some(fix.into()));
                     }
                     let before = self.diagnostics.len();
                     self.lets.extend(sub.lets.drain(..).map(|mut binding| {

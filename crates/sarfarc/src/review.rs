@@ -1334,3 +1334,19 @@ fn one_line(sql: &str) -> String {
         .collect::<Vec<_>>()
         .join(between)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_comment_of_a_statement_ends_where_it_ends() {
+        let one = super::one_line;
+        assert_eq!(
+            one("\n select a,\n\n        b\r\nfrom t "),
+            "select a, b from t"
+        );
+        assert_eq!(
+            one("delete from t -- all\n  where a = $1"),
+            "delete from t -- all \\n where a = $1"
+        );
+    }
+}

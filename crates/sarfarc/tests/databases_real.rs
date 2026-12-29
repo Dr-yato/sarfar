@@ -1307,7 +1307,7 @@ steps() {
     echo(count_of())
     // A failure that the function hides.
     echo(db_transaction("shop", fn() -> Result[int, string] {
-        parent(3, "a")
+        hidden := parent(3, "a")
         return Result.Ok(value: 1)
     }))
     // Rows that do not fit take the change back.

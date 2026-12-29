@@ -2093,7 +2093,12 @@ fn check_whole_package(here: &Here, output: Output) -> Result<Report, Report> {
                 diagnostics.push(diagnostic);
             }
         }
-        capabilities.extend(report.capabilities);
+        // One that several files import is listed once (v0.92).
+        for capability in report.capabilities {
+            if !capabilities.contains(&capability) {
+                capabilities.push(capability);
+            }
+        }
     }
     // After the check (v0.63): the lock is written only when it passed.
     let lock = here.lock(&graph, diagnostics.is_empty(), CHECK_PASSES, false);

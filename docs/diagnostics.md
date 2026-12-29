@@ -122,7 +122,7 @@ Category `lex`. The character is not part of the v0.1 grammar. Outside strings, 
 <a id="sfr-e0002"></a>
 ### SFR-E0002 — unterminated string
 
-Category `lex`. A `"` was not closed before the end of the line, or a `{` interpolation was not closed. Strings are single-line; use `\n` for a newline.
+Category `lex`. A `"` was not closed before the end of the line, or a `{` interpolation was not closed. A string between `"` stays on its line; use `\n` for a newline, or, since v0.92, write a text of several lines between `"""` (`SFR-E0138`), which is this error when the second `"""` is missing.
 
 <a id="sfr-e0003"></a>
 ### SFR-E0003 — invalid string escape
@@ -144,7 +144,7 @@ Since v0.81 `mut x = 1` and `x: int = 1` are one error each, at the `=`, whose f
 <a id="sfr-e0006"></a>
 ### SFR-E0006 — undefined name
 
-Category `name`. The name is not a local binding or a top-level function. Since v0.53 this is also a name after an import alias that the aliased file does not declare, `shapes.volume` (the suggestion lists the names the alias can reach), and a bare name for an item of a file imported only with an alias: such items are reached as `alias.name`. Since v0.60 it is also a name in an import list, `import "geo/shapes.sfr" (volume)`, that the file does not declare and does not re-export; the diagnostic points at the name in the list, and the suggestion lists the file's `pub` names. A name the file only re-exports in a cycle is `SFR-E0086`. Since v0.74 `result` in a `requires` clause, or in an `invariant`, is this error: it is the value a function returns, which only `ensures` can name, and the fix is the clause as an `ensures`. So is a local of the body named in a clause: a clause sees the parameters (and `result`), or the struct's fields, and nothing else. Since v0.74 also a bare name, in a file imported with an alias or a list, that only the importing program declares (or a file that program imports): ``undefined name `valid` in this file``. Such a file sees its own items, the names its import lists bring, the files it imports plainly itself, the built-ins, and the prelude; until v0.73 it also saw the rest of the program's shared namespace, so the importing program could put a function of its own behind a name the library calls. The fix is to declare the item in that file or to import the file that declares it there. For a type the same is `SFR-E0039`, ``unknown type `Helper` in this file``.
+Category `name`. The name is not a local binding or a top-level function. Since v0.92 a call of such a name says what there is in its place: a function whose name is nearly the same, the program's own before others, or what does the work of `println`, `append`, `today`, and a few more that other languages have. Since v0.53 this is also a name after an import alias that the aliased file does not declare, `shapes.volume` (the suggestion lists the names the alias can reach), and a bare name for an item of a file imported only with an alias: such items are reached as `alias.name`. Since v0.60 it is also a name in an import list, `import "geo/shapes.sfr" (volume)`, that the file does not declare and does not re-export; the diagnostic points at the name in the list, and the suggestion lists the file's `pub` names. A name the file only re-exports in a cycle is `SFR-E0086`. Since v0.74 `result` in a `requires` clause, or in an `invariant`, is this error: it is the value a function returns, which only `ensures` can name, and the fix is the clause as an `ensures`. So is a local of the body named in a clause: a clause sees the parameters (and `result`), or the struct's fields, and nothing else. Since v0.74 also a bare name, in a file imported with an alias or a list, that only the importing program declares (or a file that program imports): ``undefined name `valid` in this file``. Such a file sees its own items, the names its import lists bring, the files it imports plainly itself, the built-ins, and the prelude; until v0.73 it also saw the rest of the program's shared namespace, so the importing program could put a function of its own behind a name the library calls. The fix is to declare the item in that file or to import the file that declares it there. For a type the same is `SFR-E0039`, ``unknown type `Helper` in this file``.
 
 <a id="sfr-e0007"></a>
 ### SFR-E0007 — duplicate definition
@@ -996,6 +996,21 @@ Category `database`, v0.91, from `sarfar db check`. The file declares `@allow(db
 ### SFR-E0137 — the database could not be asked
 
 Category `database`, v0.91, from `sarfar db check`, which then ends with exit code 3. There was no connection, the server refused the user, did not answer in time (`--db-seconds`), or does not speak the protocol; or it could not read one statement now, for want of memory for example. The message says how many statements were not checked; those before it were, and their findings hold. It says nothing about the program. Of what the server says when a session does not start only the `SQLSTATE` is shown: its text names the user and the database. As a warning: the statements were checked, and the catalogue refused to answer, so nothing is said of `NULL` and of what the statements change.
+
+<a id="sfr-e0138"></a>
+### SFR-E0138 — a text over several lines begins on the line of its quotes
+
+Category `lex`, v0.92. A text between `"""` begins on the line after them, so that all its lines are indented alike and none of that indentation is part of the text (`grammar.md`, "Texts over several lines"). End the line after the first `"""`. A text of one line is written `"..."`.
+
+<a id="sfr-e0139"></a>
+### SFR-E0139 — nothing uses this value
+
+Category `type`, v0.92. Until v0.91 the value of a statement was dropped without a word, and two of those are mistakes that change what a program does:
+
+- **A `Result` that nothing looks at.** `db_execute("shop", "update ...")` or `pay(order)` as a statement goes on after an `Err` as after an `Ok`. Pass the error on, `pay(order)?`, or `match` on it. Where an `Err` does not matter, say so by giving it a name: `ignored := pay(order)`. A call that returns anything else may stand alone, as before: `pop(&mut xs)`.
+- **A value that does nothing**: a number, a name, a comparison, or an operator, whose operands were not told to anybody. `x == 4` for `x = 4`; `n + 1` for `return n + 1`; and the second line of `total := net` and `- discount`, which is a statement of its own because the end of a line ends one. Put an expression of several lines in `(...)`.
+
+The last line of a closure's body, and of an `if` or a `match` that is a value, is that value, and is not meant.
 
 ## `sarfar db check` report
 

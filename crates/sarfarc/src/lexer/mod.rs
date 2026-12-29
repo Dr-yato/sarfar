@@ -163,6 +163,29 @@ impl<'a> Lexer<'a> {
             };
         }
 
+        // `"{pad_start(s, 5, \"0\")}"` (v0.92): quotes in an interpolation
+        // are written as in any code. Read as they were meant.
+        if ch == '\\' && self.interp > 0 && self.source[self.pos..].starts_with("\\\"") {
+            let end = self.source[self.pos + 2..].find(['"', '\n', '\r']);
+            let text = end.map(|end| &self.source[self.pos + 2..self.pos + 2 + end]);
+            if let Some(inside) = text.and_then(|text| text.strip_suffix('\\')) {
+                let piece = StringPiece::Text(inside.to_string());
+                for _ in 0..inside.chars().count() + 4 {
+                    self.bump_char();
+                }
+                let token = self.finish(TokenKind::String(vec![piece]), start);
+                self.error(
+                    ErrorId::UnexpectedChar,
+                    token.span,
+                    "a `\"` inside `{...}` is written without a `\\`",
+                    Some(format!(
+                        "What stands in `{{...}}` is code, also inside a string: write `\"{inside}\"` there."
+                    )),
+                );
+                return token;
+            }
+        }
+
         if ch == '}' && self.interp > 0 {
             self.bump_char();
             return self.finish(TokenKind::EndInterp, start);

@@ -1396,11 +1396,27 @@ impl Checker {
             ErrorId::TypeMismatch,
             arg.span(),
             format!("`{name}` expects {expected}, found `{actual}`"),
-            Some(format!("Pass {expected} to `{name}`.")),
+            Some(match (name, plain.referent()) {
+                // v0.92: maps and sets have methods in their place.
+                ("len", Type::Map(..) | Type::Set(_)) => {
+                    format!("Write `{}.len()`.", operand(arg))
+                }
+                ("contains", Type::Map(..) | Type::Set(_)) => {
+                    format!("Write `{}.has(...)`.", operand(arg))
+                }
+                _ => format!("Pass {expected} to `{name}`."),
+            }),
             Some(expected.to_string()),
             Some(actual.to_string()),
         );
     }
+}
+
+/// `arg` without a `&` or `&mut` in front, as a method is written after it.
+fn operand(arg: &Expr) -> String {
+    let text = expr_text(arg);
+    let text = text.strip_prefix('&').unwrap_or(&text);
+    text.strip_prefix("mut ").unwrap_or(text).to_string()
 }
 
 /// What each `Rounding` does, for the fixes that name one.

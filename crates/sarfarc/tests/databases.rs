@@ -955,6 +955,41 @@ test "all" {
 }
 
 #[test]
+fn a_conflict_is_tried_again_as_often_as_was_said_and_nothing_else_is() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Each change is refused with the next of these, and then done.
+    for (refusals, times, sent, says) in [
+        (vec![], 5, 1, "Ok(value: 1)"),
+        (vec!["40001", "40P01"], 5, 3, "Ok(value: 1)"),
+        (vec!["40001", "40001"], 3, 3, "Ok(value: 1)"),
+        (vec!["40001"; 9], 3, 3, "SQLSTATE 40001"),
+        (vec!["40001"; 9], 0, 1, "SQLSTATE 40001"),
+        (vec!["40001", "23505"], 5, 2, "SQLSTATE 23505"),
+    ] {
+        let at = AtomicUsize::new(0);
+        let refused = refusals.clone();
+        let shop = server(move |_, values| {
+            // Asked once without its value, when it is read.
+            if values[0].is_none() {
+                return Reply::Done("UPDATE 1");
+            }
+            match refused.get(at.fetch_add(1, Ordering::SeqCst)) {
+                Some(code) => Reply::Refuse(code, "in the way", "no"),
+                None => Reply::Done("UPDATE 1"),
+            }
+        });
+        let source = writes(&format!(
+            "main {{\n    echo(db_retry({times}, fn() {{\n        db_transaction(\"shop\", fn() {{\n            db_execute(\"shop\", \"update t set a = $1\", 1)\n        }})\n    }}))\n}}\n"
+        ));
+        let out = printed(&shop, &source);
+        assert!(out.contains(says), "{refusals:?}: {out}");
+        let begun = |word: &str| shop.log().iter().filter(|l| l.starts_with(word)).count();
+        assert_eq!(begun("update"), sent, "{refusals:?}");
+        assert_eq!(begun("begin"), sent, "{refusals:?}");
+    }
+}
+
+#[test]
 fn a_program_cannot_read_the_password_of_a_database() {
     let dir = std::env::temp_dir().join(format!("sarfar-db-secret-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
