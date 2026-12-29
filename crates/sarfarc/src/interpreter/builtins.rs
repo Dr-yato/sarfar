@@ -161,6 +161,11 @@ impl Vm<'_> {
                 let value = self.io_builtin(which, span)?;
                 self.stack.push(value);
             }
+            // The ends of a transaction (v0.86).
+            Builtin::DbBegin | Builtin::DbCommit | Builtin::DbRollback => {
+                let value = self.transaction(which, span)?;
+                self.stack.push(value);
+            }
             // v0.76.
             Builtin::Secret | Builtin::Reveal | Builtin::Mask | Builtin::Redact => {
                 let value = self.secret_builtin(which, span)?;

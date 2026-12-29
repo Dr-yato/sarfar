@@ -393,6 +393,12 @@ impl Checker {
                 None,
             );
         }
+        // v0.86: the database of a transaction is written out, as for a query.
+        if name == crate::capabilities::DB_TRANSACTION && self.prelude_fns.contains(name) {
+            if let Some(database) = args.first() {
+                self.database_name(name, database);
+            }
+        }
         // Type arguments (v0.16): learned from the expected result first, so
         // `xs: [int] := empty()` works, then from the arguments in order.
         let mut subst = Subst::new();

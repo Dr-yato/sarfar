@@ -56,6 +56,11 @@ pub enum AllowKind {
     Args,
     /// `stdin`: `read_line()`, standard input. As `args`.
     Stdin,
+    /// `db_read` (v0.86): `db_query` and the other built-ins of databases,
+    /// in transactions that only read. It always names the database.
+    DbRead,
+    /// `db_write` (v0.86): the same, in transactions that write too.
+    DbWrite,
     /// `reveal` (v0.76): the file may take a secret value out with
     /// `reveal(s)`. Not a capability the run grants: a mark a reviewer
     /// reads at the top of the file, required of every file that calls
@@ -68,10 +73,12 @@ impl AllowKind {
     pub const ALL: [AllowKind; 3] = [AllowKind::Read, AllowKind::Write, AllowKind::Env];
 
     /// Every kind that may be written, `reveal` (v0.76) last.
-    pub const WRITTEN: [AllowKind; 6] = [
+    pub const WRITTEN: [AllowKind; 8] = [
         AllowKind::Read,
         AllowKind::Write,
         AllowKind::Env,
+        AllowKind::DbRead,
+        AllowKind::DbWrite,
         AllowKind::Args,
         AllowKind::Stdin,
         AllowKind::Reveal,
@@ -86,6 +93,8 @@ impl AllowKind {
             AllowKind::Env => "env",
             AllowKind::Args => "args",
             AllowKind::Stdin => "stdin",
+            AllowKind::DbRead => "db_read",
+            AllowKind::DbWrite => "db_write",
             AllowKind::Reveal => "reveal",
         }
     }
@@ -105,6 +114,8 @@ impl AllowKind {
             AllowKind::Env => Builtin::Env,
             AllowKind::Args => Builtin::Args,
             AllowKind::Stdin => Builtin::ReadLine,
+            AllowKind::DbRead => Builtin::DbQuery,
+            AllowKind::DbWrite => Builtin::DbExecute,
             AllowKind::Reveal => Builtin::Reveal,
         }
     }
@@ -117,6 +128,8 @@ impl AllowKind {
             AllowKind::Env => "env",
             AllowKind::Args => "args",
             AllowKind::Stdin => "read_line",
+            AllowKind::DbRead => "db_query",
+            AllowKind::DbWrite => "db_execute",
             AllowKind::Reveal => "reveal",
         }
     }
@@ -129,18 +142,24 @@ impl AllowKind {
             AllowKind::Read => "--allow-read",
             AllowKind::Write => "--allow-write",
             AllowKind::Env => "--allow-env",
+            AllowKind::DbRead => "--allow-db-read",
+            AllowKind::DbWrite => "--allow-db-write",
             AllowKind::Args | AllowKind::Stdin | AllowKind::Reveal => "",
         }
     }
 
     /// The `sarfar mcp` argument that grants it; none for `args`, `stdin`,
-    /// and `reveal`.
+    /// and `reveal`, nor for a database, which a tool call cannot grant.
     pub fn mcp_argument(self) -> &'static str {
         match self {
             AllowKind::Read => "allow_read",
             AllowKind::Write => "allow_write",
             AllowKind::Env => "allow_env",
-            AllowKind::Args | AllowKind::Stdin | AllowKind::Reveal => "",
+            AllowKind::DbRead
+            | AllowKind::DbWrite
+            | AllowKind::Args
+            | AllowKind::Stdin
+            | AllowKind::Reveal => "",
         }
     }
 
@@ -150,6 +169,7 @@ impl AllowKind {
         match self {
             AllowKind::Read | AllowKind::Write => "DIR",
             AllowKind::Env => "NAME",
+            AllowKind::DbRead | AllowKind::DbWrite => "NAME=URL",
             AllowKind::Args | AllowKind::Stdin | AllowKind::Reveal => "",
         }
     }
@@ -163,7 +183,7 @@ impl AllowKind {
     /// Whether it may name something after a `:`: `args`, `stdin`, and
     /// `reveal` take nothing.
     pub fn takes_value(self) -> bool {
-        matches!(self, AllowKind::Read | AllowKind::Write | AllowKind::Env)
+        !matches!(self, AllowKind::Args | AllowKind::Stdin | AllowKind::Reveal)
     }
 
     /// Whether a call of its built-in needs the declaration only under
@@ -173,11 +193,17 @@ impl AllowKind {
         matches!(self, AllowKind::Args | AllowKind::Stdin)
     }
 
-    /// Whether it is a capability declaration (`read`, `write`, `env`,
-    /// `args`, `stdin`), as opposed to `reveal` (v0.76), which only marks
-    /// the file and has rules of its own.
+    /// Whether it is a capability declaration of v0.52's rules (`read`,
+    /// `write`, `env`, `args`, `stdin`), as opposed to `reveal` (v0.76),
+    /// which only marks the file, and to the databases (v0.86), which have
+    /// rules of their own.
     pub fn is_granted(self) -> bool {
-        !matches!(self, AllowKind::Reveal)
+        !matches!(self, AllowKind::Reveal) && !self.is_database()
+    }
+
+    /// `db_read` and `db_write` (v0.86).
+    pub fn is_database(self) -> bool {
+        matches!(self, AllowKind::DbRead | AllowKind::DbWrite)
     }
 }
 
@@ -1594,6 +1620,16 @@ pub fn builtin_target(
         {
             Builtin::from_name(name)
         }
+        _ => None,
+    }
+}
+
+/// The text of a string literal without interpolation (v0.86): `None` for one
+/// that has any.
+pub fn literal_text(parts: &[StrPart]) -> Option<String> {
+    match parts {
+        [] => Some(String::new()),
+        [StrPart::Text(text)] => Some(text.clone()),
         _ => None,
     }
 }

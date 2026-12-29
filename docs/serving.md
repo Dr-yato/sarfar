@@ -141,7 +141,9 @@ A call is made by a worker process under hard limits, as under `sarfar mcp` ([se
 - **Workers are started ahead of the calls** (`--ready-workers`, as many as calls at once). One that waits has loaded and checked the program for the entry that was called last, takes one call, and ends. This changes when the work is done, not what is done: the answers are the same with `--ready-workers 0`, only later. A worker that waits holds about 10 MB, most of it the `sarfar` binary, which all of them share (measured for `examples/serving.sfr` on Linux).
 - **Nothing is kept between calls.** There is no session, no transaction across calls, and no order between calls that run at the same time. Two calls that write the same file (`--allow-write`) are two programs that write the same file.
 
-What a program may read and write is decided by the flags the server is started with (`--allow-read`, `--allow-write`, `--allow-env`), narrowed by the program's `@allow` declarations. Nothing in a request grants anything.
+What a program may read and write is decided by the flags the server is started with (`--allow-read`, `--allow-write`, `--allow-env`, and since v0.86 `--allow-db-read` and `--allow-db-write`), narrowed by the program's `@allow` declarations. Nothing in a request grants anything.
+
+Every call that uses a database opens a connection of its own and closes it when it ends, and a call that is stopped keeps nothing of an open transaction ([databases.md](databases.md)). The password of a grant is read by each worker, so a password file that is replaced holds for the next call.
 
 ## Who may call
 

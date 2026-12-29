@@ -240,6 +240,15 @@ pub enum ErrorId {
     /// Under strict mode, the dependencies of the package are not the ones
     /// its `sarfar.lock` records, or it has no lock: nothing runs.
     NotLocked,
+    /// A call of a database whose name or SQL is not a literal, or whose SQL
+    /// is not one statement with a parameter for each value (v0.86).
+    DatabaseCall,
+    /// A type no row is read into, or no parameter carries (v0.86).
+    DatabaseType,
+    /// A database the run does not grant, met while a test runs (v0.86).
+    DatabaseNotGranted,
+    /// A transaction begun inside another (v0.86).
+    NestedTransaction,
     /// The worker process of a command or of a `sarfar mcp` call ended
     /// abnormally: a signal, a panic, an exit code no command gives, or it
     /// could not be started. Reported by the process that started it.
@@ -358,6 +367,10 @@ impl ErrorId {
         ErrorId::HardLimit,
         ErrorId::WorkerEnded,
         ErrorId::NotLocked,
+        ErrorId::DatabaseCall,
+        ErrorId::DatabaseType,
+        ErrorId::DatabaseNotGranted,
+        ErrorId::NestedTransaction,
     ];
 
     pub fn code(self) -> &'static str {
@@ -472,6 +485,10 @@ impl ErrorId {
             ErrorId::HardLimit => "SFR-E0112",
             ErrorId::WorkerEnded => "SFR-E0113",
             ErrorId::NotLocked => "SFR-E0123",
+            ErrorId::DatabaseCall => "SFR-E0124",
+            ErrorId::DatabaseType => "SFR-E0125",
+            ErrorId::DatabaseNotGranted => "SFR-E0126",
+            ErrorId::NestedTransaction => "SFR-E0127",
         }
     }
 
@@ -587,6 +604,10 @@ impl ErrorId {
             ErrorId::HardLimit => "sfr-e0112",
             ErrorId::WorkerEnded => "sfr-e0113",
             ErrorId::NotLocked => "sfr-e0123",
+            ErrorId::DatabaseCall => "sfr-e0124",
+            ErrorId::DatabaseType => "sfr-e0125",
+            ErrorId::DatabaseNotGranted => "sfr-e0126",
+            ErrorId::NestedTransaction => "sfr-e0127",
         }
     }
 
@@ -693,6 +714,10 @@ impl ErrorId {
             ErrorId::EntryMark => Category::Structure,
             ErrorId::NotAnEntry | ErrorId::EntryArguments => Category::Call,
             ErrorId::WorkerEnded => Category::Internal,
+            ErrorId::DatabaseCall | ErrorId::DatabaseType | ErrorId::NestedTransaction => {
+                Category::Database
+            }
+            ErrorId::DatabaseNotGranted => Category::Capability,
         }
     }
 
@@ -743,6 +768,9 @@ pub enum Category {
     /// The worker process of a command ended abnormally (`SFR-E0113`):
     /// not a finding about the program.
     Internal,
+    /// Databases (v0.86): a statement or a type one cannot take, or a
+    /// transaction inside another.
+    Database,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -1097,7 +1125,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 110);
+        assert_eq!(seen.len(), 114);
     }
 
     #[test]

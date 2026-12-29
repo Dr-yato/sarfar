@@ -1,0 +1,83 @@
+// Orders against a stock, in a PostgreSQL database (docs/databases.md).
+//
+//   createdb shop
+//   psql shop -f examples/data/warehouse.sql
+//   sarfar run examples/warehouse.sfr \
+//       --allow-db-write 'shop=postgres://USER@localhost/shop?password_file=FILE'
+//
+// The program says the name of the database and nothing about where it is.
+// `sarfar test` checks the rule about the price without any database.
+@allow(db_write: "shop")
+
+struct Product {
+    id: int,
+    name: string,
+    price: money[EUR],
+    stock: int,
+    since: date,
+    note: Option[string]
+    invariant stock >= 0
+}
+
+struct Order {
+    id: int,
+    product_id: int,
+    quantity: int,
+    total: money[EUR]
+}
+
+// Ten or more of one product cost five percent less.
+order_total(price: money[EUR], quantity: int) -> money[EUR]
+    requires quantity > 0
+    ensures result <= price * quantity
+{
+    full := price * quantity
+    if quantity < 10 {
+        return full
+    }
+    return full - mul(full, 0.05d, Rounding.HalfUp)
+}
+
+@entry
+products() -> Result[[Product], string] {
+    return db_query("shop", "select id, name, price_amount, price_currency, stock, since, note from products order by id")
+}
+
+// Take the order and the stock it needs, or neither.
+@entry
+place_order(product_id: int, quantity: int) -> Result[Order, string]
+    requires quantity > 0 && quantity <= 1000
+{
+    return db_transaction("shop", fn() -> Result[Order, string] {
+        found: Option[Product] := db_query_optional("shop", "select id, name, price_amount, price_currency, stock, since, note from products where id = $1", product_id)?
+        match found {
+            None {
+                return Result.Err(error: "there is no product {product_id}")
+            }
+            Some(product) {
+                if product.stock < quantity {
+                    return Result.Err(error: "only {product.stock} of `{product.name}` left")
+                }
+                total := order_total(product.price, quantity)
+                db_execute("shop", "update products set stock = stock - $2 where id = $1", product_id, quantity)?
+                return db_query_one("shop", "insert into orders (product_id, quantity, total_amount, total_currency) values ($1, $2, $3, $4) returning id, product_id, quantity, total_amount, total_currency", product_id, quantity, amount(total), currency(total))
+            }
+        }
+    })
+}
+
+test "ten of a product cost five percent less" {
+    assert_eq(order_total(money(39.95d, "EUR"), 9), money(359.55d, "EUR"))
+    assert_eq(order_total(money(39.95d, "EUR"), 10), money(379.52d, "EUR"))
+}
+
+main {
+    for product in products()? {
+        echo("{product.name}: {product.price}, {product.stock} in stock")
+    }
+    echo(place_order(1, 10))
+    echo(place_order(2, 10))
+    echo(place_order(7, 1))
+    left: int := db_query_one("shop", "select stock from products where id = $1", 1)?
+    echo("{left} desks left")
+}

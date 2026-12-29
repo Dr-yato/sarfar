@@ -845,6 +845,10 @@ impl Checker {
     /// for when that is known, so it type-checks where it is pasted.
     pub(super) fn builtin_as_value(&mut self, which: Builtin, span: Span, expected: Option<&Type>) {
         let name = which.name();
+        // v0.86: what a value would leave open is what a reader looks for.
+        if which.is_sql() {
+            return self.database_as_value(name, span);
+        }
         let closure = super::builtins::closure_for(which, expected);
         self.emit(
             ErrorId::NotAFunction,

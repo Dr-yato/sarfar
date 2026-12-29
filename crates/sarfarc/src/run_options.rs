@@ -29,6 +29,9 @@ pub struct RunOptions {
     /// call of `env` stops the program with `SFR-E0094`, so the process's
     /// environment, under `sarfar mcp` the server's, never reaches it.
     pub env: EnvAccess,
+    /// The databases the program may use (v0.86), each by its name. Without
+    /// a grant the program does not start, since it always declares them.
+    pub databases: crate::db::Databases,
     /// Interpreter steps the program may take (v0.40). Past them, the next
     /// loop turn or call stops it with `SFR-E0064`. `None`: no limit, as
     /// for `sarfar run`. `sarfar test` gives each test

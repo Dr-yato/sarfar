@@ -794,6 +794,26 @@ const ROWS: &[(&str, &str, &str)] = &[
     ("mask", "x := mask(s, 4)", "ok"),
     ("redact", "x := redact(c)", "ok"),
     ("env_secret", "x := env_secret(s)", "SFR-E0117"),
+    (
+        "db_query",
+        "x: [int] := db_query(\"shop\", \"select $1\", n)?",
+        "SFR-E0117",
+    ),
+    (
+        "db_query_one",
+        "x: int := db_query_one(\"shop\", \"select $1\", n)?",
+        "SFR-E0117",
+    ),
+    (
+        "db_query_optional",
+        "x: Option[int] := db_query_optional(\"shop\", \"select $1\", n)?",
+        "SFR-E0117",
+    ),
+    (
+        "db_execute",
+        "x := db_execute(\"shop\", \"delete from t where a = $1\", s)",
+        "SFR-E0117",
+    ),
     // Typed JSON (v0.77): a secret is never written into a document, and
     // a text that is one is not read; a document is decoded into a
     // secret, which is how one arrives.
@@ -877,7 +897,11 @@ fn every_built_in_and_operator_on_a_secret_is_accepted_or_refused_as_the_table_s
         );
     }
     for (name, code, expected) in ROWS {
-        let src = table_program(code);
+        let mut src = table_program(code);
+        // A database is declared whatever else the program declares.
+        if name.starts_with("db_") {
+            src = format!("@allow(db_write: \"shop\")\n{src}");
+        }
         let report = check_source("test.sfr", &src);
         if *expected == "ok" {
             assert!(
@@ -934,6 +958,10 @@ const NO_METHOD_FORM: &[&str] = &[
     "reveal",
     "redact",
     "env_secret",
+    "db_query",
+    "db_query_one",
+    "db_query_optional",
+    "db_execute",
     "date",
     "from_json",
 ];

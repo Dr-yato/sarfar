@@ -32,6 +32,8 @@ impl AuditRecord {
             | AuditRecord::Split { seq, .. }
             | AuditRecord::Allocate { seq, .. }
             | AuditRecord::Capability { seq, .. }
+            | AuditRecord::Database { seq, .. }
+            | AuditRecord::Transaction { seq, .. }
             | AuditRecord::Secret { seq, .. }
             | AuditRecord::ContractFailed { seq, .. }
             | AuditRecord::ContractPassed { seq, .. }
@@ -164,6 +166,47 @@ pub enum AuditRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_cut: Option<Cut>,
         allowed: bool,
+    },
+    /// A statement sent to a database (v0.86): its SQL, which is a text of
+    /// the source and holds no value, how many values went with it, never
+    /// what they are, and what came of it. `rows` counts those returned or
+    /// changed; it is `null` after an `error`, which is the `SQLSTATE` of the
+    /// database or a word of SARFAR's (`connection`, `columns`, `rows`,
+    /// `too_large`, `stopped`). `transaction` is whether it ran inside a
+    /// `db_transaction`; else it was a transaction of its own.
+    Database {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        database: String,
+        statement: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        statement_cut: Option<Cut>,
+        parameters: u64,
+        rows: Option<u64>,
+        error: Option<String>,
+        transaction: bool,
+    },
+    /// The beginning or the end of a transaction (v0.86): `action` is
+    /// `begin`, `commit`, or `rollback`. A `commit` is written before it is
+    /// sent; one that was then refused is followed by `commit_failed`, and
+    /// one that got no answer by `commit_unknown`, also for a statement in a
+    /// transaction of its own, whose `begin` and `commit` are not written.
+    /// `begin_failed` is a transaction that never was: its function did not
+    /// run.
+    Transaction {
+        seq: u64,
+        file: String,
+        line: u32,
+        function: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        function_cut: Option<Cut>,
+        database: String,
+        action: String,
+        error: Option<String>,
     },
     /// A call of `reveal` or `mask` (secret values): where a secret was
     /// taken out of its `secret[T]`, or a part of it shown. Never the
@@ -307,6 +350,18 @@ pub struct AuditAccess {
     pub write: Option<Granted>,
     /// `null`, `"*"`, or the names of the variables.
     pub env: Option<Granted>,
+    /// The databases (v0.86), by the names the program calls them: never
+    /// their address or user. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<AuditDatabase>,
+}
+
+/// A database a program may use (v0.86), as the header records it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditDatabase {
+    pub name: String,
+    /// `read` or `write`.
+    pub access: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,6 +528,20 @@ pub(crate) enum Event {
         kind: &'static str,
         target: Option<String>,
         allowed: bool,
+    },
+    /// See [`AuditRecord::Database`].
+    Database {
+        database: String,
+        statement: String,
+        parameters: u64,
+        rows: Option<u64>,
+        error: Option<String>,
+        transaction: bool,
+    },
+    Transaction {
+        database: String,
+        action: &'static str,
+        error: Option<String>,
     },
     ContractFailed {
         kind: &'static str,
@@ -983,6 +1052,44 @@ impl Recorder {
                     allowed,
                 }
             }
+            Event::Database {
+                database,
+                statement,
+                parameters,
+                rows,
+                error,
+                transaction,
+            } => {
+                let (statement, statement_cut) = cut_text(statement);
+                AuditRecord::Database {
+                    seq,
+                    file,
+                    line,
+                    function,
+                    function_cut,
+                    database,
+                    statement,
+                    statement_cut,
+                    parameters,
+                    rows,
+                    error,
+                    transaction,
+                }
+            }
+            Event::Transaction {
+                database,
+                action,
+                error,
+            } => AuditRecord::Transaction {
+                seq,
+                file,
+                line,
+                function,
+                function_cut,
+                database,
+                action: action.to_string(),
+                error,
+            },
             Event::Secret { builtin } => AuditRecord::Secret {
                 seq,
                 file,
@@ -1226,6 +1333,15 @@ fn access_of(path: &str, options: &RunOptions) -> AuditAccess {
             EnvAccess::All => Some(Granted::All("*".to_string())),
             EnvAccess::Names(names) => Some(Granted::These(names.clone())),
         },
+        databases: options
+            .databases
+            .granted
+            .iter()
+            .map(|database| AuditDatabase {
+                name: database.name.clone(),
+                access: if database.writes { "write" } else { "read" }.to_string(),
+            })
+            .collect(),
     }
 }
 
@@ -1350,6 +1466,10 @@ pub struct Summary {
     pub allocations: u64,
     pub capabilities: u64,
     pub contract_failures: u64,
+    /// Per database, in name order (v0.86). Absent when the program used
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<DatabaseTotal>,
     /// Per rule, in name order.
     pub by_rule: Vec<RuleTotal>,
     /// Per currency, in code order, then `null` for roundings of a
@@ -1379,6 +1499,30 @@ pub struct Summary {
     pub chain: ChainStatus,
     /// The hash the chain ends in, when it was checked.
     pub seal: Option<String>,
+}
+
+/// What a log says of one database (v0.86).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseTotal {
+    pub database: String,
+    /// Statements, those that failed among them.
+    pub statements: u64,
+    pub failed: u64,
+    /// Transactions of `db_transaction`, and how they ended.
+    pub transactions: u64,
+    pub commits: u64,
+    pub rollbacks: u64,
+    /// Commits, of transactions and of single statements, that were refused
+    /// or got no answer.
+    pub commits_failed: u64,
+    /// Transactions that did not begin, for want of a connection or
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_begun: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1431,6 +1575,7 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
         allocations: 0,
         capabilities: 0,
         contract_failures: 0,
+        databases: Vec::new(),
         by_rule: Vec::new(),
         by_currency: Vec::new(),
         largest: None,
@@ -1548,6 +1693,27 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
                 summary.capabilities += 1;
                 None
             }
+            AuditRecord::Database {
+                database, error, ..
+            } => {
+                let total = summary.database(database);
+                total.statements += 1;
+                total.failed += u64::from(error.is_some());
+                None
+            }
+            AuditRecord::Transaction {
+                database, action, ..
+            } => {
+                let total = summary.database(database);
+                match action.as_str() {
+                    "begin" => total.transactions += 1,
+                    "commit" => total.commits += 1,
+                    "rollback" => total.rollbacks += 1,
+                    "begin_failed" => total.not_begun += 1,
+                    _ => total.commits_failed += 1,
+                }
+                None
+            }
             AuditRecord::ContractFailed { .. } => {
                 summary.contract_failures += 1;
                 None
@@ -1639,6 +1805,9 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
         status => status,
     };
     summary.seal = checked.seal;
+    summary
+        .databases
+        .sort_by(|a, b| a.database.cmp(&b.database));
     summary.by_rule.sort_by(|a, b| a.rule.cmp(&b.rule));
     sums.sort_by(|a, b| match (&a.0, &b.0) {
         (Some(x), Some(y)) => x.cmp(y),
@@ -1661,6 +1830,19 @@ pub fn summarize_from(mut log: impl BufRead, key: Option<&AuditKey>) -> Result<S
 }
 
 impl Summary {
+    /// The totals of the database called `name`.
+    fn database(&mut self, name: String) -> &mut DatabaseTotal {
+        let at = self.databases.iter().position(|d| d.database == name);
+        let at = at.unwrap_or_else(|| {
+            self.databases.push(DatabaseTotal {
+                database: name,
+                ..DatabaseTotal::default()
+            });
+            self.databases.len() - 1
+        });
+        &mut self.databases[at]
+    }
+
     /// The human view of the same struct.
     pub fn render_human(&self) -> String {
         let mut out = format!(
@@ -1707,6 +1889,29 @@ impl Summary {
                 "{} not in the sums: the exact value was too long to record\n",
                 plural(self.unmeasured, "rounding")
             ));
+        }
+        for total in &self.databases {
+            out.push_str(&format!(
+                "database {}: {} ({} failed), {} ({} committed, {} rolled back)\n",
+                crate::db::shown(&total.database, 64),
+                plural(total.statements, "statement"),
+                total.failed,
+                plural(total.transactions, "transaction"),
+                total.commits,
+                total.rollbacks,
+            ));
+            if total.not_begun > 0 {
+                out.push_str(&format!(
+                    "  {} did not begin: see the `transaction` records\n",
+                    plural(total.not_begun, "transaction")
+                ));
+            }
+            if total.commits_failed > 0 {
+                out.push_str(&format!(
+                    "  {} refused or not answered: see the `transaction` records\n",
+                    plural(total.commits_failed, "commit")
+                ));
+            }
         }
         if !self.by_rule.is_empty() {
             out.push_str("roundings by rule:\n");

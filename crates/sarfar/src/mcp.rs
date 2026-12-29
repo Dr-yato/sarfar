@@ -1794,6 +1794,9 @@ impl Args {
             filter: string(arguments, "filter")?,
             audit: shape,
             options: RunOptions {
+                // Which server a name stands for is for a person to say, not
+                // for the caller of a tool (docs/databases.md).
+                databases: Default::default(),
                 args: Vec::new(),
                 stdin: Input::Text(String::new()),
                 stream: false,
@@ -2077,14 +2080,14 @@ fn tools() -> Value {
     check_output = with_lock(check_output);
     check_output["properties"]["capabilities"] = json!({
         "type": "array",
-        "description": "The program's `@allow(...)` declarations, present only when it has some: the file access and environment variables it expects. A run must grant each one (`allow_read` / `allow_write` covering `path`, `allow_env` listing `name`), or the program does not start (SFR-E0076); a wider grant is narrowed to them. `reveal` (v0.76) is no grant: it says that the file may take secret values out with `reveal(s)` and show them.",
+        "description": "The program's `@allow(...)` declarations, present only when it has some: the file access and environment variables it expects. A run must grant each one (`allow_read` / `allow_write` covering `path`, `allow_env` listing `name`), or the program does not start (SFR-E0076); a wider grant is narrowed to them. No tool grants a database (`db_read`, `db_write`, v0.86): a person runs such a program with `sarfar run`. `reveal` (v0.76) is no grant: it says that the file may take secret values out with `reveal(s)` and show them.",
         "items": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["read", "write", "env", "args", "stdin", "reveal"]},
+                "kind": {"type": "string", "enum": ["read", "write", "env", "args", "stdin", "reveal", "db_read", "db_write"]},
                 "dir": {"type": ["string", "null"], "description": "The directory as written; null for a bare declaration, which takes whatever directories the run grants."},
                 "path": {"type": ["string", "null"], "description": "The directory a grant must cover: `dir` inside `root`, written relative to `root`, as `allow_read` and `allow_write` directories are. Null for a bare declaration or without `root`."},
-                "name": {"type": "string", "description": "For `@allow(env: \"NAME\")` only: the environment variable, which `allow_env` must list. Absent for a bare `@allow(env)` and for `read` and `write`; `dir` and `path` are null for `env`."},
+                "name": {"type": "string", "description": "For `@allow(env: \"NAME\")` only: the environment variable, which `allow_env` must list; for `db_read` and `db_write`, the database. Absent for a bare `@allow(env)` and for `read` and `write`; `dir` and `path` are null for `env`."},
                 "file": {"type": "string"},
                 "span": {"type": "object"}
             },
@@ -2219,6 +2222,7 @@ fn tools() -> Value {
             "contracts": {"type": "array"},
             "choices": {"type": "array"},
             "unwraps": {"type": "array"},
+            "statements": {"type": "array"},
             "limits": {"type": "object"}
         },
         "required": ["strict", "capabilities", "contracts", "choices", "unwraps", "limits"]

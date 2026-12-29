@@ -18,6 +18,7 @@ mod constants;
 mod contracts;
 mod currency;
 mod dates;
+mod db;
 mod desugar;
 mod division;
 mod entry;

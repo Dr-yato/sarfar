@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.85.
+//! Interpreter for SARFAR v0.86.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -28,6 +28,7 @@ mod budget;
 mod builtins;
 mod compile;
 mod dates;
+mod db;
 mod decimals;
 mod floats;
 mod format;
@@ -582,6 +583,7 @@ impl Prepared {
             checking: Vec::new(),
             returned: None,
             parsed: Vec::new(),
+            db: db::Sessions::default(),
             in_test,
             budget: budget::Budget::new(options.max_memory, audited),
             counted_lists: 0,
@@ -624,6 +626,7 @@ impl Prepared {
             vm.steps = 0;
         }
         let result = vm.run();
+        vm.close_databases();
         let (steps, memory_peak) = (vm.steps.min(vm.max_steps), vm.peak());
         let steps_over = vm.steps.saturating_sub(vm.max_steps);
         match result {
@@ -756,6 +759,8 @@ struct Vm<'a> {
     /// from (v0.77), the innermost last: between the two, the default
     /// values the document needs are computed.
     parsed: Vec<json::Parsed>,
+    /// The sessions with databases (v0.86).
+    db: db::Sessions,
     /// Running a test (v0.79): a stop gives `sarfar test`'s advice.
     in_test: bool,
     /// The memory budget (v0.79).
@@ -1037,6 +1042,7 @@ impl<'a> Vm<'a> {
                 ref codec,
                 span,
             } => self.json(which, codec, span)?,
+            Op::Database { ref call, span } => self.database(call, span)?,
             Op::JsonParse { ref codec, span } => self.json_parse(codec, span)?,
             Op::JsonNeeds { index, target } => {
                 if !self.json_needs(index) {

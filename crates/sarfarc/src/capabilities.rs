@@ -1,6 +1,7 @@
 //! Capabilities declared in source (v0.52): `@allow(read)`,
-//! `@allow(read: "data/")`, `@allow(write)`, `@allow(write: "out/")`, and
-//! since v0.67 `@allow(env)` and `@allow(env: "HOME")`.
+//! `@allow(read: "data/")`, `@allow(write)`, `@allow(write: "out/")`,
+//! since v0.67 `@allow(env)` and `@allow(env: "HOME")`, and since v0.86
+//! `@allow(db_read: "shop")` and `@allow(db_write: "shop")`.
 //!
 //! The person who runs a program grants file access (`--allow-read[=DIR]`,
 //! `--allow-write[=DIR]`, or `allow_read` / `allow_write` for `sarfar mcp`)
@@ -11,7 +12,8 @@
 //! `SFR-E0076`). A grant wider than the declarations is narrowed to them.
 //!
 //! Declarations are opt-in in v0.52: a program none of whose files declares
-//! anything is checked and run exactly as before.
+//! anything is checked and run exactly as before. A database is new enough to
+//! need none of that: a file that uses one always declares it, by its name.
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -32,7 +34,7 @@ use crate::span::{Pos, Span};
 /// `sarfar check --output json` lists it (v0.52).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capability {
-    /// `read`, `write`, or (v0.67) `env`.
+    /// `read`, `write`, (v0.67) `env`, or (v0.86) `db_read` and `db_write`.
     pub kind: String,
     /// The directory as written, or `null` for a bare declaration, which
     /// takes whatever directories the run grants.
@@ -46,8 +48,9 @@ pub struct Capability {
     pub path: Option<String>,
     /// For `@allow(env: "NAME")` (v0.67), the variable's name, which is
     /// what `--allow-env=` must list; `dir` and `path` are `null` then.
-    /// Left out of the JSON for a bare `@allow(env)` and for the file
-    /// kinds, so their entries are what they were before.
+    /// For a database (v0.86), the name it is granted by. Left out of the
+    /// JSON for a bare `@allow(env)` and for the file kinds, so their
+    /// entries are what they were before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub file: String,
@@ -63,6 +66,9 @@ pub(crate) struct Declared {
     /// `@allow(reveal)` (v0.76), which no run grants: checked against the
     /// calls of `reveal` always, whatever else the program declares.
     reveals: Vec<(usize, AllowDecl)>,
+    /// `@allow(db_read: "shop")` and `@allow(db_write: "shop")` (v0.86),
+    /// checked against the calls always, like `reveal`, and granted.
+    databases: Vec<(usize, AllowDecl)>,
     /// Each file's path as loaded, by load index (v0.76).
     paths: Vec<String>,
     /// Every import that loaded: importing file, imported file, span.
@@ -72,17 +78,21 @@ pub(crate) struct Declared {
 impl Declared {
     /// The declarations of `program`, as loaded with its imports.
     pub(crate) fn collect(program: &Program) -> Declared {
-        let (decls, reveals) = program
+        let (decls, others): (Vec<_>, Vec<_>) = program
             .items
             .iter()
             .filter_map(|item| match item {
                 Item::Allow(decl) => Some((file_index(decl.span.start.line)?, decl.clone())),
                 _ => None,
             })
-            .partition(|(_, decl)| decl.kind.is_granted());
+            .partition(|(_, decl): &(usize, AllowDecl)| decl.kind.is_granted());
+        let (databases, reveals) = others
+            .into_iter()
+            .partition(|(_, decl)| decl.kind.is_database());
         Declared {
             decls,
             reveals,
+            databases,
             ..Declared::default()
         }
     }
@@ -125,7 +135,15 @@ impl Declared {
     /// Whether the program declares capabilities at all. Without any, v0.52
     /// checks and runs it as before.
     pub(crate) fn any(&self) -> bool {
-        !self.decls.is_empty()
+        !self.decls.is_empty() || !self.databases.is_empty()
+    }
+
+    /// The databases the file you run declares.
+    fn main_databases(&self) -> impl Iterator<Item = &AllowDecl> {
+        self.databases
+            .iter()
+            .filter(|(file, _)| *file == 0)
+            .map(|(_, decl)| decl)
     }
 
     /// The declarations of the file you run, which are the program's.
@@ -169,6 +187,7 @@ impl Declared {
             .collect();
         let mut listed = self
             .main()
+            .chain(self.main_databases())
             .map(|decl| Capability {
                 kind: decl.kind.name().to_string(),
                 dir: decl
@@ -185,7 +204,7 @@ impl Declared {
                 name: decl
                     .dir
                     .as_ref()
-                    .filter(|_| decl.kind == AllowKind::Env)
+                    .filter(|_| decl.kind == AllowKind::Env || decl.kind.is_database())
                     .map(|(name, _)| name.clone()),
                 file: path.to_string(),
                 span: decl.span,
@@ -362,6 +381,9 @@ fn shown(base: &Path, parts: &[String]) -> String {
 /// A call of `read_file`, `write_file`, or `env` that needs a declaration.
 struct Call {
     kind: AllowKind,
+    /// The database a call names (v0.86). Its `kind` is then `db_write` when
+    /// the call says that it writes, else `db_read`.
+    database: Option<String>,
     /// The built-in called: `env` and, since v0.76, `env_secret` are both
     /// of the kind `env`.
     function: &'static str,
@@ -386,6 +408,7 @@ pub(crate) fn check(
 ) -> Vec<Diagnostic> {
     let calls = calls_in(program);
     let mut out = check_reveals(declared, &calls);
+    out.extend(check_databases(main_path, declared, &calls));
     if declared.any() || strict {
         out.extend(check_granted(main_path, declared, &calls, strict));
     }
@@ -523,6 +546,120 @@ fn check_reveals(declared: &Declared, calls: &[Call]) -> Vec<Finding> {
             "`@allow(reveal)` is not used: nothing in this file calls `reveal`, and no file it imports does".to_string(),
             "Remove it. A reviewer reads it as \"this file may show secret values\", so it stands only where code calls `reveal` or imports code that does.".to_string(),
         );
+    }
+    out
+}
+
+/// The static check of `db_read` and `db_write` (v0.86), always made: a
+/// file declares by its name every database its own code uses, and the file
+/// you run those of the files it imports. The names are literals, so nothing
+/// is left for the run to find out but whether the person granted them.
+/// `db_write` allows what `db_read` does.
+fn check_databases(main_path: &str, declared: &Declared, calls: &[Call]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let decls = &declared.databases;
+    let calls: Vec<(usize, &Call, &String)> = calls
+        .iter()
+        .filter_map(|call| {
+            Some((
+                file_index(call.span.start.line)?,
+                call,
+                call.database.as_ref()?,
+            ))
+        })
+        .collect();
+    if decls.is_empty() && calls.is_empty() {
+        return out;
+    }
+    let mut emit = |span: Span, message: String, fix: String| {
+        out.push((ErrorId::CapabilityDeclaration, span, message, fix));
+    };
+    // What each file declares: the strongest declaration of each name.
+    let mut strongest: std::collections::HashMap<(usize, &str), &AllowDecl> = Default::default();
+    let mut sound: Vec<(usize, &AllowDecl, &String)> = Vec::new();
+    for (file, decl) in decls {
+        let kind = decl.kind.name();
+        let name = match &decl.dir {
+            Some((name, _)) if crate::db::is_name(name) => name,
+            _ => {
+                emit(
+                    decl.dir.as_ref().map_or(decl.span, |(_, span)| *span),
+                    format!("`{}` does not name a database", decl.text()),
+                    format!("Write the name the program calls the database by, a letter followed by letters, digits, and `_`: `@allow({kind}: \"shop\")`. It is the name the person who runs the program grants it under."),
+                );
+                continue;
+            }
+        };
+        match strongest.entry((*file, name)) {
+            std::collections::hash_map::Entry::Vacant(free) => {
+                free.insert(decl);
+                sound.push((*file, decl, name));
+            }
+            std::collections::hash_map::Entry::Occupied(first) => emit(
+                decl.span,
+                format!(
+                    "the database `{name}` is declared twice in this file, here and on line {}",
+                    local_line(first.get().span.start.line)
+                ),
+                format!("Keep one: `@allow(db_write: \"{name}\")` when the file changes the database, which lets it read too, else `@allow(db_read: \"{name}\")`."),
+            ),
+        }
+    }
+    let covers =
+        |decl: &AllowDecl, kind: AllowKind| decl.kind == kind || decl.kind == AllowKind::DbWrite;
+    for (file, call, name) in &calls {
+        let declares = strongest.get(&(*file, name.as_str()));
+        if declares.is_some_and(|decl| covers(decl, call.kind)) {
+            continue;
+        }
+        let wanted = format!("@allow({}: \"{name}\")", call.kind.name());
+        let more = if *file == 0 {
+            String::new()
+        } else {
+            format!(", and cover it in the file you run, `{main_path}`")
+        };
+        let function = call.function;
+        match declares {
+            Some(decl) => emit(
+                call.span,
+                format!("this call of `{function}` changes the database `{name}`, which this file only reads: `{}`", decl.text()),
+                format!("Write `{wanted}` in place of `{}`{more}, or do not change the database here.", decl.text()),
+            ),
+            None => emit(
+                call.span,
+                format!("this file calls `{function}` on the database `{name}` without declaring `{wanted}`"),
+                format!("Add `{wanted}` at the top of this file{more}. Every file declares the databases its own code uses, whatever else the program declares."),
+            ),
+        }
+    }
+    for (file, decl, name) in sound {
+        if file != 0 {
+            let main = strongest.get(&(0, name.as_str()));
+            if !main.is_some_and(|main| covers(main, decl.kind)) {
+                emit(
+                    decl.span,
+                    format!("`{}` is not covered by the file you run, `{main_path}`", decl.text()),
+                    format!("Add `{}` to `{main_path}`{}: the file you run declares everything the program may touch.", decl.text(), match main {
+                        Some(main) => format!(" in place of `{}`", main.text()),
+                        None => String::new(),
+                    }),
+                );
+            }
+        }
+        let used = calls
+            .iter()
+            .any(|(at, _, called)| *at == file && *called == name)
+            || (file == 0
+                && decls.iter().any(|(at, import)| {
+                    *at != 0 && import.dir.as_ref().is_some_and(|(other, _)| other == name)
+                }));
+        if !used {
+            emit(
+                decl.span,
+                format!("`{}` is not used: nothing in this file calls a built-in of databases on `{name}`{}", decl.text(), if file == 0 { ", and no imported file declares it" } else { "" }),
+                "Remove it. A declaration asks the person who runs the program for access, so it asks only for what the code uses.".to_string(),
+            );
+        }
     }
     out
 }
@@ -916,7 +1053,9 @@ impl Walker {
     fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::Call { callee, args, .. } => {
-                if let Some(which) = builtin_target(callee, &self.user_fns) {
+                if let Some(call) = database_call(callee, args, &self.user_fns) {
+                    self.calls.push(call);
+                } else if let Some(which) = builtin_target(callee, &self.user_fns) {
                     // v0.76: `env_secret` reads the environment as `env` does.
                     let kind = if which == Builtin::EnvSecret {
                         Some(AllowKind::Env)
@@ -932,6 +1071,7 @@ impl Walker {
                     if let Some(kind) = kind {
                         self.calls.push(Call {
                             kind,
+                            database: None,
                             function: which.name(),
                             span: callee.span(),
                         });
@@ -1027,8 +1167,48 @@ impl Walker {
 
 // ----------------------------------------------------------------- the run
 
+/// The call of a database (v0.86) that `callee(args)` is: of a built-in that
+/// sends a statement, or of the prelude's `db_transaction`. The type checker
+/// made sure that its name and its SQL are literals.
+fn database_call(callee: &Expr, args: &[Expr], user_fns: &HashSet<String>) -> Option<Call> {
+    let literal = |at: usize| match args.get(at)? {
+        Expr::Str { parts, .. } => crate::ast::literal_text(parts),
+        _ => None,
+    };
+    let which = builtin_target(callee, user_fns).filter(|which| which.is_sql());
+    let transaction = matches!(callee, Expr::Name { name, span }
+        if name == DB_TRANSACTION && !in_prelude(span.start.line));
+    let (function, writes) = match which {
+        Some(which) => (
+            which.name(),
+            which == Builtin::DbExecute
+                || literal(1)
+                    .and_then(|sql| crate::db::sql::read(&sql).ok())
+                    .is_some_and(|sql| sql.verb == crate::db::sql::Verb::Changes),
+        ),
+        None if transaction => (DB_TRANSACTION, false),
+        None => return None,
+    };
+    Some(Call {
+        kind: if writes {
+            AllowKind::DbWrite
+        } else {
+            AllowKind::DbRead
+        },
+        database: Some(literal(0)?),
+        function,
+        span: callee.span(),
+    })
+}
+
+/// The prelude's function that runs a transaction (v0.86).
+pub(crate) const DB_TRANSACTION: &str = "db_transaction";
+
 /// What a run lacks for one declaration of the file you run.
 enum Unmet<'a> {
+    /// The run does not grant the database (v0.86), or, with `true`, only
+    /// for reading.
+    Database(&'a AllowDecl, &'a str, bool),
     /// No grant of the kind covers it: a bare declaration (`None`), or the
     /// directory, as shown, that a grant must cover.
     NotGranted(&'a AllowDecl, Option<String>),
@@ -1049,11 +1229,16 @@ enum Unmet<'a> {
 /// declaration, and nothing runs. Its fix names the grant in the words of
 /// `options.interface`: the CLI's flag, or the argument of `sarfar mcp`'s
 /// tool call (as v0.47's refusals do).
+///
+/// For `tests` a database that is not granted is left to the calls
+/// (`SFR-E0126`): the tests of a file that never reach its database run
+/// without one.
 pub(crate) fn grant(
     path: &str,
     source: &str,
     declared: &Declared,
     options: &RunOptions,
+    tests: bool,
 ) -> Result<RunOptions, Vec<Diagnostic>> {
     if !declared.any() {
         return Ok(options.clone());
@@ -1070,6 +1255,22 @@ pub(crate) fn grant(
     let mut unmet = Vec::new();
     let mut narrowed = options.clone();
     narrowed.env = grant_env(declared, &options.env, &mut unmet);
+    narrowed.databases.granted.clear();
+    for decl in declared.main_databases() {
+        let Some((name, _)) = &decl.dir else { continue };
+        let granted = options.databases.named(name);
+        let writes = decl.kind == AllowKind::DbWrite;
+        match granted {
+            // A wider grant is narrowed to what is declared.
+            Some(database) if database.writes || !writes => {
+                let mut database = database.clone();
+                database.writes = writes;
+                narrowed.databases.granted.push(database);
+            }
+            _ if tests => {}
+            _ => unmet.push(Unmet::Database(decl, name, granted.is_some())),
+        }
+    }
     for kind in [AllowKind::Read, AllowKind::Write] {
         let decls: Vec<&AllowDecl> = declared.main().filter(|d| d.kind == kind).collect();
         let granted = match kind {
@@ -1126,7 +1327,11 @@ pub(crate) fn grant(
         }
     }
     if unmet.is_empty() {
-        narrowed.declared = declared.main().cloned().collect();
+        narrowed.declared = declared
+            .main()
+            .chain(declared.main_databases())
+            .cloned()
+            .collect();
         return Ok(narrowed);
     }
     let interface = options.interface;
@@ -1205,6 +1410,10 @@ fn lacking(unmet: &[Unmet], interface: Interface) -> Option<String> {
         .iter()
         .filter_map(|u| match u {
             Unmet::NotGranted(decl, dir) => Some((decl.kind, dir.as_deref())),
+            // No tool call can grant one.
+            Unmet::Database(decl, name, _) if interface == Interface::Cli => {
+                Some((decl.kind, Some(*name)))
+            }
             _ => None,
         })
         .collect();
@@ -1233,6 +1442,12 @@ fn lacking(unmet: &[Unmet], interface: Interface) -> Option<String> {
                 let names: Vec<&str> = env.into_iter().flatten().collect();
                 flags.push(format!("{}={}", AllowKind::Env.flag(), names.join(",")));
             }
+            flags.extend(
+                missing
+                    .iter()
+                    .filter(|(kind, _)| kind.is_database())
+                    .filter_map(|(kind, name)| Some(database_flag(*kind, (*name)?))),
+            );
             flags.join(" ")
         }
         Interface::Mcp => AllowKind::ALL
@@ -1278,12 +1493,33 @@ pub(crate) fn json_string(text: &str) -> String {
     out
 }
 
+/// The flag that grants the database `name`, with the parts of its address
+/// to fill in.
+pub(crate) fn database_flag(kind: AllowKind, name: &str) -> String {
+    format!("{} {name}=postgres://USER@localhost/DATABASE", kind.flag())
+}
+
 fn describe_unmet<'a>(
     unmet: &Unmet<'a>,
     interface: Interface,
     all: &str,
 ) -> (&'a AllowDecl, String, String) {
     match unmet {
+        Unmet::Database(decl, name, reads) => (
+            decl,
+            format!(
+                "`{}` is not granted{}, so the program did not start",
+                decl.text(),
+                if *reads { ", only to read" } else { "" }
+            ),
+            match interface {
+                Interface::Cli => format!(
+                    "Run it with `{}`, with the user and the database of your server; `?password_file=FILE` or `?password_env=NAME` at the end says where a password is (docs/databases.md).{all}",
+                    database_flag(decl.kind, name)
+                ),
+                Interface::Mcp => format!("No tool of `sarfar mcp` gives a program a database: which server a name stands for is for a person to say, not for the caller. Run the program with `sarfar run {}`; `sarfar_check` checks it, and `sarfar_test` runs its tests that do not reach the database.", database_flag(decl.kind, name)),
+            },
+        ),
         Unmet::NotGranted(decl, dir) if decl.kind == AllowKind::Env => {
             let (flag, arg) = (AllowKind::Env.flag(), AllowKind::Env.mcp_argument());
             let fix = match (interface, dir) {
@@ -1428,6 +1664,20 @@ fn hover(decl: &AllowDecl) -> String {
             "{head} It reads {what}, which nothing needs to grant. Only `--strict` (v0.79) requires the declaration; there every file that calls `{function}` declares it, and the file you run covers its imports'."
         );
     }
+    if kind.is_database() {
+        let name = decl.dir.as_ref().map_or("...", |(name, _)| name);
+        let what = if kind == AllowKind::DbRead {
+            "Code in this file may read the database"
+        } else {
+            "Code in this file may read and change the database"
+        };
+        return format!(
+            "`{}`\n\n{what} `{name}` with `db_query`, `db_query_one`, `db_query_optional`{} and `db_transaction`. The person who runs the program says which server `{name}` is and grants it (`{flag} {name}=postgres://USER@localhost/DATABASE`); without a grant the program does not start.{} In an imported file, the file you run must declare it too.",
+            decl.text(),
+            if kind == AllowKind::DbRead { "," } else { ", `db_execute`," },
+            if kind == AllowKind::DbRead { " Every transaction is `READ ONLY`, which the database enforces." } else { "" },
+        );
+    }
     if !kind.takes_dir() {
         return match &decl.dir {
             Some((name, _)) => format!(
@@ -1512,16 +1762,16 @@ mod tests {
             env: EnvAccess::All,
             ..RunOptions::default()
         };
-        let narrowed = grant("t.sfr", "", &declared, &options).unwrap();
+        let narrowed = grant("t.sfr", "", &declared, &options, false).unwrap();
         assert!(matches!(narrowed.read, Access::Everywhere));
         assert!(matches!(narrowed.write, Access::Denied));
         // v0.67: nor the environment.
         assert_eq!(narrowed.env, EnvAccess::Denied);
-        let names = grant("t.sfr", "", &decls("@allow(env: \"A\")\n"), &options).unwrap();
+        let names = grant("t.sfr", "", &decls("@allow(env: \"A\")\n"), &options, false).unwrap();
         assert_eq!(names.env, EnvAccess::Names(vec!["A".to_string()]));
         // Without declarations, the grant is used as given.
         let none = decls("main {\n    echo(1)\n}\n");
-        let same = grant("t.sfr", "", &none, &options).unwrap();
+        let same = grant("t.sfr", "", &none, &options, false).unwrap();
         assert!(matches!(same.write, Access::Everywhere));
         assert_eq!(same.env, EnvAccess::All);
     }

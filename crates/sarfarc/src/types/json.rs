@@ -28,6 +28,10 @@ use crate::span::Span;
 pub(super) enum Use {
     Decode,
     Encode,
+    /// The rows of a database (v0.86), whose types `types::db` checked
+    /// before: read like a document, but a default of a field stands for
+    /// nothing, since every field has its column.
+    Rows,
 }
 
 /// Why a type cannot be carried.
@@ -121,7 +125,7 @@ impl Walk<'_> {
     fn fields(&mut self, owner: &str, shown: &str, fields: &[(String, Type)]) -> Vec<Field> {
         let defaults = match self.usage {
             Use::Decode => self.cx.defaults.get(owner).cloned().unwrap_or_default(),
-            Use::Encode => Vec::new(),
+            Use::Encode | Use::Rows => Vec::new(),
         };
         let mut out = Vec::with_capacity(fields.len());
         for (name, ty) in fields {
@@ -259,7 +263,7 @@ impl Walk<'_> {
             // account number in a document is a secret on arrival. It is
             // never written: `synth_to_json` refuses the type before the
             // walk (`SFR-E0117`).
-            Type::Secret(inner) if self.usage == Use::Decode => {
+            Type::Secret(inner) if self.usage != Use::Encode => {
                 let inner = self.shape(inner);
                 self.push(Shape::Secret(inner))
             }
@@ -276,7 +280,7 @@ impl Walk<'_> {
 /// Whether `ty` mentions a type parameter that is not in `scope`: one a
 /// generic call has not fixed yet, which says nothing about what to
 /// decode.
-fn mentions_free_param(ty: &Type, scope: &[String]) -> bool {
+pub(super) fn mentions_free_param(ty: &Type, scope: &[String]) -> bool {
     match ty {
         Type::Param(name) => !scope.contains(name),
         Type::Array(inner) | Type::Set(inner) | Type::Ref(inner) | Type::RefMut(inner) => {
@@ -296,7 +300,7 @@ fn mentions_free_param(ty: &Type, scope: &[String]) -> bool {
     }
 }
 
-fn result_of(ty: Type) -> Type {
+pub(super) fn result_of(ty: Type) -> Type {
     Type::Enum("Result".into(), vec![ty, Type::String])
 }
 
@@ -346,7 +350,7 @@ impl Checker {
             None => format!("`{ty}` holds"),
         };
         let (verb, call) = match usage {
-            Use::Decode => ("read from", "from_json"),
+            Use::Decode | Use::Rows => ("read from", "from_json"),
             Use::Encode => ("written as", "to_json"),
         };
         let (what, fix) = match problem {
@@ -364,7 +368,7 @@ impl Checker {
             Problem::Param(name) => (
                 format!("the type parameter `{name}`"),
                 match usage {
-                    Use::Decode => format!("`from_json` needs the type itself, and inside this generic code `{name}` stands for any type. Decode in the caller, where the type is written out, `<Type>.from_json(text)`, and pass the decoded value to this function."),
+                    Use::Decode | Use::Rows => format!("`from_json` needs the type itself, and inside this generic code `{name}` stands for any type. Decode in the caller, where the type is written out, `<Type>.from_json(text)`, and pass the decoded value to this function."),
                     Use::Encode => format!("`to_json` needs the type itself, and inside this generic code `{name}` stands for any type. Call `to_json(value)` in the caller, where the value's type is written out, or take a parameter `write: fn({name}) -> string` and pass `fn(v) {{ to_json(v) }}` from there."),
                 },
             ),
@@ -464,7 +468,7 @@ impl Checker {
     /// plain struct's own, with what builds one from the other.
     fn without_field(&self, field: Option<&Inside>, usage: Use) -> String {
         let call = match usage {
-            Use::Decode => "from_json",
+            Use::Decode | Use::Rows => "from_json",
             Use::Encode => "to_json",
         };
         let Some(inside) = field else {
@@ -476,7 +480,7 @@ impl Checker {
         };
         let (data, decl) = (&plain.name, &plain.decl);
         match usage {
-            Use::Decode => {
+            Use::Decode | Use::Rows => {
                 let mut fix = format!("Keep the field out of the type that is read: declare `{decl}`, decode that, `data := {data}.from_json(text)?`, and build the value from it, `{shown}({}, {name}: <function>)`.", plain.copied("data"));
                 if !plain.left_out.is_empty() {
                     fix.push_str(&format!(" `{data}` leaves out {}, which names `{name}`: it is checked when the `{shown}` is built, where breaking it stops the program.", plain.rules_left_out()));
@@ -573,7 +577,7 @@ impl Checker {
     /// Whether a call of `name`, a built-in's name, is the built-in: no
     /// type or constant of the program took the name, and no local hides
     /// it (a function cannot take it, `SFR-E0007`).
-    fn is_builtin_name(&self, name: &str) -> bool {
+    pub(super) fn is_builtin_name(&self, name: &str) -> bool {
         !self.functions.contains_key(name)
             && !self.structs.contains_key(name)
             && !self.enums.contains_key(name)

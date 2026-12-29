@@ -1,0 +1,8 @@
+// A value in the text of a statement: refused before the program runs. The
+// value goes after the SQL, as `$1` (docs/databases.md).
+@allow(db_write: "shop")
+
+main {
+    name := "x'; drop table products; --"
+    echo(db_execute("shop", "delete from products where name = '{name}'"))
+}

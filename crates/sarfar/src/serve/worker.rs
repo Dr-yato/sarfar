@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use sarfarc::audit::AuditHardLimits;
 use sarfarc::chain::AuditKey;
+use sarfarc::db::Databases;
 use sarfarc::diagnostics::ErrorId;
 use sarfarc::entry::{CallReport, CallStatus, EntriesReport};
 use sarfarc::paths::{withhold, withhold_bytes, Withheld};
@@ -78,6 +79,8 @@ pub struct Terms {
     pub read: Grant,
     pub write: Grant,
     pub env: Grant,
+    /// Without their passwords, which the worker reads where the grants say.
+    pub databases: Databases,
     pub hard: Option<AuditHardLimits>,
     pub audit_dir: Option<String>,
     pub audit_records: u64,
@@ -117,7 +120,12 @@ impl Terms {
         if let Some(dir) = &self.audit_dir {
             withhold(Path::new(dir), Withheld::Logs);
         }
+        // A password that is gone since the server started is an `Err` of the
+        // call that needs it.
+        let mut databases = self.databases.clone();
+        let _ = databases.prepare();
         Ok(RunOptions {
+            databases,
             read: self.read.access(),
             write: self.write.access(),
             env: match &self.env {

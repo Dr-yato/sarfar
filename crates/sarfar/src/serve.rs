@@ -198,7 +198,7 @@ fn same_text(a: &str, b: &str) -> bool {
 /// `sarfar serve FILE [options]`. Returns the exit code when the server
 /// ended: 0 when it was asked to, else why it did not start.
 pub fn serve(args: &[String]) -> Result<i32, String> {
-    let config = Config::read(args)?;
+    let mut config = Config::read(args)?;
     let audit = config
         .limits
         .audit_options()
@@ -227,6 +227,11 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             ))
         }
     };
+    // Before anything of the program is read; each worker reads the
+    // passwords again.
+    if let Err(diagnostic) = crate::ready_databases(&mut config.databases)? {
+        return stopped(vec![diagnostic]);
+    }
     let audit_dir = match config
         .limits
         .audit
@@ -261,6 +266,7 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             EnvAccess::All => Grant::All,
             EnvAccess::Names(names) => Grant::These(names.clone()),
         },
+        databases: config.databases.clone(),
         hard: config.limits.hard.audit(),
         audit_dir: audit_dir
             .as_ref()
