@@ -719,6 +719,11 @@ class Tester(fuzz_typed.Tester):
     binary does not end in time and the new one does, there is nothing to compare."""
 
     def pair(self, where, mode, count=True):
+        if mode.name == "few calls, no limit":
+            # A loop around a loop around a loop may take minutes.
+            limit = fuzz_typed.Mode(mode.name, "run", ["--max-steps", str(STEPS)], env=mode.env)
+            if b"SFR-E0064" in (self.run(self.old, where, limit).parts["stderr"] or b""):
+                return self.run(self.old, where, limit), None, None
         old, end, differs = super().pair(where, mode, count)
         if differs and old.code is None:
             with self.lock:
