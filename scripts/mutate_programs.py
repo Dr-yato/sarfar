@@ -22,7 +22,8 @@ both binaries still check the program:
   an array, a tuple, a map, an `if`, a `match`, or an `Option`, or is worked
   out twice;
 - a value becomes an equal one: `1.50d` is `(1.50d + 0.00d)`, or a constant;
-  now and then it becomes another one, at the edge of what a register holds;
+  now and then it becomes another one, at a tie or at the edge of what a
+  register holds, and a rounding another rounding;
 - a variable becomes a field of a struct, an element, or an entry of a map;
 - a `for` is written as a `while`; a call is replaced by the function's body;
 - a loan is put between a variable and those who read it, and a name is used
@@ -67,6 +68,7 @@ TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?(?:e-?\d+)?d?|\w+|:=|\.\.=|[
 # What a program may take as it is, and changed.
 FIRST_STEPS, STEPS = 12_000, 500_000
 TURNS = [3, 3, 7, 45, 45, 60, 90]
+ROUNDINGS = ["HalfUp", "HalfEven", "HalfDown", "Up", "Down", "Floor", "Ceiling"]
 EDGES = {
     "int": ["0", "1", "-1", "2", "3", "7", "100", "4611686018427387903", "4611686018427387904", "-9223372036854775807"],
     "dec": [
@@ -339,6 +341,19 @@ class Changer:
             ways += [f"lent_(&{code})"] * 3
         self.lines[at] = self.lines[at][:start] + self.pick(ways) + self.lines[at][end:]
 
+    def written_between(self):
+        """What an operand before it has read is changed before the value of an
+        expression is there."""
+        writes = [a for a, b in self.starts() if a == b and re.match(r"\s*[a-z]\w*(?:\.\w+|\[\w+\])* = ", self.lines[a])]
+        write = self.pick(writes)
+        for _ in range(30):
+            at, start, end, code = self.one_span(100)
+            if abs(at - write) < 25 and at != write and end > start:
+                line = self.lines[at]
+                inner = f"(if true {{\n{self.lines[write].strip()}\n{code}\n}} else {{ {code} }})"
+                self.lines[at : at + 1] = (line[:start] + inner + line[end:]).split("\n")
+                return
+
     def flag(self, at):
         """A condition that changes from turn to turn, where a loop counts."""
         for i in range(at - 1, max(at - 30, -1), -1):
@@ -375,6 +390,27 @@ class Changer:
             if kind:
                 self.lines[at] = self.lines[at][:start] + self.pick(EDGES[kind]) + self.lines[at][end:]
                 return
+
+    def other_values(self):
+        """All over the program: numbers with more digits than a register has,
+        numbers at a tie, and other roundings."""
+        how = self.pick(["wide", "wide", "tie", "rounding", "rounding"])
+        for at in self.bodies():
+            if how == "rounding":
+                for name in set(re.findall(r"Rounding\.\w+", self.lines[at])):
+                    self.lines[at] = self.lines[at].replace(name, f"Rounding.{self.pick(ROUNDINGS)}")
+                continue
+            for start, end in reversed(spans(self.lines[at])):
+                code = self.lines[at][start:end]
+                if re.fullmatch(r"-?\d[\d.]*d", code) and self.rng.random() < 0.4:
+                    whole, _, part = code[:-1].partition(".")
+                    if how == "tie":
+                        # As many places as before, for `money(d, code)`.
+                        code = f"{whole}.{part[:-1]}5d" if part else f"{whole}d"
+                    else:
+                        more = self.pick(["9", "4611", "2882303761517", "99999999999999", "28823037615171174"])
+                        code = f"{whole}{more}{'.' + part if part else ''}d"
+                    self.lines[at] = self.lines[at][:start] + code + self.lines[at][end:]
 
     def as_constant(self):
         for _ in range(30):
@@ -556,8 +592,8 @@ class Changer:
         self.lines[at : at + 1] = [f"{name} := {match[2]}", f"{self.fresh('p')} := set_(&mut {match[1]}, {name})"]
 
     CHANGES = [
-        (loop_main, 3), (loop_statements, 4), (through, 6), (equal_value, 4), (other_value, 1.5), (as_constant, 1),
-        (named_first, 3), (moved_in, 5), (as_while, 3), (lend, 3), (shadow, 2), (inline, 3), (shown, 4), (left_early, 1), (swapped, 2),
+        (loop_main, 3), (loop_statements, 4), (through, 6), (equal_value, 4), (other_value, 1.5), (other_values, 2), (as_constant, 1),
+        (named_first, 3), (moved_in, 5), (as_while, 3), (lend, 3), (shadow, 2), (inline, 3), (shown, 4), (left_early, 1), (swapped, 2), (written_between, 2),
     ]  # fmt: skip
 
 
