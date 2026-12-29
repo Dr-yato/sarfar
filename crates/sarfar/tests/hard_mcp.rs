@@ -679,7 +679,7 @@ fn several_servers_at_once_share_nothing() {
 fn the_servers_limits_are_its_operators_not_the_calls() {
     // Usage errors, before the server reads anything.
     for (args, says) in [
-        (vec!["--bogus"], "unexpected argument `--bogus` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, `--max-result BYTES`, and `--audit-key-file FILE`; see docs/mcp.md)"),
+        (vec!["--bogus"], "unexpected argument `--bogus` (`sarfar mcp` takes `--hard-memory BYTES`, `--hard-seconds N`, `--max-request BYTES`, `--max-result BYTES`, `--audit-key-file FILE`, `--approvals DIR`, and `--approval-key-file FILE`; see docs/mcp.md)"),
         (vec!["--hard-memory", "1M"], "`--hard-memory` must be at least 128M"),
         (vec!["--hard-seconds", "0"], "`--hard-seconds` needs a whole number of seconds above 0"),
         (vec!["--max-request", "big"], "`--max-request`: `big` is not a size"),

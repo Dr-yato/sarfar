@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.86.
+//! SARFAR compiler library (`sarfarc`) v0.87.
 //!
 //! Pipeline implemented here:
 //!
@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod approvals;
 pub mod ast;
 pub mod audit;
 pub mod builtins;
@@ -287,26 +288,26 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
         Ok(compiled) => compiled,
         Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
-    let options = match capabilities::grant(path, source, &compiled.declared, options, false) {
+    let mut options = match capabilities::grant(path, source, &compiled.declared, options, false) {
         Ok(narrowed) => narrowed,
         Err(diagnostics) => return Report::failure("", diagnostics).with_capabilities(listed),
     };
+    let files = compiled.map.texts();
+    options.approvals.asked = approvals::Asked::of(
+        &files,
+        || audit::shown_files(path, &files, &options.imports),
+        None,
+        &options.args,
+    );
     // The audit log (v0.79) is opened, and its header written, before
     // the program starts: a run that asks for a log never runs without.
     let mut recorder = match &options.audit {
-        Some(audit) => {
-            let files: Vec<(String, String)> = compiled
-                .map
-                .files()
-                .map(|(file, text, _)| (file.to_string(), text.to_string()))
-                .collect();
-            match audit::Recorder::start(path, audit, &options, &files, None) {
-                Ok(recorder) => Some(recorder),
-                Err(diagnostic) => {
-                    return Report::failure("", vec![*diagnostic]).with_capabilities(listed)
-                }
+        Some(audit) => match audit::Recorder::start(path, audit, &options, &files, None) {
+            Ok(recorder) => Some(recorder),
+            Err(diagnostic) => {
+                return Report::failure("", vec![*diagnostic]).with_capabilities(listed)
             }
-        }
+        },
         None => None,
     };
     let exec = execute_audited(
@@ -344,6 +345,7 @@ fn run_source_here(path: &str, source: &str, options: &RunOptions) -> Report {
     };
     report.audit = records.into();
     report.audit_seal = seal.map(Box::new);
+    report.approval = exec.approval;
     report.with_capabilities(listed)
 }
 
@@ -408,6 +410,7 @@ fn call_report(
         capabilities: Vec::new(),
         audit: Vec::new(),
         audit_seal: None,
+        approval: None,
     }
 }
 
@@ -603,8 +606,18 @@ impl ReadyCall {
         } = self;
         let function = function.as_str();
         let report = |status, diagnostics| call_report(function, status, diagnostics);
+        let files = map.texts();
         let run = RunOptions {
             stream: false,
+            approvals: approvals::Approvals {
+                asked: approvals::Asked::of(
+                    &files,
+                    || audit::shown_files(path, &files, &granted.imports),
+                    Some((function, arguments)),
+                    &[],
+                ),
+                store: granted.approvals.store.clone(),
+            },
             entry_arguments: Some(arguments.to_string()),
             audit: asked.audit.clone(),
             call_name: asked.call_name.clone(),
@@ -615,10 +628,6 @@ impl ReadyCall {
         // its `end` the result's, never the result: either may hold secrets.
         let mut recorder = match &run.audit {
             Some(audit) => {
-                let files: Vec<(String, String)> = map
-                    .files()
-                    .map(|(file, text, _)| (file.to_string(), text.to_string()))
-                    .collect();
                 match audit::Recorder::start(path, audit, &run, &files, Some((function, numbers))) {
                     Ok(recorder) => Some(recorder),
                     Err(diagnostic) => {
@@ -643,6 +652,7 @@ impl ReadyCall {
         let mut out = report(CallStatus::Returned, Vec::new());
         out.stdout = exec.stdout;
         out.capabilities = listed;
+        out.approval = exec.approval.map(|approval| *approval);
         // What the stop means for the caller comes first: the log ends with
         // the id the report has (a refused argument is `SFR-E0122` in both).
         let classify = |diag| entry::classify(path, source, &func, &driver, diag);

@@ -297,6 +297,14 @@ pub enum Builtin {
     DbBegin,
     DbCommit,
     DbRollback,
+    /// `require_approval(text, values...)` (v0.87, `docs/approvals.md`): goes
+    /// on only when a person approved exactly this text and these values, and
+    /// stops the program otherwise. The text is a literal.
+    RequireApproval,
+    /// `expect_approved(text)` and `expect_denied(text)`, in a test only: what
+    /// the test answers the next question of the code it runs.
+    ExpectApproved,
+    ExpectDenied,
     /// Map methods (v0.19), named `Map.name`, which no program can write, so
     /// they are only reached through `m.name(...)`.
     MapInsert,
@@ -439,6 +447,9 @@ const TABLE: &[(Builtin, &str, usize, bool)] = &[
     (Builtin::DbBegin, "<db_begin>", 1, true),
     (Builtin::DbCommit, "<db_commit>", 1, true),
     (Builtin::DbRollback, "<db_rollback>", 1, true),
+    (Builtin::RequireApproval, "require_approval", 1, true),
+    (Builtin::ExpectApproved, "expect_approved", 1, true),
+    (Builtin::ExpectDenied, "expect_denied", 1, true),
     (Builtin::MapInsert, "Map.insert", 3, false),
     (Builtin::MapRemove, "Map.remove", 2, false),
     (Builtin::MapGet, "Map.get", 2, true),
@@ -522,7 +533,18 @@ impl Builtin {
             // A value for each parameter of the SQL.
             return self.arity() + crate::db::sql::MAX_PARAMETERS;
         }
+        if self == Builtin::RequireApproval {
+            return self.arity() + crate::approvals::MAX_VALUES;
+        }
         self.arity() + usize::from(EXTRA.contains(&self))
+    }
+
+    /// The built-ins of approvals (v0.87).
+    pub fn is_approval(self) -> bool {
+        matches!(
+            self,
+            Builtin::RequireApproval | Builtin::ExpectApproved | Builtin::ExpectDenied
+        )
     }
 
     /// The built-ins that send a statement to a database (v0.86).

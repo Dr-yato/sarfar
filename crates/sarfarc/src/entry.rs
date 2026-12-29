@@ -264,6 +264,12 @@ pub enum CallStatus {
     /// The call was refused for what the caller passed: a function that
     /// is not an entry (`SFR-E0121`), or arguments (`SFR-E0122`). Exit 5.
     Refused,
+    /// The call stopped at a step that a person has to approve, and nobody
+    /// did (`SFR-E0128`, v0.87). What came before the step was done. The same
+    /// call goes on once it is approved. Exit code 7.
+    NeedsApproval,
+    /// The same, and a person said no (`SFR-E0129`). Exit code 8.
+    Denied,
     /// The program stopped while the call ran: a broken `ensures`, a
     /// run-time error, a step limit. The program's fault. Exit code 1.
     Failed,
@@ -307,6 +313,10 @@ pub struct CallReport {
     /// The hash of the last record of the call's audit log, its seal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audit_seal: Option<String>,
+    /// What a person is asked, or said no to (v0.87): with the statuses
+    /// `needs_approval` and `denied`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<crate::approvals::Pending>,
 }
 
 impl CallReport {
@@ -323,6 +333,7 @@ impl CallReport {
             capabilities: Vec::new(),
             audit: Vec::new(),
             audit_seal: None,
+            approval: None,
         }
     }
 
@@ -343,6 +354,8 @@ impl CallReport {
             CallStatus::Stopped => 6,
             CallStatus::ReturnedErr => 4,
             CallStatus::Refused => 5,
+            CallStatus::NeedsApproval => 7,
+            CallStatus::Denied => 8,
             CallStatus::CannotBeRead => 3,
             _ if self.diagnostics.iter().any(|d| d.id == ErrorId::Io.code()) => 3,
             _ => 1,
@@ -828,6 +841,14 @@ pub(crate) fn classify(
             CallStatus::Refused,
             requires_broken(file, source, func, &diag.message),
         );
+    }
+    for (id, status) in [
+        (ErrorId::ApprovalNeeded, CallStatus::NeedsApproval),
+        (ErrorId::ApprovalDenied, CallStatus::Denied),
+    ] {
+        if diag.id == id.code() {
+            return (status, diag);
+        }
     }
     if in_driver(diag.span.start.line) {
         let mut diag = diag;

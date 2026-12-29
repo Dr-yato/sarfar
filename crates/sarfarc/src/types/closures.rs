@@ -849,6 +849,10 @@ impl Checker {
         if which.is_sql() {
             return self.database_as_value(name, span);
         }
+        // v0.87: and what a person is asked.
+        if which.is_approval() {
+            return self.approval_as_value(which, span);
+        }
         let closure = super::builtins::closure_for(which, expected);
         self.emit(
             ErrorId::NotAFunction,

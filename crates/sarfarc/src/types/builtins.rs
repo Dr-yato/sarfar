@@ -92,7 +92,9 @@ impl Checker {
         let fewest = which.fewest_args();
         let most = which.max_arity();
         if args.len() < fewest || args.len() > most {
-            let wanted = if most > which.arity() {
+            let wanted = if most > which.arity() + 1 {
+                format!("{} to {most}", which.arity())
+            } else if most > which.arity() {
                 format!("{} or {most}", which.arity())
             } else {
                 which.arity().to_string()
@@ -124,6 +126,9 @@ impl Checker {
         }
         if which.is_set() {
             return self.synth_set_builtin(which, args);
+        }
+        if which.is_approval() {
+            return self.synth_approval(which, args, span);
         }
         // `len(&key)` (v0.72): a built-in that only reads its arguments
         // reads a place through `&` as it reads the place itself.
@@ -1478,6 +1483,8 @@ pub(crate) fn is_method_of(which: Builtin, ty: &Type) -> bool {
         DbQuery | DbQueryOne | DbQueryOptional | DbExecute | DbBegin | DbCommit | DbRollback => {
             false
         }
+        // v0.87: one spelling a reviewer searches for.
+        RequireApproval | ExpectApproved | ExpectDenied => false,
         MapInsert | MapRemove | MapGet | MapHas | MapLen | MapKeys | MapValues | SetInsert
         | SetRemove | SetHas | SetLen | SetValues | SetUnion | SetIntersection | SetDifference => {
             false
@@ -1670,6 +1677,10 @@ fn simple_signature(which: Builtin) -> (Vec<Type>, Type) {
             vec![string()],
             Type::Enum("Result".into(), vec![Type::Int, string()]),
         ),
+        // Approvals (v0.87), typed apart. They return nothing.
+        Builtin::RequireApproval | Builtin::ExpectApproved | Builtin::ExpectDenied => {
+            (vec![string()], Type::nothing())
+        }
         // Dates (v0.73), typed apart; these are their signatures.
         Builtin::Date => (vec![Type::Int, Type::Int, Type::Int], Type::Date),
         Builtin::ParseDate => (
@@ -2234,6 +2245,7 @@ fn value_signature(
                 Builtin::WriteFile => &["path", "text"],
                 Builtin::Env | Builtin::EnvSecret => &["name"],
                 which if which.is_sql() => &["database", "sql"],
+                which if which.is_approval() => &["text"],
                 Builtin::Date => &["year", "month", "day"],
                 Builtin::ParseDate => &["s"],
                 Builtin::IsLeapYear => &["year"],

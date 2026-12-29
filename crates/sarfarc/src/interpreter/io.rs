@@ -406,6 +406,7 @@ impl Vm<'_> {
                 }
                 let result =
                     permitted.and_then(|real| write_no_follow(&real, &path, text.as_bytes()));
+                self.asking.files += u64::from(result.is_ok());
                 self.result(result, span)
             }
             // `env_secret` (v0.76) reads as `env` does, and its value is a

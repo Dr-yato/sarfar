@@ -232,6 +232,10 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
     if let Err(diagnostic) = crate::ready_databases(&mut config.databases)? {
         return stopped(vec![diagnostic]);
     }
+    let store = match config.approvals.store()? {
+        Ok(store) => store,
+        Err(diagnostic) => return stopped(vec![*diagnostic]),
+    };
     let audit_dir = match config
         .limits
         .audit
@@ -281,6 +285,12 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
             .as_deref()
             .zip(token.clone())
             .map(|(file, token)| secret(file, token)),
+        approvals: store.as_ref().map(|store| {
+            (
+                store.dir().to_string_lossy().into_owned(),
+                secret(store.key().file(), store.key().expose_hex()),
+            )
+        }),
         snapshot: None,
     };
     let loaded = match load(&config, &terms) {

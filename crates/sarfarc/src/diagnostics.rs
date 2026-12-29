@@ -249,6 +249,15 @@ pub enum ErrorId {
     DatabaseNotGranted,
     /// A transaction begun inside another (v0.86).
     NestedTransaction,
+    /// The run is at a step that a person has to approve, and nobody did
+    /// (v0.87).
+    ApprovalNeeded,
+    /// A person said no to a step of the run (v0.87).
+    ApprovalDenied,
+    /// A call of `require_approval` whose text is not a literal or whose
+    /// values have no name, a request that is too long for a person to read,
+    /// or a test's answer outside a test (v0.87).
+    ApprovalCall,
     /// The worker process of a command or of a `sarfar mcp` call ended
     /// abnormally: a signal, a panic, an exit code no command gives, or it
     /// could not be started. Reported by the process that started it.
@@ -371,6 +380,9 @@ impl ErrorId {
         ErrorId::DatabaseType,
         ErrorId::DatabaseNotGranted,
         ErrorId::NestedTransaction,
+        ErrorId::ApprovalNeeded,
+        ErrorId::ApprovalDenied,
+        ErrorId::ApprovalCall,
     ];
 
     pub fn code(self) -> &'static str {
@@ -489,6 +501,9 @@ impl ErrorId {
             ErrorId::DatabaseType => "SFR-E0125",
             ErrorId::DatabaseNotGranted => "SFR-E0126",
             ErrorId::NestedTransaction => "SFR-E0127",
+            ErrorId::ApprovalNeeded => "SFR-E0128",
+            ErrorId::ApprovalDenied => "SFR-E0129",
+            ErrorId::ApprovalCall => "SFR-E0130",
         }
     }
 
@@ -608,6 +623,9 @@ impl ErrorId {
             ErrorId::DatabaseType => "sfr-e0125",
             ErrorId::DatabaseNotGranted => "sfr-e0126",
             ErrorId::NestedTransaction => "sfr-e0127",
+            ErrorId::ApprovalNeeded => "sfr-e0128",
+            ErrorId::ApprovalDenied => "sfr-e0129",
+            ErrorId::ApprovalCall => "sfr-e0130",
         }
     }
 
@@ -718,6 +736,9 @@ impl ErrorId {
                 Category::Database
             }
             ErrorId::DatabaseNotGranted => Category::Capability,
+            ErrorId::ApprovalNeeded | ErrorId::ApprovalDenied | ErrorId::ApprovalCall => {
+                Category::Approval
+            }
         }
     }
 
@@ -771,6 +792,8 @@ pub enum Category {
     /// Databases (v0.86): a statement or a type one cannot take, or a
     /// transaction inside another.
     Database,
+    /// Approvals by a person (v0.87).
+    Approval,
 }
 
 /// One diagnostic. Human text and JSON are renderings of this struct.
@@ -923,8 +946,8 @@ pub struct Report {
     /// (v0.52), in source order. Left out of the JSON when there are none,
     /// so a program without declarations reports exactly what it did
     /// before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub capabilities: Vec<Capability>,
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub capabilities: Box<[Capability]>,
     /// What the command found about `sarfar.lock` (v0.59), when it ran in
     /// a package and the lock was not current. Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -937,6 +960,10 @@ pub struct Report {
     /// the host to keep away from the log. Left out without a log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit_seal: Option<Box<String>>,
+    /// What a person is asked, or said no to, when the run stopped at a call
+    /// of `require_approval` (v0.87). Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Box<crate::approvals::Pending>>,
     /// What a reviewer reads before running the program (v0.79): given by
     /// a strict check of a program that checks. Left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -949,10 +976,11 @@ impl Report {
             ok: true,
             stdout: stdout.into(),
             diagnostics: Vec::new(),
-            capabilities: Vec::new(),
+            capabilities: Box::default(),
             lock: None,
             audit: Box::default(),
             audit_seal: None,
+            approval: None,
             review: None,
         }
     }
@@ -962,17 +990,18 @@ impl Report {
             ok: false,
             stdout: stdout.into(),
             diagnostics,
-            capabilities: Vec::new(),
+            capabilities: Box::default(),
             lock: None,
             audit: Box::default(),
             audit_seal: None,
+            approval: None,
             review: None,
         }
     }
 
     /// The same report, listing `capabilities` (v0.52).
     pub fn with_capabilities(mut self, capabilities: Vec<Capability>) -> Self {
-        self.capabilities = capabilities;
+        self.capabilities = capabilities.into();
         self
     }
 }
@@ -1000,7 +1029,22 @@ pub fn report_exit_code(report: &Report) -> i32 {
     {
         3
     } else {
-        1
+        report
+            .diagnostics
+            .iter()
+            .find_map(|d| approval_exit_code(&d.id))
+            .unwrap_or(1)
+    }
+}
+
+/// The exit code of a run that ended at a step a person has to approve
+/// (v0.87): 7 when nobody did yet, so that it may be started again later, and
+/// 8 when a person said no.
+pub(crate) fn approval_exit_code(id: &str) -> Option<i32> {
+    match id {
+        id if id == ErrorId::ApprovalNeeded.code() => Some(7),
+        id if id == ErrorId::ApprovalDenied.code() => Some(8),
+        _ => None,
     }
 }
 
@@ -1125,7 +1169,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 114);
+        assert_eq!(seen.len(), 117);
     }
 
     #[test]

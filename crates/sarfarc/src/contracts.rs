@@ -384,6 +384,9 @@ fn does_io(which: Builtin) -> bool {
             | Builtin::DbBegin
             | Builtin::DbCommit
             | Builtin::DbRollback
+            | Builtin::RequireApproval
+            | Builtin::ExpectApproved
+            | Builtin::ExpectDenied
     )
 }
 

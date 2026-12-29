@@ -76,6 +76,8 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value
                     ]}),
                 ),
                 "400": refused("The body is not JSON, or the request is not HTTP as this server reads it. Nothing ran."),
+                "403": refused("A person said no to a step of the call: `status` is `denied` (or a web page sent the request from an origin that is not allowed). The steps before it were done."),
+                "409": refused("The call stopped at a step that a person has to approve: `status` is `needs_approval`, and `approval` says what is asked. The steps before it were done. Once it is approved, the same call goes on past it."),
                 "422": refused("The arguments are refused: `diagnostics` says which and why. Nothing of the function ran."),
                 "500": refused("The program stopped, or its worker process was stopped: it may have done some of its work."),
                 "503": refused("Nothing ran: too much to do, or the server is ending. Send the call again after `Retry-After` seconds.")
@@ -110,14 +112,15 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value
             "properties": {
                 "ok": {"type": "boolean"},
                 "status": {"type": "string", "enum": [
-                    "returned", "returned_err", "refused", "failed", "does_not_check",
-                    "does_not_start", "cannot_be_read", "stopped"
+                    "returned", "returned_err", "refused", "failed", "needs_approval",
+                    "denied", "does_not_check", "does_not_start", "cannot_be_read", "stopped"
                 ]},
                 "function": {"type": "string"},
                 "result": {"description": "What the function returned; `null` when it did not return."},
                 "stdout": {"type": "string"},
                 "diagnostics": {"type": "array", "items": {"$ref": "#/components/schemas/sarfar.Diagnostic"}},
-                "audit_seal": {"type": "string", "description": "The last hash of the call's audit log."}
+                "audit_seal": {"type": "string", "description": "The last hash of the call's audit log."},
+                "approval": {"type": "object", "description": "With the statuses `needs_approval` and `denied`: `digest` names the question, and `request` is the question as exact JSON text."}
             },
             "required": ["ok", "status", "function", "result", "stdout", "diagnostics"]
         }),

@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::audit::{aborted_reason, AuditRecord};
 use crate::package::sha256::{hex, hex_digits, Sha256};
+use crate::paths::Withheld;
 
 /// The hash before the first record: 64 zeros.
 pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -67,6 +68,12 @@ impl AuditKey {
     /// The key in `file`: all of its bytes, as they are. An error says what
     /// is wrong and nothing of what the file holds.
     pub fn read(file: &Path) -> Result<AuditKey, String> {
+        AuditKey::read_as(file, Withheld::Key)
+    }
+
+    /// [`AuditKey::read`] for a key that is withheld as `what`: the one
+    /// approvals are made with is of the same kind.
+    pub(crate) fn read_as(file: &Path, what: Withheld) -> Result<AuditKey, String> {
         // Not a pipe or a device, which could wait for ever.
         let meta = std::fs::metadata(file).map_err(|err| err.to_string())?;
         if !meta.is_file() {
@@ -76,13 +83,17 @@ impl AuditKey {
         std::fs::File::open(file)
             .and_then(|open| open.take(MAX_KEY as u64 + 1).read_to_end(&mut bytes))
             .map_err(|err| err.to_string())?;
-        AuditKey::of(&bytes, file)
+        AuditKey::of_as(&bytes, file, what)
     }
 
     /// The key `bytes`, which the host read from `file`.
     pub fn of(bytes: &[u8], file: &Path) -> Result<AuditKey, String> {
+        AuditKey::of_as(bytes, file, Withheld::Key)
+    }
+
+    fn of_as(bytes: &[u8], file: &Path, what: Withheld) -> Result<AuditKey, String> {
         // Withheld whatever its length: it was meant as a key.
-        crate::paths::withhold(file, crate::paths::Withheld::Key);
+        crate::paths::withhold(file, what);
         if bytes.len() < MIN_KEY {
             return Err(format!(
                 "it holds {} bytes, and a key has at least {MIN_KEY}",
@@ -95,7 +106,7 @@ impl AuditKey {
             ));
         }
         let shared: Arc<[u8]> = bytes.into();
-        crate::paths::withhold_bytes(&shared, crate::paths::Withheld::Key);
+        crate::paths::withhold_bytes(&shared, what);
         let mut block = [0u8; 64];
         if bytes.len() > 64 {
             let mut hash = Sha256::new();
@@ -125,6 +136,14 @@ impl AuditKey {
 
     /// The key [`AuditKey::expose_hex`] wrote.
     pub fn from_hex(digits: &str, file: &Path) -> Result<AuditKey, String> {
+        AuditKey::from_hex_as(digits, file, Withheld::Key)
+    }
+
+    pub(crate) fn from_hex_as(
+        digits: &str,
+        file: &Path,
+        what: Withheld,
+    ) -> Result<AuditKey, String> {
         let digit = |byte: u8| (byte as char).to_digit(16).map(|d| d as u8);
         let bytes: Option<Vec<u8>> = digits
             .as_bytes()
@@ -134,7 +153,12 @@ impl AuditKey {
                 _ => None,
             })
             .collect();
-        AuditKey::of(&bytes.ok_or("it is not hexadecimal")?, file)
+        AuditKey::of_as(&bytes.ok_or("it is not hexadecimal")?, file, what)
+    }
+
+    /// The HMAC-SHA-256 of `text` with the key, as 64 digits.
+    pub(crate) fn mac(&self, text: &[u8]) -> String {
+        hex(&digest(Some(self), "", &[text]))
     }
 
     /// The file the key was read from.

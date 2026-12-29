@@ -110,6 +110,8 @@ $ sarfar call examples/calling.sfr apply_payment --args '{"payment": {"amount": 
 | `returned_err` | 4 | It returned the `Err` of its `Result`. `ok` is still `true`. | Nobody's: the rule's answer |
 | `refused` | 5 | `SFR-E0121` (not an entry) or `SFR-E0122` (arguments, or a `requires` they break). Nothing of the function ran. | The caller's |
 | `failed` | 1 | The program stopped while the call ran: a broken `ensures`, a run-time error, a step, memory, or output limit, also one met while the arguments were decoded or the result encoded (v0.79). | The program's |
+| `needs_approval` | 7 | The call stopped at a step that a person has to approve, and nobody did yet (`SFR-E0128`, v0.87). What came before the step was done. The same call goes on once it is approved (`approvals.md`). | Nobody's |
+| `denied` | 8 | The same, and a person said no (`SFR-E0129`). | Nobody's |
 | `does_not_check` | 1 | The file does not check; nothing ran. | The program's |
 | `does_not_start` | 1 | It checked, and an `@allow` declaration was not granted (`SFR-E0076`). | The run's grant |
 | `cannot_be_read` | 3 | The file, the `--args-file`, or standard input could not be read, or is not UTF-8 (`SFR-E0024`). The report has the same shape. | The run's |

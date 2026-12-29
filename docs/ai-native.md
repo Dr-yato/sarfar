@@ -48,7 +48,7 @@ The design requires:
 - Secret isolation. Since v0.76 a value declared `secret[T]` cannot be shown or written by code whose file does not declare `@allow(reveal)` (`secrets.md`); that is not information-flow control, and not protection against the host.
 - Dependency verification once a package manager exists.
 - Audit logs.
-- A human approval checkpoint before any financial transfer, production deploy, database deletion, credential access, or other sensitive system change.
+- A human approval checkpoint before any financial transfer, production deploy, database deletion, credential access, or other sensitive system change. Since v0.87 a program marks such a step with `require_approval`, and a run goes past it only with a person's yes to exactly its facts (`approvals.md`). A program that does not mark it does not ask; that an operator can demand it is not built.
 
 A program that compiles is not a program that is trusted. Approval is a separate step from a successful build.
 
@@ -63,7 +63,7 @@ Not implemented, and not part of `sarfarc`. The framework would sit beside the l
 - Structured responses
 - Memory and retrieval
 - Observability
-- Human-in-the-loop pauses
+- Human-in-the-loop pauses (the language has the step that waits for a yes since v0.87; asking, notifying, and starting again are the host's)
 - Secure execution of model-produced code
 
 Keeping it out of the compiler means a SARFAR program does not need a model to typecheck, and the compiler does not need a network.

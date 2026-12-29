@@ -1,0 +1,48 @@
+// A payment that a person approves (docs/approvals.md): up to a limit the
+// program pays by itself, and above it only with a yes to exactly this
+// payment.
+const LIMIT := 500d
+
+struct Payment {
+    vendor: string,
+    iban: string,
+    amount: money[EUR],
+    invoice: string
+}
+
+// What is handed to the bank.
+struct Order {
+    iban: string,
+    amount: money[EUR],
+    reference: string
+}
+
+@entry
+pay(payment: Payment) -> Order
+    requires payment.amount > money(0d, "EUR")
+{
+    if payment.amount > money(LIMIT, "EUR") {
+        require_approval("Pay {payment.amount} to {payment.vendor}, IBAN {payment.iban}?", payment.invoice)
+    }
+    return Order(iban: payment.iban, amount: payment.amount, reference: payment.invoice)
+}
+
+example(amount: money[EUR]) -> Payment {
+    return Payment(vendor: "Nordlicht GmbH", iban: "DE02120300000000202051", amount: amount, invoice: "R-1042")
+}
+
+test "a small payment asks nobody" {
+    order := pay(example(money(500d, "EUR")))
+    assert_eq(order.reference, "R-1042")
+}
+
+test "a large one is made after a yes to exactly this payment" {
+    expect_approved("Pay EUR 1250.00 to Nordlicht GmbH, IBAN DE02120300000000202051?")
+    order := pay(example(money(1250d, "EUR")))
+    assert_eq(order.amount, money(1250d, "EUR"))
+}
+
+test "and not after a no" {
+    expect_denied("Pay EUR 1250.00 to Nordlicht GmbH, IBAN DE02120300000000202051?")
+    pay(example(money(1250d, "EUR")))
+}

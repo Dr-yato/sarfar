@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 
+mod approvals;
 mod bound_methods;
 mod builtins;
 mod calls;
@@ -187,6 +188,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         pretyped: HashMap::new(),
         scopes: Vec::new(),
         allow_borrow: false,
+        in_test: false,
         param_scope: None,
         loops: 0,
         value_depth: 0,
@@ -378,6 +380,9 @@ struct Checker {
     /// places a borrow may appear. `synth` consumes it, so nested expressions
     /// never inherit it.
     allow_borrow: bool,
+    /// Inside a `test` block of the program: `expect_approved` and
+    /// `expect_denied` stand nowhere else (v0.87).
+    in_test: bool,
     /// Scope index holding the current function's parameters. A returned
     /// borrow must root in one of them (`SFR-E0036`).
     param_scope: Option<usize>,
@@ -798,7 +803,9 @@ impl Checker {
                 }
                 // A test body follows `main`'s rules (v0.24).
                 Item::Test(test) => {
+                    self.in_test = !crate::entry::in_driver(test.name_span.start.line);
                     let _ = self.check_block(&test.body, None, Vec::new());
+                    self.in_test = false;
                 }
             }
         }

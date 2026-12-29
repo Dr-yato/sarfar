@@ -166,6 +166,14 @@ impl Vm<'_> {
                 let value = self.transaction(which, span)?;
                 self.stack.push(value);
             }
+            // What a test answers (v0.87).
+            Builtin::ExpectApproved | Builtin::ExpectDenied => {
+                let text = self.pop_str(span)?;
+                self.expect_approval(text, which == Builtin::ExpectApproved, span)?;
+            }
+            Builtin::RequireApproval => {
+                return Err(self.internal(span, "a request for an approval was not compiled"))
+            }
             // v0.76.
             Builtin::Secret | Builtin::Reveal | Builtin::Mask | Builtin::Redact => {
                 let value = self.secret_builtin(which, span)?;

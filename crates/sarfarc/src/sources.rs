@@ -245,6 +245,13 @@ impl SourceMap {
             .map(|(i, (path, text))| (path.as_str(), text.as_str(), i as u32 * LINES_PER_FILE + 1))
     }
 
+    /// Every file and its text, in load order.
+    pub(crate) fn texts(&self) -> Vec<(String, String)> {
+        self.files()
+            .map(|(file, text, _)| (file.to_string(), text.to_string()))
+            .collect()
+    }
+
     pub fn fix_all(&self, diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
         diags.into_iter().map(|d| self.fix(d)).collect()
     }

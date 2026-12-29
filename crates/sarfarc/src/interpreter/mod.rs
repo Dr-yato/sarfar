@@ -1,4 +1,4 @@
-//! Interpreter for SARFAR v0.86.
+//! Interpreter for SARFAR v0.87.
 //!
 //! Calls use an explicit heap stack of frames, so SARFAR recursion does not grow
 //! the Rust call stack. [`DEFAULT_RECURSION_LIMIT`] is a runaway guard (how many
@@ -24,6 +24,7 @@ use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::run_options::RunOptions;
 use crate::span::Span;
 
+mod approvals;
 mod budget;
 mod builtins;
 mod compile;
@@ -86,6 +87,9 @@ pub struct ExecOutput {
     /// The JSON text of the result of a call of an entry (v0.78),
     /// when the call returned. `None` for every other run.
     pub result: Option<String>,
+    /// What a person is asked, or said no to, when that stopped the run
+    /// (v0.87).
+    pub approval: Option<Box<crate::approvals::Pending>>,
     /// Interpreter steps taken (v0.79, for the audit log's totals). Since
     /// v0.84 not kept by a run without a limit or a log.
     pub steps: u64,
@@ -138,6 +142,7 @@ pub(crate) fn execute_audited(
                 "interpreter started without a main block",
             )],
             result: None,
+            approval: None,
             steps: 0,
             steps_over: 0,
             stdout_cut: None,
@@ -172,6 +177,7 @@ pub(crate) fn execute_entry(
                 "a call of an entry has no code to run",
             )],
             result: None,
+            approval: None,
             steps: 0,
             steps_over: 0,
             stdout_cut: None,
@@ -541,6 +547,7 @@ impl Prepared {
                     "a currency check was not compiled, so the program was not run",
                 )],
                 result: None,
+                approval: None,
                 steps: 0,
                 steps_over: 0,
                 stdout_cut: None,
@@ -584,6 +591,7 @@ impl Prepared {
             returned: None,
             parsed: Vec::new(),
             db: db::Sessions::default(),
+            asking: approvals::Asking::default(),
             in_test,
             budget: budget::Budget::new(options.max_memory, audited),
             counted_lists: 0,
@@ -607,6 +615,7 @@ impl Prepared {
                     stdout: vm.stdout,
                     diagnostics: vec![diag],
                     result: None,
+                    approval: None,
                 };
             }
             vm.base = vm.slots.len();
@@ -627,6 +636,7 @@ impl Prepared {
         }
         let result = vm.run();
         vm.close_databases();
+        let result = vm.asked_as_expected(result);
         let (steps, memory_peak) = (vm.steps.min(vm.max_steps), vm.peak());
         let steps_over = vm.steps.saturating_sub(vm.max_steps);
         match result {
@@ -634,6 +644,7 @@ impl Prepared {
                 stdout: vm.stdout,
                 diagnostics: Vec::new(),
                 result: vm.io.result,
+                approval: None,
                 steps,
                 steps_over,
                 stdout_cut: None,
@@ -645,6 +656,7 @@ impl Prepared {
                     stdout: vm.stdout,
                     diagnostics: vec![diag],
                     result: None,
+                    approval: vm.asking.pending,
                     steps,
                     steps_over,
                     stdout_cut: None,
@@ -761,6 +773,8 @@ struct Vm<'a> {
     parsed: Vec<json::Parsed>,
     /// The sessions with databases (v0.86).
     db: db::Sessions,
+    /// What was asked of a person (v0.87).
+    asking: approvals::Asking,
     /// Running a test (v0.79): a stop gives `sarfar test`'s advice.
     in_test: bool,
     /// The memory budget (v0.79).
@@ -1043,6 +1057,7 @@ impl<'a> Vm<'a> {
                 span,
             } => self.json(which, codec, span)?,
             Op::Database { ref call, span } => self.database(call, span)?,
+            Op::Approval { ref names, span } => self.approval(names, span)?,
             Op::JsonParse { ref codec, span } => self.json_parse(codec, span)?,
             Op::JsonNeeds { index, target } => {
                 if !self.json_needs(index) {

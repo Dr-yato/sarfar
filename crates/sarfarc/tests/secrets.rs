@@ -814,6 +814,14 @@ const ROWS: &[(&str, &str, &str)] = &[
         "x := db_execute(\"shop\", \"delete from t where a = $1\", s)",
         "SFR-E0117",
     ),
+    // What a person is asked is shown and written down (v0.87).
+    (
+        "require_approval",
+        "require_approval(\"Go?\", s)",
+        "SFR-E0117*",
+    ),
+    ("expect_approved", "expect_approved(s)", "SFR-E0117*"),
+    ("expect_denied", "expect_denied(s)", "SFR-E0117*"),
     // Typed JSON (v0.77): a secret is never written into a document, and
     // a text that is one is not read; a document is decoded into a
     // secret, which is how one arrives.
@@ -934,7 +942,10 @@ fn every_built_in_and_operator_on_a_secret_is_accepted_or_refused_as_the_table_s
             assert!(
                 fix_of(d).contains("sort_by")
                     || fix_of(d).contains("a plain id")
-                    || fix_of(d).contains("a type that holds no secret"),
+                    || fix_of(d).contains("a type that holds no secret")
+                    || fix_of(d).contains("under a name of its own")
+                    // Its place is a test, which this program is not.
+                    || name.starts_with("expect_"),
                 "{}",
                 fix_of(d)
             );
@@ -962,6 +973,9 @@ const NO_METHOD_FORM: &[&str] = &[
     "db_query_one",
     "db_query_optional",
     "db_execute",
+    "require_approval",
+    "expect_approved",
+    "expect_denied",
     "date",
     "from_json",
 ];

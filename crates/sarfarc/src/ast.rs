@@ -1634,6 +1634,50 @@ pub fn literal_text(parts: &[StrPart]) -> Option<String> {
     }
 }
 
+/// The values of a call of `require_approval` (v0.87), those its text names
+/// and then those that follow it, each once and under the name the program
+/// gives it. `None` when the text is not a literal, or a value is not a name
+/// or a field of one: those have a name a person can read, and give the same
+/// value each time they are read.
+pub fn approval_values(args: &[Expr]) -> Option<Vec<(String, &Expr)>> {
+    let Expr::Str { parts, .. } = args.first()? else {
+        return None;
+    };
+    let named = parts.iter().filter_map(|part| match part {
+        StrPart::Expr(value) => Some(value),
+        StrPart::Text(_) => None,
+    });
+    let mut out: Vec<(String, &Expr)> = Vec::new();
+    for value in named.chain(&args[1..]) {
+        if !has_a_name(value) {
+            return None;
+        }
+        let value = match value {
+            Expr::Borrow { expr, .. } => expr,
+            value => value,
+        };
+        let name = crate::pretty::expr_text(value);
+        if !out.iter().any(|(there, _)| *there == name) {
+            out.push((name, value));
+        }
+    }
+    Some(out)
+}
+
+/// Whether `expr` is a name or a field of one, or a loan of either.
+pub fn has_a_name(expr: &Expr) -> bool {
+    match expr {
+        Expr::Borrow {
+            expr,
+            mutable: false,
+            ..
+        } => !matches!(**expr, Expr::Borrow { .. }) && has_a_name(expr),
+        Expr::Name { .. } | Expr::ConstRef { .. } => true,
+        Expr::Field { recv, .. } => has_a_name(recv),
+        _ => false,
+    }
+}
+
 /// One step of a place, borrowed from the expression it came from.
 #[derive(Debug, Clone, Copy)]
 pub enum PlaceStep<'a> {

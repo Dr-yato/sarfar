@@ -134,7 +134,7 @@ impl<'a> Vm<'a> {
 
     /// The program's own place for `span` and the name of the code it is
     /// in: out of the prelude, as a diagnostic points.
-    fn user_site(&self, span: Span) -> (Span, Cow<'a, str>) {
+    pub(super) fn user_site(&self, span: Span) -> (Span, Cow<'a, str>) {
         let funcs: &'a [_] = self.funcs;
         let mut at = span;
         let mut index = self.frames.len().saturating_sub(1);

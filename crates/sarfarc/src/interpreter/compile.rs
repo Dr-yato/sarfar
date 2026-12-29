@@ -1425,6 +1425,14 @@ impl<'a> Compiler<'a> {
                     });
                     return;
                 }
+                // A step a person has to approve (v0.87): the text, and each
+                // value that it names or that follows it, written by
+                // `to_json`. A value is a name or a field of one, which gives
+                // the same value every time it is read.
+                if which == Builtin::RequireApproval {
+                    self.approval(args, *span);
+                    return;
+                }
                 // `push` moves its value in; `pop` and `push` get a `&mut` loan.
                 let mode = if which.reads_only() {
                     Use::Read
@@ -1675,6 +1683,39 @@ impl<'a> Compiler<'a> {
             kinds: kinds.collect::<Option<_>>()?,
             codec,
         })
+    }
+
+    /// `require_approval(text, values...)` (v0.87).
+    fn approval(&mut self, args: &[Expr], span: Span) {
+        let Some(asked) = crate::ast::approval_values(args) else {
+            self.code.push(Op::Fail {
+                span,
+                message: "a request for an approval was not checked",
+            });
+            return;
+        };
+        self.expr(&args[0], Use::Read);
+        let mut names = Vec::with_capacity(asked.len());
+        for (name, value) in asked {
+            let Some(codec) = self.checks.json.get(&value.span()) else {
+                self.code.push(Op::Fail {
+                    span,
+                    message: "a value of a request for an approval has no type to write",
+                });
+                return;
+            };
+            self.operand(value, Use::Read, true);
+            self.code.push(Op::Json {
+                which: Builtin::ToJson,
+                codec: Rc::new(codec.clone()),
+                span: value.span(),
+            });
+            names.push(name);
+        }
+        self.code.push(Op::Approval {
+            names: Rc::new(names),
+            span,
+        });
     }
 
     /// `assert` / `assert_eq` (v0.24). The arguments are read, never moved,

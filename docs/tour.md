@@ -57,7 +57,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.86.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.87.0.
 
 ## Language tour
 
@@ -3880,7 +3880,12 @@ Since v0.40, `sarfar test` also takes a directory. It runs every `.sfr` file und
 
 ```console
 $ sarfar test examples
-running 4 tests in 2 files
+running 7 tests in 3 files
+
+examples/approval.sfr
+test a small payment asks nobody ... ok
+test a large one is made after a yes to exactly this payment ... ok
+test and not after a no ... ok
 
 examples/testing.sfr
 test a stack pops what was pushed last ... ok
@@ -3890,17 +3895,25 @@ test rpn rejects words that are not numbers ... ok
 examples/warehouse.sfr
 test ten of a product cost five percent less ... ok
 
-test result: ok. 4 passed; 0 failed; 0 filtered out
+test result: ok. 7 passed; 0 failed; 0 filtered out
 ```
 
 `--skip TEXT` leaves out the tests whose name contains `TEXT`. It may be given more than once and applies after `--filter`. `--list` prints the tests that would run, without checking or running anything:
 
 ```console
 $ sarfar test examples --list --skip rpn
+examples/approval.sfr: a small payment asks nobody
+examples/approval.sfr: a large one is made after a yes to exactly this payment
+examples/approval.sfr: and not after a no
 examples/testing.sfr: a stack pops what was pushed last
 examples/warehouse.sfr: ten of a product cost five percent less
 $ sarfar test examples --skip rpn
-running 2 tests in 2 files
+running 5 tests in 3 files
+
+examples/approval.sfr
+test a small payment asks nobody ... ok
+test a large one is made after a yes to exactly this payment ... ok
+test and not after a no ... ok
 
 examples/testing.sfr
 test a stack pops what was pushed last ... ok
@@ -3908,7 +3921,7 @@ test a stack pops what was pushed last ... ok
 examples/warehouse.sfr
 test ten of a product cost five percent less ... ok
 
-test result: ok. 2 passed; 0 failed; 0 filtered out; 2 skipped
+test result: ok. 5 passed; 0 failed; 0 filtered out; 2 skipped
 ```
 
 A test that never ends fails instead of hanging. Each test may take 50,000,000 interpreter steps, or `N` with `--timeout-steps N`. In `spin.sfr` the second loop counts the wrong way:
@@ -5526,10 +5539,10 @@ a partner pays EUR 525.41
 a partner pays EUR 525.40
 a partner pays EUR 525.40
 the first partner pays USD 569.70
-audit seal: d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
+audit seal: bb445826c26c87e7535a0b2c2965dffe93a6721156d4e64267ad171ccc5d7842
 8 records: 2 roundings (1 of them a conversion), 1 split, 0 allocations, 0 capability uses, 0 contract failures
 status: finished
-chain: intact, seal d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
+chain: intact, seal bb445826c26c87e7535a0b2c2965dffe93a6721156d4e64267ad171ccc5d7842
 roundings by rule:
   HalfEven: 1
   HalfUp: 1
@@ -5558,8 +5571,8 @@ The audit log of a call names the function and gives the length and SHA-256 of t
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}' --strict --audit vat.jsonl && head -1 vat.jsonl
 {"amount":"19.00","currency":"EUR"}
-audit seal: 1d17317839eed15bb4c0e018eb998d30dd375b69be79adb60e2d35c4116d9259
-{"record":"header","seq":1,"sarfar":"0.86.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"21fc251bbcdf441e25b22cad0c4c05394a934dce126d68ff4ecfc15853238d2e"}
+audit seal: 023ce81d167bb3448814507d01a4a71b7098253607c8ab0a1c77b8e8cf7cf0e4
+{"record":"header","seq":1,"sarfar":"0.87.0","chain":"sha256-v1","files":[{"file":"calling.sfr","bytes":2067,"sha256":"e5f7eac42d5e0ce96de195f7171ba605fd3b34a61ee1201e3acd65a62c5a2cdc"}],"limits":{"max_steps":100000000,"max_memory":268435456,"max_output":16777216,"max_records":100000,"max_bytes":67108864,"max_source":1048576,"hard":{"hard_memory":4563402752,"hard_seconds":160,"hard_wall_seconds":320,"hard_output":135266304}},"strict":true,"access":{"read":null,"write":null,"env":null},"call":{"function":"vat","arguments":{"bytes":64,"sha256":"4e1867ecef693a76dade072d5bb7e0f7904d94968b3b7654a2c358a0d453f123"},"numbers":false},"hash":"4270429bb567230cfbc7fc52d1e1d5c94bfe08916692b7aae262e644f8baceca"}
 ```
 
 The schema of the log and the review is [docs/audit.md](audit.md); what the limits do and do not guarantee, measured, is [docs/security.md](security.md).
@@ -5624,12 +5637,12 @@ A worker that ends by itself gives the command its own output and exit code, byt
 ```console
 $ sarfar run --hard-memory 128M --audit fees.jsonl examples/errors/too-much-at-once.sfr 2>/dev/null; tail -n 2 fees.jsonl; sarfar audit summarize fees.jsonl
 the fee is EUR 3.80
-{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"8f001964498820dbe9e8fd9f14c55757cff50cbe2a5e969937fb783766fe2d02"}
-{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"6ee48253e5ab03fb290879856d5c07884a383f5f1e6266a5c93a244c02b1a807"}
+{"record":"rounding","seq":2,"file":"too-much-at-once.sfr","line":13,"function":"main","builtin":"mul","rule":"HalfUp","named":true,"currency":"EUR","exact":"3.7981","result":"3.80","difference":"0.0019","hash":"df3301b0f2c318d6033f6ad88f475b4d4e1764676f56bf90ff747edc4b0e47ad"}
+{"record":"aborted","seq":3,"reason":"memory","diagnostic":"SFR-E0112","hash":"0c00df066f75d9babeece1dd079b786d78e555d923c2a191a9002cc9b87af05a"}
 3 records: 1 rounding (0 of them conversions), 0 splits, 0 allocations, 0 capability uses, 0 contract failures
 status: incomplete (SFR-E0112)
 INCOMPLETE: the worker process passed its hard memory limit; the log ends where the run was stopped and has no totals
-chain: intact, seal 6ee48253e5ab03fb290879856d5c07884a383f5f1e6266a5c93a244c02b1a807
+chain: intact, seal 0c00df066f75d9babeece1dd079b786d78e555d923c2a191a9002cc9b87af05a
 roundings by rule:
   HalfUp: 1
 rounding differences by currency (result minus exact):
@@ -5741,9 +5754,9 @@ An audit log is only worth something if a changed one can be told from the one t
 
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null && sarfar audit verify invoice.jsonl
-audit seal: d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
+audit seal: bb445826c26c87e7535a0b2c2965dffe93a6721156d4e64267ad171ccc5d7842
 intact and complete: the program finished
-8 records hold, sha256-v1, up to the seal d89cfdbb847ae0622414c389eaca48b6c31c5e6e9fbfe41cb9fe452fcf1b0828
+8 records hold, sha256-v1, up to the seal bb445826c26c87e7535a0b2c2965dffe93a6721156d4e64267ad171ccc5d7842
 note: no seal was compared: whoever can write the file can compute this chain again; `--seal HASH`, with the seal the run printed and you stored elsewhere, shows that it is that run's log
 ```
 
@@ -5752,7 +5765,7 @@ One cent changed in one record is found, with its line:
 ```console
 $ sarfar run --strict --audit invoice.jsonl examples/audited_invoice.sfr > /dev/null 2>&1; sed -i 's/251.66/251.67/' invoice.jsonl; sarfar audit verify invoice.jsonl
 ALTERED: line 2: its hash is not that of the hash before it and its bytes: this record was edited, or it is from another log, or the records before it were replaced
-1 record hold, sha256-v1, up to the seal be093bee29cf3833496087e98f0add169264c1003545b5033e014c95f6b696f4
+1 record hold, sha256-v1, up to the seal cb31cc4ec6912e18dfc68f7de94deb878be6fe74cf0cd56173915ec3998fbb80
 ```
 
 What a chain does not show by itself: whoever can write the whole file can compute all of it again. So store the seal somewhere the log's keeper cannot write, and give it back with `--seal HASH`; or chain with a key that only the host has (`--audit-key-file FILE`). [docs/audit.md](audit.md) has the format, exact enough to check a log without SARFAR.
@@ -5917,3 +5930,52 @@ test result: ok. 1 passed; 0 failed; 0 filtered out
 ```
 
 The server is on this machine or behind a tunnel, as there is no TLS. The types, the errors, what a transaction promises, the limits, and what is left out are in [docs/databases.md](databases.md).
+
+### Approval by a person
+
+Since v0.87 a program can stop at a step until a person said yes to it. [`examples/approval.sfr`](../examples/approval.sfr) pays small invoices by itself and asks above a limit:
+
+```sfr
+if payment.amount > money(LIMIT, "EUR") {
+    require_approval("Pay {payment.amount} to {payment.vendor}, IBAN {payment.iban}?", payment.invoice)
+}
+```
+
+`require_approval` returns only after a yes. Without one the run ends there, and nothing after the call is done:
+
+```console
+$ sarfar call examples/approval.sfr pay --args-file large-payment.json; echo "exit code $?"
+error[SFR-E0128]: stopped for the approval of a person: "Pay EUR 1250.00 to Nordlicht GmbH, IBAN DE02120300000000202051?": nobody has approved it yet
+  --> examples/approval.sfr:25:9
+   |
+25 |         require_approval("Pay {payment.amount} to {payment.vendor}, IBAN {payment.iban}?", payment.invoice)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = suggested fix: Start it with `--approvals DIR --approval-key-file KEY`: the question goes into DIR, and a person who holds the key answers it with `sarfar approve` (docs/approvals.md).
+   = docs: docs/diagnostics.md#sfr-e0128
+exit code 7
+```
+
+**The person decides on facts, not on a program's word.** The question holds the text, every value in it once more by its name, the place, the hash of every source file, and the arguments of the call. With `--approvals DIR --approval-key-file KEY` it is a file in `DIR`; the person reads it with `sarfar approve`, which shows control characters and hidden marks as numbers, and answers `yes` or `no`. The program is then started again in the same way:
+
+```console
+$ head -c 32 /dev/urandom > key; PAY="sarfar call examples/approval.sfr pay --args-file large-payment.json --approvals asked --approval-key-file key"; $PAY 2>/dev/null; sarfar approve asked/*.request.json --key-file key --by ann --yes >/dev/null; $PAY; $PAY 2>/dev/null; echo "exit code $?"
+{"iban":"DE02120300000000202051","amount":{"amount":"1250.00","currency":"EUR"},"reference":"R-1042"}
+exit code 7
+```
+
+**The yes is for these facts, and for one time**: the last call above asks again. Another amount, another argument, or one changed letter of the program is another question. The answer is made with a key that the program cannot read, and that the one who asks for the run must not be able to read either: a server started by somebody else (`sarfar serve --approvals DIR --approval-key-file KEY`, which answers 409 until the person did) is the way to give an agent a step it cannot approve itself.
+
+**A test says what the person answers**, and with it, word for word, what they are asked:
+
+```console
+$ sarfar test examples/approval.sfr
+running 3 tests
+test a small payment asks nobody ... ok
+test a large one is made after a yes to exactly this payment ... ok
+test and not after a no ... ok
+
+test result: ok. 3 passed; 0 failed; 0 filtered out
+```
+
+What happens to the steps before the question, why a question belongs inside `db_transaction`, who should hold the key, and what is left out are in [docs/approvals.md](approvals.md).
