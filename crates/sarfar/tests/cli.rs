@@ -5069,3 +5069,52 @@ fn call_takes_the_limits_strict_mode_and_the_audit_log_of_run() {
     assert!(err.contains("SFR-E0046"), "{err}");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// v0.94: a person reads what `check --strict` and `call --list` print before
+/// they let a program run or serve. No text of the program, a rule's, a
+/// directory's, or a comment's, tells the terminal to hide the lines that
+/// SARFAR wrote, or to turn one around.
+#[test]
+fn no_text_of_a_program_paints_over_its_review() {
+    let dir = temp_dir("painted");
+    let file = dir.join("p.sfr");
+    let source = "@allow(write: \"o\u{1b}[8mut/\")
+
+/// Pays.\u{1b}[2K\u{202e}
+@entry
+pay(who: string) -> int
+    requires who != \"\u{1b}[8m\u{202e}\u{9b}2A\"
+{
+    return write_file(\"out/x\", who).unwrap_or(0)
+}
+";
+    fs::write(&file, source).unwrap();
+    for (command, options) in [("check", &["--strict"][..]), ("call", &["--list"])] {
+        let output = sarfar()
+            .arg(command)
+            .arg(&file)
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let out = String::from_utf8(output.stdout).unwrap();
+        let err = String::from_utf8(output.stderr).unwrap();
+        for text in [&out, &err] {
+            assert!(
+                text.chars()
+                    .all(|c| c == '\n' || !(c.is_control() || c == '\u{202e}')),
+                "{text:?}"
+            );
+        }
+        assert!(
+            out.contains("requires who != \"\\u{1b}[8m\\u{202e}\\u{9b}2A\"\n"),
+            "{out}"
+        );
+        assert!(out.contains("    what a call can do: writes files\n"), "{out}");
+        assert!(out.contains("    | Pays.\\u{1b}[2K\\u{202e}\n"), "{out}");
+        if command == "check" {
+            assert!(err.contains("SFR-E0145"), "{err}");
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

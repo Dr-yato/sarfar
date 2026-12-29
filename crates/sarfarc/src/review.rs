@@ -258,7 +258,7 @@ impl Told<'_> {
     fn reach(&self, entry: &Function, files: &[String]) -> Reach {
         let sig = self.entries.iter().find(|e| e.name_span == entry.name_span);
         match (self.paths, sig) {
-            (Some(paths), Some(sig)) => paths.reach(sig, files),
+            (Some(paths), Some(sig)) => paths.reach(sig, files).told(),
             _ => Reach::default(),
         }
     }

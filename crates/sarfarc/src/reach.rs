@@ -301,7 +301,7 @@ impl Paths {
 
     /// What a call of `entry` can do. `files` names the program's files, for
     /// a review.
-    pub(crate) fn reach(&self, entry: &EntrySig, files: &[String]) -> Reach {
+    pub(crate) fn reach<'a>(&'a self, entry: &EntrySig, files: &[String]) -> Reach {
         let holds_struct = |p: &crate::entry::EntryParam| {
             let mut shapes = p.codec.shapes.iter();
             shapes.any(|shape| matches!(shape, crate::json::Shape::Struct(_)))
@@ -340,11 +340,11 @@ impl Paths {
                 lost |= start(self.follow(edge), &mut from, &mut queue);
             }
         }
-        let mut found: Vec<(Kind, Option<String>, Option<usize>, Span)> = Vec::new();
-        let mut seen: HashSet<(Kind, Option<String>)> = HashSet::new();
-        let mut note = |(kind, name, span): &Effect, at: Option<usize>| {
-            if seen.insert((*kind, name.clone())) {
-                found.push((*kind, name.clone(), at, *span));
+        let mut found: Vec<(Kind, Option<&str>, Option<usize>, Span)> = Vec::new();
+        let mut seen: HashSet<(Kind, Option<&str>)> = HashSet::new();
+        let mut note = |(kind, name, span): &'a Effect, at: Option<usize>| {
+            if seen.insert((*kind, name.as_deref())) {
+                found.push((*kind, name.as_deref(), at, *span));
             }
         };
         while let Some(at) = queue.pop_front() {
@@ -371,44 +371,56 @@ impl Paths {
                 note(effect, None);
             }
         }
+        // A list of thousands says nothing to a reader, and every entry of a
+        // program may have it: then it is any variable, or any directory.
+        let variables = found.iter().filter(|(k, ..)| *k == Kind::Env).count();
+        let named = |allow: AllowKind| {
+            let names = self.declared.named(allow);
+            let few = names.len() <= MAX_NAMED;
+            names.into_iter().filter(move |_| few)
+        };
         let mut uses: Vec<(Kind, Use)> = Vec::new();
         for (kind, name, at, span) in &found {
             // To write a database is to read it too.
-            if *kind == Kind::DbRead && seen.contains(&(Kind::DbWrite, name.clone())) {
+            if *kind == Kind::DbRead && seen.contains(&(Kind::DbWrite, *name)) {
                 continue;
             }
-            let mut via = Vec::new();
-            let mut next = *at;
-            while let Some(at) = next {
-                via.extend(self.pieces[at].label.clone());
-                next = from.get(&at).copied().flatten();
+            if *kind == Kind::Env && variables > MAX_NAMED {
+                if uses.iter().any(|(k, _)| k == kind) {
+                    continue;
+                }
             }
-            via.reverse();
+            let via = match files {
+                [] => Vec::new(),
+                _ => self.way(*at, &from),
+            };
             let file = file_index(span.start.line).and_then(|i| files.get(i));
-            let one = |name: Option<String>, dir: Option<String>| Use {
+            let one = |name: Option<&str>, dir: Option<&str>| Use {
                 kind: kind.name().to_string(),
-                name: name.map(|name| visible(&name)),
-                dir: dir.map(|dir| visible(&dir)),
+                name: name.map(visible),
+                dir: dir.map(visible),
                 via: via.clone(),
                 file: file.cloned(),
                 line: file.map(|_| local_line(span.start.line)),
             };
-            let allow = match kind {
-                Kind::Read => Some(AllowKind::Read),
-                Kind::Write => Some(AllowKind::Write),
-                Kind::Env if name.is_none() => Some(AllowKind::Env),
-                _ => None,
-            };
             // A run is held to what the file that is run declares, so a
             // path or a name chosen while it runs is one of those.
-            match allow.map(|allow| (allow, self.declared.named(allow))) {
-                Some((AllowKind::Env, names)) if !names.is_empty() => {
-                    uses.extend(names.into_iter().map(|name| (*kind, one(Some(name), None))));
+            let before = uses.len();
+            match kind {
+                Kind::Env if variables > MAX_NAMED => {}
+                Kind::Env if name.is_none() => {
+                    uses.extend(named(AllowKind::Env).map(|n| (*kind, one(Some(&n), None))));
                 }
-                Some((_, dirs)) if !dirs.is_empty() => {
-                    uses.extend(dirs.into_iter().map(|dir| (*kind, one(None, Some(dir)))));
+                Kind::Read => {
+                    uses.extend(named(AllowKind::Read).map(|d| (*kind, one(None, Some(&d)))));
                 }
-                _ => uses.push((*kind, one(name.clone(), None))),
+                Kind::Write => {
+                    uses.extend(named(AllowKind::Write).map(|d| (*kind, one(None, Some(&d)))));
+                }
+                _ => uses.push((*kind, one(*name, None))),
+            }
+            if uses.len() == before {
+                uses.push((*kind, one(None, None)));
             }
         }
         let key = |(kind, one): &(Kind, Use)| (*kind, one.name.clone(), one.dir.clone());
@@ -418,8 +430,35 @@ impl Paths {
             read_only: !uses.iter().any(|(kind, _)| kind.changes()),
             text: words(&uses),
             uses: uses.into_iter().map(|(_, one)| one).collect(),
-            held: found.into_iter().map(|(kind, name, ..)| (kind, name)).collect(),
+            held: found
+                .into_iter()
+                .map(|(kind, name, ..)| (kind, name.map(String::from)))
+                .collect(),
         }
+    }
+}
+
+/// The most variables, and the most directories, that are named one by one.
+const MAX_NAMED: usize = 100;
+
+/// The most functions a way names: of a longer one its beginning and its
+/// end, with `…` between them.
+const MAX_WAY: usize = 21;
+
+impl Paths {
+    /// The functions from the entry to the piece `at`, as `from` has them.
+    fn way(&self, mut at: Option<usize>, from: &HashMap<usize, Option<usize>>) -> Vec<String> {
+        let mut found = Vec::new();
+        while let Some(here) = at {
+            found.extend(self.pieces[here].label.as_ref());
+            at = from.get(&here).copied().flatten();
+        }
+        let mut way: Vec<String> = found.iter().rev().map(|name| name.to_string()).collect();
+        if way.len() > MAX_WAY {
+            let half = MAX_WAY / 2;
+            way.splice(half..way.len() - half, ["…".to_string()]);
+        }
+        way
     }
 }
 
@@ -436,6 +475,12 @@ impl Default for Reach {
 }
 
 impl Reach {
+    /// The same for a reader only: no call is held to it.
+    pub(crate) fn told(mut self) -> Reach {
+        self.held = Vec::new();
+        self
+    }
+
     /// The same without the ways and the places, which are the program's
     /// inside: for whoever calls an entry.
     pub(crate) fn outside(mut self) -> Reach {
@@ -444,7 +489,7 @@ impl Reach {
             one.file = None;
             one.line = None;
         }
-        self
+        self.told()
     }
 
     /// `granted`, the grants of a run, without what the entry cannot use.

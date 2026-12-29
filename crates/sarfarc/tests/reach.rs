@@ -730,6 +730,95 @@ neither(n: int) -> int {
     }
 }
 
+/// `READ ONLY` holds what a statement changes in the tables. What it does
+/// besides, it does all the same, so an entry with one is not said to read,
+/// also in a program that may do no more; and it runs as it did.
+#[test]
+fn a_query_that_acts_is_no_reading() {
+    let shop = pg::server(|_, _| pg::Reply::Rows(vec![("n", pg::INT8)], vec![pg::cells(&["1"])]));
+    let source = "@allow(db_read: \"shop\")
+
+@entry
+wakes(n: int) -> int {
+    r: Result[int, string] := db_query_one(\"shop\", \"select length(pg_notify('a', 'b')::text)\")
+    return r.unwrap_or(0)
+}
+
+@entry
+adds(n: int) -> int {
+    r: Result[int, string] := db_query_one(\"shop\", \"select total_of(n) from sold\")
+    return r.unwrap_or(0)
+}
+";
+    let dir = Dir::new("acts");
+    let mut options = all(&dir, &shop.grant());
+    options.databases.granted[0].writes = false;
+    let found = entries("test.sfr", source);
+    for (entry, text) in [
+        (&found[0], "writes the database `shop`"),
+        (&found[1], "reads the database `shop`"),
+    ] {
+        assert_eq!(entry.reach.text, text);
+        assert_eq!(entry.reach.read_only, text.starts_with("reads"));
+        let args = "{\"n\": 1}";
+        let call = call_source_with("test.sfr", source, &entry.name, args, &options, false);
+        assert_eq!(call.result.as_deref(), Some("1"), "{:?}", call.diagnostics);
+    }
+    let log = shop.log();
+    let begins = log.iter().filter(|l| l.starts_with("begin"));
+    assert!(
+        begins.clone().count() == 2 && begins.clone().all(|l| l.contains(" read only;")),
+        "{log:?}"
+    );
+}
+
+/// What is found of every entry stays small and quick to find, however a
+/// program is written: this one had thousands of entries that each named
+/// thousands of variables by a way of thousands of functions.
+#[test]
+fn a_program_cannot_make_its_claims_endless() {
+    let mut source = String::from("@allow(env)\n");
+    for at in 0..600 {
+        let next = match at {
+            0 => "n".to_string(),
+            _ => format!("g{}(n)", at - 1),
+        };
+        source.push_str(&format!(
+            "g{at}(n: int) -> int {{\n    y := env(\"V{at}\").is_some()\n    return {next}\n}}\n"
+        ));
+    }
+    for at in 0..600 {
+        source.push_str(&format!(
+            "@entry\ne{at}(n: int) -> int {{\n    return g599(n)\n}}\n"
+        ));
+    }
+    let options = RunOptions {
+        strict: true,
+        ..RunOptions::default()
+    };
+    let review = check_source_with("test.sfr", &source, &options)
+        .review
+        .unwrap();
+    assert!(serde_json::to_string(&review).unwrap().len() < 1_000_000);
+    let reach = &review.entries[0].reach;
+    assert_eq!(reach.text, "reads environment variables");
+    // A long way has its beginning and its end.
+    let deep = source.replace("env(\"V", "contains(\"V").replace(").is_some()", ", \"x\")");
+    let deep = deep.replacen("contains(\"V0\", \"x\")", "env(\"V0\").is_some()", 1);
+    let review = check_source_with("test.sfr", &deep, &options)
+        .review
+        .unwrap();
+    let one = &review.entries[0].reach.uses[0];
+    assert_eq!(one.name.as_deref(), Some("V0"));
+    assert_eq!(one.via.len(), 21);
+    assert_eq!((&*one.via[0], &*one.via[10], &*one.via[20]), ("e0", "…", "g0"));
+    // The call has the one variable still.
+    let mut options = all(&Dir::new("deep"), NOWHERE);
+    options.databases = Default::default();
+    let call = call_source_with("test.sfr", &deep, "e0", "{\"n\": 7}", &options, false);
+    assert_eq!(call.result.as_deref(), Some("7"), "{:?}", call.diagnostics);
+}
+
 // ---------------------------------------------------- programs of its own
 
 /// A small generator, so that a failure is found again: xorshift.
