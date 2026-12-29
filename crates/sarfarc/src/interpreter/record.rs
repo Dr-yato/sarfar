@@ -594,229 +594,250 @@ impl Vm<'_> {
                 _ => 0,
             })
             .sum();
-        paths.saturating_add(self.reads(which, argc))
+        let lent = |i: usize| matches!(self.stack.get(base + i), Some(Value::Ref { .. }));
+        paths.saturating_add(loans_weight(which, argc, |i| self.arg(argc, i), lent))
     }
 
-    /// The steps a built-in that reads its texts character by character
-    /// costs besides the copy of them (limits): one per 256 bytes, by copy
-    /// or by loan. Parsing a number, testing characters, changing case,
-    /// trimming, and searching cost up to 50 times a normal step per step
-    /// charged by the copy alone.
+    /// See [`text_weight`].
     pub(super) fn text_read_weight(&self, which: crate::ast::Builtin, argc: usize) -> u64 {
-        use crate::ast::Builtin;
-        let reads = matches!(
-            which,
-            Builtin::ParseInt
-                | Builtin::ParseFloat
-                | Builtin::ParseDecimal
-                | Builtin::ParseMoney
-                | Builtin::ParseIntBase
-                | Builtin::ParseDate
-                | Builtin::IsDigit
-                | Builtin::IsAlpha
-                | Builtin::IsSpace
-                | Builtin::Upper
-                | Builtin::Lower
-                | Builtin::Trim
-                | Builtin::TrimStart
-                | Builtin::TrimEnd
-                | Builtin::Slice
-                | Builtin::Find
-                | Builtin::LastFind
-                | Builtin::Contains
-                | Builtin::Words
-                | Builtin::Lines
-                | Builtin::Split
-                | Builtin::Replace
-                | Builtin::Chars
-                | Builtin::StartsWith
-                | Builtin::EndsWith
-                | Builtin::StripPrefix
-                | Builtin::StripSuffix
-                | Builtin::CharCode
-                | Builtin::Len
-        );
-        if !reads {
-            return 0;
-        }
-        (0..argc)
-            .map(|i| match self.arg(argc, i) {
-                Some(Value::Str(text)) => text.len() as u64 / 256,
-                _ => 0,
-            })
-            .sum()
+        text_weight(which, argc, |i| self.arg(argc, i))
     }
 
-    /// [`Vm::loan_weight`] but for the paths of the loans.
-    fn reads(&self, which: crate::ast::Builtin, argc: usize) -> u64 {
-        use crate::ast::Builtin;
-        // `len` of an array is known; of a text, its characters are
-        // counted, a step per 1,024 bytes when it is lent (v0.79).
-        if which == Builtin::Len {
-            let lent = matches!(self.stack.last(), Some(Value::Ref { .. }));
-            return match self.arg(argc, 0) {
-                Some(Value::Str(text)) if lent => (text.len() / 1024) as u64,
-                _ => 0,
-            };
-        }
-        if matches!(
-            which,
-            Builtin::Push
-                | Builtin::Pop
-                | Builtin::MapInsert
-                | Builtin::MapRemove
-                | Builtin::MapGet
-                | Builtin::MapHas
-                | Builtin::MapLen
-                | Builtin::SetInsert
-                | Builtin::SetRemove
-                | Builtin::SetHas
-                | Builtin::SetLen
-                // These count what they read themselves, after.
-                | Builtin::SetUnion
-                | Builtin::SetIntersection
-                | Builtin::SetDifference
-        ) {
-            return 0;
-        }
-        // `sort` and `reverse` count every element they move, loaned or
-        // not (v0.40), before they move it (v0.79).
-        let any = matches!(which, Builtin::Sort | Builtin::Reverse);
-        let base = self.stack.len().saturating_sub(argc);
-        let mut total = 0u64;
-        for i in 0..argc {
-            if !any && !matches!(self.stack.get(base + i), Some(Value::Ref { .. })) {
-                continue;
-            }
-            // What is inside the elements counts too (v0.79): `contains`
-            // of a list of lists compares every inner element, and a
-            // list of long texts every byte.
-            total = total.saturating_add(self.arg(argc, i).map_or(0, super::value::weight));
-        }
-        total
-    }
-
-    /// The exact size of what a built-in that can build much from little
-    /// will return, worked out from its arguments before it runs (v0.79),
-    /// and the steps it costs: one per element and per 1,024 bytes of
-    /// text, as [`super::value::weight`] counts the result. `repeated`,
-    /// `chars`, `replace`, `join`, `split` of a text, `lines`, `words`,
-    /// `pad_start`, `pad_end`, `pad_center`, and `to_array`. `None` for
-    /// every other built-in, whose result is counted after it runs.
+    /// See [`result_size`].
     pub(super) fn result_size(
         &self,
         which: crate::ast::Builtin,
         argc: usize,
     ) -> Option<(u64, u64)> {
-        use crate::ast::Builtin;
-        let text = |i: usize| match self.arg(argc, i) {
-            Some(Value::Str(text)) => Some(text.as_str()),
-            _ => None,
+        result_size(which, argc, |i| self.arg(argc, i))
+    }
+}
+
+/// The steps a built-in that reads its texts character by character
+/// costs besides the copy of them (limits): one per 256 bytes, by copy
+/// or by loan. Parsing a number, testing characters, changing case,
+/// trimming, and searching cost up to 50 times a normal step per step
+/// charged by the copy alone.
+/// `arg`: its arguments, through a loan.
+pub(super) fn text_weight<'v>(
+    which: crate::ast::Builtin,
+    argc: usize,
+    arg: impl Fn(usize) -> Option<&'v Value>,
+) -> u64 {
+    use crate::ast::Builtin;
+    let reads = matches!(
+        which,
+        Builtin::ParseInt
+            | Builtin::ParseFloat
+            | Builtin::ParseDecimal
+            | Builtin::ParseMoney
+            | Builtin::ParseIntBase
+            | Builtin::ParseDate
+            | Builtin::IsDigit
+            | Builtin::IsAlpha
+            | Builtin::IsSpace
+            | Builtin::Upper
+            | Builtin::Lower
+            | Builtin::Trim
+            | Builtin::TrimStart
+            | Builtin::TrimEnd
+            | Builtin::Slice
+            | Builtin::Find
+            | Builtin::LastFind
+            | Builtin::Contains
+            | Builtin::Words
+            | Builtin::Lines
+            | Builtin::Split
+            | Builtin::Replace
+            | Builtin::Chars
+            | Builtin::StartsWith
+            | Builtin::EndsWith
+            | Builtin::StripPrefix
+            | Builtin::StripSuffix
+            | Builtin::CharCode
+            | Builtin::Len
+    );
+    if !reads {
+        return 0;
+    }
+    (0..argc)
+        .map(|i| match arg(i) {
+            Some(Value::Str(text)) => text.len() as u64 / 256,
+            _ => 0,
+        })
+        .sum()
+}
+
+/// [`Vm::loan_weight`] but for the paths of the loans. `lent`: whether an
+/// argument is one.
+pub(super) fn loans_weight<'v>(
+    which: crate::ast::Builtin,
+    argc: usize,
+    arg: impl Fn(usize) -> Option<&'v Value>,
+    lent: impl Fn(usize) -> bool,
+) -> u64 {
+    use crate::ast::Builtin;
+    // `len` of an array is known; of a text, its characters are
+    // counted, a step per 1,024 bytes when it is lent (v0.79).
+    if which == Builtin::Len {
+        return match arg(0) {
+            Some(Value::Str(text)) if lent(argc - 1) => (text.len() / 1024) as u64,
+            _ => 0,
         };
-        let one_text = |len: u64| Some((text_size(len), len / 1024));
-        let texts =
-            |n: u64, bytes: u64| Some((texts_size(n, bytes), n.saturating_add(bytes / 1024)));
-        match which {
-            Builtin::Repeated if argc == 2 => {
-                let Some(Value::Int(n)) = self.arg(argc, 1) else {
-                    return None;
-                };
-                let n = u64::try_from(*n).ok()?;
-                // Past its own cap, `repeated` refuses with its own error.
-                if (text(0)?.chars().count() as u64).saturating_mul(n)
-                    > super::text::MAX_BUILT as u64
-                {
-                    return None;
-                }
-                one_text((text(0)?.len() as u64).saturating_mul(n))
-            }
-            Builtin::PadStart | Builtin::PadEnd | Builtin::PadCenter if argc >= 2 => {
-                let Some(Value::Int(width)) = self.arg(argc, 1) else {
-                    return None;
-                };
-                let width = u64::try_from(*width).unwrap_or(0);
-                if width > super::text::MAX_BUILT as u64 {
-                    return None;
-                }
-                let fill = if argc == 3 {
-                    text(2)?.len().max(1) as u64
-                } else {
-                    1
-                };
-                let whole = text(0)?;
-                let have = whole.chars().count() as u64;
-                one_text(
-                    (whole.len() as u64)
-                        .saturating_add(width.saturating_sub(have).saturating_mul(fill)),
-                )
-            }
-            Builtin::Chars if argc == 1 => {
-                // One character a part: no part reaches 1,024 bytes.
-                let text = text(0)?;
-                let n = text.chars().count() as u64;
-                Some((texts_size(n, text.len() as u64), n))
-            }
-            Builtin::Replace if argc == 3 => {
-                let (whole, from, to) = (text(0)?, text(1)?, text(2)?);
-                if from.is_empty() {
-                    return None;
-                }
-                let matches = whole.matches(from).count() as u64;
-                let len = (whole.len() as u64)
-                    .saturating_sub(matches.saturating_mul(from.len() as u64))
-                    .saturating_add(matches.saturating_mul(to.len() as u64));
-                // Each match is a piece of work of its own (v0.79, second
-                // review: a megabyte of one-character matches cost 150
-                // times a normal step per step charged by bytes alone).
-                Some((text_size(len), len / 1024 + matches / 8))
-            }
-            Builtin::Join if argc == 2 => {
-                let Some(Value::Array(items)) = self.arg(argc, 0) else {
-                    return None;
-                };
-                let sep = text(1)?.len() as u64;
-                let mut len = sep.saturating_mul(items.len().saturating_sub(1) as u64);
-                for item in items {
-                    if let Value::Str(part) = item {
-                        len = len.saturating_add(part.len() as u64);
-                    }
-                }
-                one_text(len)
-            }
-            Builtin::Split if argc == 2 => {
-                let (whole, sep) = (text(0)?, text(1)?);
-                if sep.is_empty() {
-                    return None;
-                }
-                let matches = whole.matches(sep).count() as u64;
-                let bytes = (whole.len() as u64).saturating_sub(matches * sep.len() as u64);
-                texts(matches + 1, bytes)
-            }
-            // A line per `\n`, and one after the last unless the text
-            // ends there; at most the text's bytes.
-            Builtin::Lines if argc == 1 => {
-                let whole = text(0)?;
-                let breaks = whole.bytes().filter(|&b| b == b'\n').count() as u64;
-                let n = if whole.is_empty() {
-                    0
-                } else {
-                    breaks + u64::from(!whole.ends_with('\n'))
-                };
-                texts(n, whole.len() as u64)
-            }
-            Builtin::Words if argc == 1 => {
-                let whole = text(0)?;
-                let n = whole.split_whitespace().count() as u64;
-                texts(n, whole.len() as u64)
-            }
-            Builtin::ToArray if argc == 1 => {
-                let Some(Value::Range(range)) = self.arg(argc, 0) else {
-                    return None;
-                };
-                let count = u64::try_from(range.count()).unwrap_or(u64::MAX);
-                texts(count, 0)
-            }
-            _ => None,
+    }
+    if matches!(
+        which,
+        Builtin::Push
+            | Builtin::Pop
+            | Builtin::MapInsert
+            | Builtin::MapRemove
+            | Builtin::MapGet
+            | Builtin::MapHas
+            | Builtin::MapLen
+            | Builtin::SetInsert
+            | Builtin::SetRemove
+            | Builtin::SetHas
+            | Builtin::SetLen
+            // These count what they read themselves, after.
+            | Builtin::SetUnion
+            | Builtin::SetIntersection
+            | Builtin::SetDifference
+    ) {
+        return 0;
+    }
+    // `sort` and `reverse` count every element they move, loaned or
+    // not (v0.40), before they move it (v0.79).
+    let any = matches!(which, Builtin::Sort | Builtin::Reverse);
+    let mut total = 0u64;
+    for i in 0..argc {
+        if !any && !lent(i) {
+            continue;
         }
+        // What is inside the elements counts too (v0.79): `contains`
+        // of a list of lists compares every inner element, and a
+        // list of long texts every byte.
+        total = total.saturating_add(arg(i).map_or(0, super::value::weight));
+    }
+    total
+}
+
+/// The exact size of what a built-in that can build much from little
+/// will return, worked out from its arguments before it runs (v0.79),
+/// and the steps it costs: one per element and per 1,024 bytes of
+/// text, as [`super::value::weight`] counts the result. `repeated`,
+/// `chars`, `replace`, `join`, `split` of a text, `lines`, `words`,
+/// `pad_start`, `pad_end`, `pad_center`, and `to_array`. `None` for
+/// every other built-in, whose result is counted after it runs.
+pub(super) fn result_size<'v>(
+    which: crate::ast::Builtin,
+    argc: usize,
+    arg: impl Fn(usize) -> Option<&'v Value>,
+) -> Option<(u64, u64)> {
+    use crate::ast::Builtin;
+    let text = |i: usize| match arg(i) {
+        Some(Value::Str(text)) => Some(text.as_str()),
+        _ => None,
+    };
+    let one_text = |len: u64| Some((text_size(len), len / 1024));
+    let texts = |n: u64, bytes: u64| Some((texts_size(n, bytes), n.saturating_add(bytes / 1024)));
+    match which {
+        Builtin::Repeated if argc == 2 => {
+            let Some(Value::Int(n)) = arg(1) else {
+                return None;
+            };
+            let n = u64::try_from(*n).ok()?;
+            // Past its own cap, `repeated` refuses with its own error.
+            if (text(0)?.chars().count() as u64).saturating_mul(n) > super::text::MAX_BUILT as u64 {
+                return None;
+            }
+            one_text((text(0)?.len() as u64).saturating_mul(n))
+        }
+        Builtin::PadStart | Builtin::PadEnd | Builtin::PadCenter if argc >= 2 => {
+            let Some(Value::Int(width)) = arg(1) else {
+                return None;
+            };
+            let width = u64::try_from(*width).unwrap_or(0);
+            if width > super::text::MAX_BUILT as u64 {
+                return None;
+            }
+            let fill = if argc == 3 {
+                text(2)?.len().max(1) as u64
+            } else {
+                1
+            };
+            let whole = text(0)?;
+            let have = whole.chars().count() as u64;
+            one_text(
+                (whole.len() as u64)
+                    .saturating_add(width.saturating_sub(have).saturating_mul(fill)),
+            )
+        }
+        Builtin::Chars if argc == 1 => {
+            // One character a part: no part reaches 1,024 bytes.
+            let text = text(0)?;
+            let n = text.chars().count() as u64;
+            Some((texts_size(n, text.len() as u64), n))
+        }
+        Builtin::Replace if argc == 3 => {
+            let (whole, from, to) = (text(0)?, text(1)?, text(2)?);
+            if from.is_empty() {
+                return None;
+            }
+            let matches = whole.matches(from).count() as u64;
+            let len = (whole.len() as u64)
+                .saturating_sub(matches.saturating_mul(from.len() as u64))
+                .saturating_add(matches.saturating_mul(to.len() as u64));
+            // Each match is a piece of work of its own (v0.79, second
+            // review: a megabyte of one-character matches cost 150
+            // times a normal step per step charged by bytes alone).
+            Some((text_size(len), len / 1024 + matches / 8))
+        }
+        Builtin::Join if argc == 2 => {
+            let Some(Value::Array(items)) = arg(0) else {
+                return None;
+            };
+            let sep = text(1)?.len() as u64;
+            let mut len = sep.saturating_mul(items.len().saturating_sub(1) as u64);
+            for item in items {
+                if let Value::Str(part) = item {
+                    len = len.saturating_add(part.len() as u64);
+                }
+            }
+            one_text(len)
+        }
+        Builtin::Split if argc == 2 => {
+            let (whole, sep) = (text(0)?, text(1)?);
+            if sep.is_empty() {
+                return None;
+            }
+            let matches = whole.matches(sep).count() as u64;
+            let bytes = (whole.len() as u64).saturating_sub(matches * sep.len() as u64);
+            texts(matches + 1, bytes)
+        }
+        // A line per `\n`, and one after the last unless the text
+        // ends there; at most the text's bytes.
+        Builtin::Lines if argc == 1 => {
+            let whole = text(0)?;
+            let breaks = whole.bytes().filter(|&b| b == b'\n').count() as u64;
+            let n = if whole.is_empty() {
+                0
+            } else {
+                breaks + u64::from(!whole.ends_with('\n'))
+            };
+            texts(n, whole.len() as u64)
+        }
+        Builtin::Words if argc == 1 => {
+            let whole = text(0)?;
+            let n = whole.split_whitespace().count() as u64;
+            texts(n, whole.len() as u64)
+        }
+        Builtin::ToArray if argc == 1 => {
+            let Some(Value::Range(range)) = arg(0) else {
+                return None;
+            };
+            let count = u64::try_from(range.count()).unwrap_or(u64::MAX);
+            texts(count, 0)
+        }
+        _ => None,
     }
 }

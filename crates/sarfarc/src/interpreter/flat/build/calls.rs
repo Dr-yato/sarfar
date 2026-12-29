@@ -629,6 +629,7 @@ impl<'a> Builder<'_, 'a> {
             Some(Op::Deref { .. })
                 if owned && left == 1 && !self.facts.targets.contains(&until) =>
             {
+                self.pending += 1;
                 until + 1
             }
             _ => until,

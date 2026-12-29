@@ -20,6 +20,7 @@ use std::rc::Rc;
 
 use super::super::hot::Hot;
 use super::super::ops::{Loop, Op, PathOp};
+use super::super::reads;
 use super::super::slots::Var;
 use super::super::value::Value;
 use super::super::{CompiledFn, Vm};
@@ -583,7 +584,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             flat,
             code,
             hot: if vm.metered() {
-                &compiled.fast.hot
+                &compiled.fast.charged
             } else {
                 &compiled.fast.free
             },
@@ -1032,11 +1033,18 @@ impl<'b, 'a> Builder<'b, 'a> {
             stack = stack.saturating_sub(pops) + pushes;
             most = most.max(stack);
         }
+        // A path may do what `unwrap_or` does without its frame, where that
+        // frame would find its place.
+        let calls = |op: &Op| matches!(op, Op::Call { .. });
+        let (frames, scopes) = match self.code[ip..next].iter().any(calls) {
+            true => (1, reads::UNWRAP_SCOPES),
+            false => (0, 0),
+        };
         for state in [before, &self.state] {
             self.most = self.most.max(Needs {
                 bytes: self.vm.state_bytes(state) + text_bytes,
-                frames: 0,
-                scopes: state.scopes.len(),
+                frames,
+                scopes: state.scopes.len() + scopes,
                 stack: most.max(state.stack.len()),
             });
         }

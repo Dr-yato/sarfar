@@ -31,9 +31,11 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::budget;
 use super::flat::Kind;
-use super::hot::Program;
+use super::hot::{short, Program};
 use super::ops::{Loop, Op, PathOp};
+use super::record::places;
 use super::slots::Var;
 use super::value::{
     display_value, values_equal, Fields, MapKey, Name, RefStep, Shape, Steps, Value,
@@ -44,6 +46,11 @@ use crate::date::Date;
 use crate::decimal::{Dec, Rounding, MAX_SCALE};
 use crate::money::Money;
 use crate::span::Span;
+
+mod charged;
+
+pub(super) use charged::UNWRAP_SCOPES;
+use charged::{deep, key_held, Inserted};
 
 /// A field that code reads, with the position it had in the shape it was
 /// last looked for in: nearly always the only one it ever meets.
@@ -85,6 +92,9 @@ pub(super) struct Place {
     stacked: usize,
     /// The op that reads it and those that bring its other indexes.
     pub(super) ops: usize,
+    /// The ops copy the value that is that many steps along; `None` for a loan
+    /// (v0.93: a run that counts is charged for the copy).
+    copied: Option<usize>,
 }
 
 enum Step {
@@ -144,6 +154,8 @@ pub(super) struct Read {
     stacked: usize,
     then: Then,
     ops: usize,
+    /// See [`deep`].
+    deep: usize,
 }
 
 /// A `for` loop over a place.
@@ -185,6 +197,10 @@ impl Walk {
 pub(super) struct Unwrap {
     /// Where its two `return`s are: for the value, for the fallback.
     returns: (Span, Span),
+    /// How many ops lead to each, and how many of them copy the first
+    /// argument (v0.93).
+    some: (u64, u64),
+    none: (u64, u64),
 }
 
 /// What the paths of a function refer to.
@@ -236,8 +252,37 @@ pub(super) fn unwrap_of(code: &[Op]) -> Option<Unwrap> {
         Some(Op::Load { var, take: true, .. }) if var.at > 1
     );
     let only = returns.next().is_none();
+    // The ops that run when the first test holds, or the second.
+    let way = |holds: usize| {
+        let (mut ip, mut tests) = (0, 0);
+        let (mut ops, mut copies) = (0, 0);
+        loop {
+            ops += 1;
+            match code.get(ip)? {
+                Op::Load { take: false, .. } => copies += 1,
+                Op::JumpIfFalse { target, .. } => {
+                    tests += 1;
+                    if tests <= holds {
+                        ip = *target;
+                        continue;
+                    }
+                }
+                Op::Return { .. } => return Some((ops, copies)),
+                Op::Enter
+                | Op::Exit
+                | Op::Load { .. }
+                | Op::Bind { .. }
+                | Op::Field { .. }
+                | Op::IsVariant { .. } => {}
+                _ => return None,
+            }
+            ip += 1;
+        }
+    };
     (only && falls_back && gives && prelude(value.1) && prelude(fallback.1)).then_some(Unwrap {
         returns: (value.1, fallback.1),
+        some: way(0)?,
+        none: way(1)?,
     })
 }
 
@@ -268,6 +313,7 @@ impl Linker<'_> {
     /// The place that the op at `end - 1` reads or lends, with the ops that
     /// bring its indexes when those only read.
     fn place(&self, at: u32, path: &[PathOp], end: usize) -> (Place, usize) {
+        let lent = matches!(self.ops[end - 1], Op::Borrow { .. });
         let count = path.iter().filter(|op| matches!(op, PathOp::Index)).count();
         let mut simple = Vec::new();
         let mut start = end - 1;
@@ -298,6 +344,7 @@ impl Linker<'_> {
         let ops = end - start;
         let place = Place {
             at,
+            copied: (!lent).then_some(path.len()),
             steps,
             stacked,
             ops,
@@ -317,7 +364,7 @@ impl Linker<'_> {
             Op::Bool(b) => literal(Value::Bool(*b)),
             Op::Str(_) | Op::Concat { .. } => {
                 let (text, start) = self.text(end)?;
-                Some((From::Literal(Value::Str(text.to_string())), start))
+                Some((From::Literal(literal_text(text, end - start)), start))
             }
             Op::MakeStruct {
                 name,
@@ -342,6 +389,7 @@ impl Linker<'_> {
                     steps: Vec::new(),
                     stacked: 0,
                     ops: 1,
+                    copied: Some(0),
                 };
                 Some((From::Place(place), last))
             }
@@ -469,6 +517,7 @@ impl Linker<'_> {
                 return Some((
                     Read {
                         act: Act::GetOr(unwrap),
+                        deep: deep(&args, stacked),
                         args,
                         stacked,
                         then: Then::Push,
@@ -483,6 +532,7 @@ impl Linker<'_> {
         Some((
             Read {
                 act,
+                deep: deep(&args, stacked),
                 args,
                 stacked,
                 then,
@@ -579,9 +629,7 @@ pub(super) fn find(ops: &[Op], program: &Program, reads: &mut Reads) -> Vec<Foun
             Op::Float(x) => literal(reads, Value::Float(*x), 1),
             Op::Decimal(d) => literal(reads, Value::Decimal(*d), 1),
             Op::Str(_) => match linker.text(at + 3) {
-                Some((text, start)) if start == at => {
-                    literal(reads, Value::Str(text.to_string()), 3)
-                }
+                Some((text, start)) if start == at => literal(reads, literal_text(text, 3), 3),
                 _ => continue,
             },
             Op::Borrow { var, path, .. } if !path.is_empty() => {
@@ -629,12 +677,14 @@ pub(super) fn find(ops: &[Op], program: &Program, reads: &mut Reads) -> Vec<Foun
         }
         let (place, start) = linker.place(var.at, path, at + 1);
         let stacked = place.stacked;
+        let args = vec![Arg {
+            from: From::Place(place),
+            currency: None,
+        }];
         reads.reads.push(Read {
             act: Act::Copy,
-            args: vec![Arg {
-                from: From::Place(place),
-                currency: None,
-            }],
+            deep: deep(&args, 0),
+            args,
             stacked,
             then: Then::Push,
             ops: at + 1 - start,
@@ -655,6 +705,29 @@ pub(super) fn find(ops: &[Op], program: &Program, reads: &mut Reads) -> Vec<Foun
         }
     }
     found
+}
+
+/// A text that `ops` ops make: with the room that it gets from being added to
+/// an empty one, or none.
+fn literal_text(text: &str, ops: usize) -> Value {
+    if ops == 1 {
+        return Value::Str(text.to_string());
+    }
+    let mut made = String::new();
+    made.push_str(text);
+    Value::Str(made)
+}
+
+/// A copy of a literal with the same room, which counts.
+pub(super) fn literal_copy(value: &Value) -> Value {
+    match value {
+        Value::Str(text) => {
+            let mut copy = String::with_capacity(text.capacity());
+            copy.push_str(text);
+            Value::Str(copy)
+        }
+        value => value.clone(),
+    }
 }
 
 fn fields(path: &[PathOp]) -> bool {
@@ -768,6 +841,19 @@ fn split(text: &str, sep: &str) -> Value {
     })
 }
 
+/// The register for what a plain read made.
+fn cell_of(read: &Read, kind: Kind, result: &Value) -> Option<i64> {
+    match result {
+        Value::Struct { shape, fields } if matches!(read.then, Then::Unwrap) => {
+            if shape.name != "Result.Ok" {
+                return None;
+            }
+            kind.cell(fields.first()?)
+        }
+        value => kind.cell(value),
+    }
+}
+
 impl<'a> Vm<'a> {
     /// The value a place stands for.
     #[inline(always)]
@@ -804,7 +890,11 @@ impl<'a> Vm<'a> {
     }
 
     /// The variable that owns a place, and the path inside it.
-    fn owner_of(&self, place: &Place, indexes: &[Value]) -> Option<(usize, Name, Steps)> {
+    fn owner_of<const COUNTS: bool>(
+        &self,
+        place: &Place,
+        indexes: &[Value],
+    ) -> Option<(usize, Name, Steps)> {
         let at = Var {
             at: place.at,
             name: 0,
@@ -835,7 +925,12 @@ impl<'a> Vm<'a> {
                 Value::Struct { fields, .. } => fields.get(position)?,
                 _ => return None,
             };
-            path = path.with(RefStep::At(position));
+            // Where memory counts, with the room that the ops give it.
+            if COUNTS {
+                path.push(RefStep::At(position));
+            } else {
+                path = path.with(RefStep::At(position));
+            }
         }
         Some((owner, name, path))
     }
@@ -863,29 +958,44 @@ impl<'a> Vm<'a> {
         Some(value)
     }
 
+    /// A copy of the argument at `i`, which is not on the stack.
+    fn argument_copy(&self, read: &Read, i: usize) -> Option<Value> {
+        Some(match &read.args.get(i)?.from {
+            From::Literal(value) => literal_copy(value),
+            _ => self.argument(read, i)?.clone(),
+        })
+    }
+
     /// Run a read, whose first op is at `ip`, and return where to go on.
     /// `None` when the ops must do it: then nothing has changed.
-    pub(super) fn read_in_place(&mut self, read: &'a Read, ip: usize) -> Option<usize> {
+    pub(super) fn read_in_place<const COUNTS: bool>(
+        &mut self,
+        read: &'a Read,
+        ip: usize,
+    ) -> Option<usize> {
+        if COUNTS {
+            return self.read_charged(read, ip);
+        }
         let next = ip + read.ops;
         if let Act::Builtin(Builtin::MapInsert | Builtin::SetInsert) = read.act {
-            return self.insert(read, next);
+            return self.insert(read, next).map(|inserted| inserted.to);
         }
-        let result = self.read_value(read)?;
+        let result = self.read_value::<false>(read)?;
         self.end_read(read, result, next)
     }
 
     /// The same for a read that makes one plain value, of the kind `kind`,
     /// for a register (v0.89).
-    pub(super) fn read_plain(&mut self, read: &'a Read, kind: Kind) -> Option<i64> {
-        let cell = match self.read_value(read)? {
-            Value::Struct { shape, fields } if matches!(read.then, Then::Unwrap) => {
-                if shape.name != "Result.Ok" {
-                    return None;
-                }
-                kind.cell(fields.first()?)?
-            }
-            value => kind.cell(&value)?,
-        };
+    pub(super) fn read_plain<const COUNTS: bool>(
+        &mut self,
+        read: &'a Read,
+        kind: Kind,
+    ) -> Option<i64> {
+        if COUNTS {
+            return self.plain_charged(read, kind);
+        }
+        let result = self.read_value::<false>(read)?;
+        let cell = cell_of(read, kind, &result)?;
         if read.stacked > 0 {
             let base = self.stack.len().checked_sub(read.stacked)?;
             self.stack.truncate(base);
@@ -895,9 +1005,12 @@ impl<'a> Vm<'a> {
 
     /// What a read makes of its arguments, which stay where they are.
     #[inline(always)]
-    fn read_value(&mut self, read: &'a Read) -> Option<Value> {
+    fn read_value<const COUNTS: bool>(&mut self, read: &'a Read) -> Option<Value> {
         Some(match &read.act {
             Act::Copy => self.argument(read, 0)?.clone(),
+            Act::Binary(BinOp::Add) if matches!(self.argument(read, 0)?, Value::Str(_)) => {
+                self.add_texts::<COUNTS>(read)?
+            }
             Act::Binary(op) => {
                 self.compare_or_compute(*op, self.argument(read, 0)?, self.argument(read, 1)?)?
             }
@@ -921,7 +1034,7 @@ impl<'a> Vm<'a> {
                 };
                 let (value, span) = match entry(map, self.argument(read, 1)?)? {
                     Some(value) => (value.clone(), unwrap.returns.0),
-                    None => (self.argument(read, 2)?.clone(), unwrap.returns.1),
+                    None => (self.argument_copy(read, 2)?, unwrap.returns.1),
                 };
                 self.note_return(span);
                 value
@@ -934,7 +1047,7 @@ impl<'a> Vm<'a> {
                     };
                     Value::Int(super::builtins::parse_int_literal(text).ok()?)
                 }
-                _ => self.result_of(*which, read)?,
+                _ => self.result_of::<COUNTS>(*which, read)?,
             },
         })
     }
@@ -1009,7 +1122,7 @@ impl<'a> Vm<'a> {
 
     /// What a built-in that only reads makes of its arguments, or `None`
     /// where it reports an error or has a case not known here.
-    fn result_of(&self, which: Builtin, read: &Read) -> Option<Value> {
+    fn result_of<const COUNTS: bool>(&self, which: Builtin, read: &Read) -> Option<Value> {
         let text = |i: usize| match self.argument(read, i)? {
             Value::Str(text) => Some(text.as_str()),
             _ => None,
@@ -1064,6 +1177,7 @@ impl<'a> Vm<'a> {
                     };
                     length += part.len() + sep.len();
                 }
+                length = length.saturating_sub(sep.len());
                 let mut joined = String::with_capacity(length);
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
@@ -1125,6 +1239,13 @@ impl<'a> Vm<'a> {
                 let end = usize::try_from(int(2)?).ok()?;
                 match self.argument(read, 0)? {
                     Value::Array(items) => Value::Array(items.get(start..end)?.to_vec()),
+                    // Where memory counts, with the room that the op gives it.
+                    Value::Str(text) if COUNTS => {
+                        if start > end || end > text.chars().count() {
+                            return None;
+                        }
+                        Value::Str(text.chars().skip(start).take(end - start).collect())
+                    }
                     Value::Str(text) if text.is_ascii() => {
                         Value::Str(text.get(start..end)?.to_string())
                     }
@@ -1241,7 +1362,7 @@ impl<'a> Vm<'a> {
     }
 
     /// `m.insert(key, value)` and `s.insert(value)`.
-    fn insert(&mut self, read: &'a Read, next: usize) -> Option<usize> {
+    fn insert(&mut self, read: &'a Read, next: usize) -> Option<Inserted> {
         // The key and the value, copied unless they are on the stack.
         let base = self.stack.len().checked_sub(read.stacked)?;
         let (slot, path) = match &read.args.first()?.from {
@@ -1250,7 +1371,7 @@ impl<'a> Vm<'a> {
                 _ => return None,
             },
             From::Place(place) => {
-                let (slot, _, path) = self.owner_of(place, &[])?;
+                let (slot, _, path) = self.owner_of::<false>(place, &[])?;
                 (slot, path)
             }
             From::Literal(_) => return None,
@@ -1275,36 +1396,63 @@ impl<'a> Vm<'a> {
             owned[i - 1] = match &read.args[i].from {
                 // A loan on the stack stays one, as the op leaves it.
                 From::Stack => std::mem::replace(self.stack.get_mut(base + i)?, Value::Bool(false)),
-                _ => self.argument(read, i)?.clone(),
+                _ => self.argument_copy(read, i)?,
             };
         }
         let [key, value] = owned;
         let key = MapKey::from_value(key)?;
         self.stack.truncate(base);
+        let key_bytes = if self.budget.on { key_held(&key) } else { 0 };
+        let mut inserted = Inserted {
+            to: next,
+            new: true,
+            nodes: 0,
+            gone: 0,
+            result: 0,
+        };
         let result = match self.value_at_mut(slot, &path)? {
             Value::Map(map) => {
-                let before = map.insert(key, value);
+                let before = map.len();
+                let old = map.insert(key, value);
+                inserted.nodes = budget::nodes(map.len()) - budget::nodes(before);
+                inserted.new = old.is_none();
+                if old.is_some() {
+                    inserted.gone = key_bytes;
+                }
                 if matches!(read.then, Then::Drop) {
-                    return Some(next);
+                    if let Some(old) = &old {
+                        inserted.gone += budget::least_extra(old);
+                    }
+                    return Some(inserted);
                 }
                 let point = Span::point(1, 1);
-                match before {
-                    Some(value) => self.variant("Option.Some", vec![value], point).ok()?,
+                match old {
+                    Some(value) => {
+                        inserted.result = places(1);
+                        self.variant("Option.Some", vec![value], point).ok()?
+                    }
                     None => self.variant("Option.None", Vec::new(), point).ok()?,
                 }
             }
-            Value::Set(set) => Value::Bool(set.insert(key)),
+            Value::Set(set) => {
+                let before = set.len();
+                let new = set.insert(key);
+                inserted.nodes = budget::nodes(set.len()) - budget::nodes(before);
+                inserted.new = new;
+                if !new {
+                    inserted.gone = key_bytes;
+                }
+                Value::Bool(new)
+            }
             _ => return None,
         };
         // The arguments are gone.
         match (read.then, &result) {
-            (Then::JumpIf(when, to), Value::Bool(b)) => {
-                return Some(if *b == when { to } else { next });
-            }
-            (Then::Drop, _) => {}
+            (Then::JumpIf(when, to), Value::Bool(b)) if *b == when => inserted.to = to,
+            (Then::JumpIf(..), Value::Bool(_)) | (Then::Drop, _) => {}
             _ => self.stack.push(result),
         }
-        Some(next)
+        Some(inserted)
     }
 
     /// Start a `for` loop over a place, and return where to go on.
@@ -1319,7 +1467,7 @@ impl<'a> Vm<'a> {
                     return None;
                 }
                 let len = items.len();
-                let (slot, owner, path) = self.owner_of(place, &[])?;
+                let (slot, owner, path) = self.owner_of::<false>(place, &[])?;
                 let state = Loop::ForLoan {
                     slot,
                     owner,
@@ -1396,11 +1544,11 @@ impl<'a> Vm<'a> {
     }
 
     /// Lend a place whose indexes are on the stack.
-    pub(super) fn lend_place(&mut self, place: &Place) -> bool {
+    pub(super) fn lend_place<const COUNTS: bool>(&mut self, place: &Place) -> bool {
         let Some(base) = self.stack.len().checked_sub(place.stacked) else {
             return false;
         };
-        let Some((slot, name, path)) = self.owner_of(place, &self.stack[base..]) else {
+        let Some((slot, name, path)) = self.owner_of::<COUNTS>(place, &self.stack[base..]) else {
             return false;
         };
         self.stack.truncate(base);
@@ -1409,13 +1557,14 @@ impl<'a> Vm<'a> {
     }
 
     /// Write the value on the stack to a place, whose indexes are below it.
-    pub(super) fn write_place(&mut self, place: &Place) -> bool {
+    /// The answer is what certainly went with the old one, where that counts.
+    pub(super) fn write_place<const COUNTS: bool>(&mut self, place: &Place) -> Option<u64> {
         // An invariant may look at what was written.
         if !self.invariants.is_empty() {
-            return false;
+            return None;
         }
         let Some(base) = self.stack.len().checked_sub(place.stacked + 1) else {
-            return false;
+            return None;
         };
         let at = Var {
             at: place.at,
@@ -1423,22 +1572,30 @@ impl<'a> Vm<'a> {
         }
         .slot(self.base);
         let writable = self.slots.get(at).is_some_and(|slot| {
-            slot.bound && (slot.mutable || matches!(slot.value, Some(Value::Ref { .. })))
+            let lends = match &slot.value {
+                Some(Value::Ref { path, .. }) => !COUNTS || short(path),
+                _ => slot.mutable,
+            };
+            slot.bound && lends
         });
         if !writable {
-            return false;
+            return None;
         }
-        let Some((slot, _, path)) = self.owner_of(place, &self.stack[base..]) else {
-            return false;
+        let Some((slot, _, path)) = self.owner_of::<COUNTS>(place, &self.stack[base..]) else {
+            return None;
         };
         let Some(value) = self.stack.pop() else {
-            return false;
+            return None;
         };
         self.stack.truncate(base);
+        let mut gone = 0;
         if let Some(target) = self.value_at_mut(slot, &path) {
+            if COUNTS {
+                gone = budget::least_extra(target);
+            }
             *target = value;
         }
-        true
+        Some(gone)
     }
 
     /// `unwrap_or` of the two values on the stack, without a call.

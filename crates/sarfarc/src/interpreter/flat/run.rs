@@ -739,7 +739,7 @@ impl<'a> Vm<'a> {
                     Ins::Read(id) => {
                         let group = &groups[id as usize];
                         let read = self.funcs[func].fast.read(group.read);
-                        match self.read_in_place(read, group.from as usize) {
+                        match self.read_in_place::<COUNTS>(read, group.from as usize) {
                             Some(went) if went == group.until as usize => {}
                             Some(went) => {
                                 let mut jumps = group.jumps.iter();
@@ -900,7 +900,7 @@ impl<'a> Vm<'a> {
                     Ins::ReadPlain(kind, to, id) => {
                         let group = &groups[id as usize];
                         let read = self.funcs[func].fast.read(group.read);
-                        match self.read_plain(read, kind) {
+                        match self.read_plain::<COUNTS>(read, kind) {
                             Some(cell) => set!(to, cell),
                             None => break 'frame End::Part(id as usize, group.from as usize),
                         }
