@@ -122,17 +122,6 @@ report(month: date, invoices: int, sales: [RateTotal], credits: [RateTotal], rec
     return Report(month: month, invoices: invoices, net: net_of(&sales) - net_of(&credits), tax: tax_of(&sales) - tax_of(&credits), sales: sales, credits: credits, received: received, refunded: refunded)
 }
 
-// Why this payment cannot be taken, if it cannot.
-payment_problem(balance: &Balance, amount: money[EUR]) -> Option[string] {
-    if amount <= nothing() {
-        return Option.Some(value: "a payment is more than nothing")
-    }
-    if amount > balance.open {
-        return Option.Some(value: "{amount} is more than the {balance.open} that are open")
-    }
-    return Option.None
-}
-
 test "the tax of a line is rounded half up, on the line" {
     pen := Product(sku: "PEN", name: "Pen", price: money(0.50d, "EUR"), tax_rate: 0.19d)
     assert_eq(line(1, &pen, 1).tax, money(0.10d, "EUR"))

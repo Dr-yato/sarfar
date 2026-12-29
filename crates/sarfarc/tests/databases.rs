@@ -891,6 +891,12 @@ fn tests_that_reach_no_database_need_no_grant() {
             ("transaction", Some("SFR-E0126"))
         ]
     );
+    // The flag is the one the declaration needs, also for a transaction,
+    // which by itself changes nothing.
+    for test in &report.tests[1..] {
+        let fix = test.diagnostics[0].suggested_fix.as_ref().unwrap();
+        assert!(fix.contains("--allow-db-write shop="), "{fix}");
+    }
     // With one, each test has a session of its own.
     let shop = server(updates());
     let report = test_source_with(

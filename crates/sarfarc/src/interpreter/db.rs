@@ -194,7 +194,7 @@ impl<'a> Vm<'a> {
         if let Some(database) = options.databases.named(name) {
             return Ok(database);
         }
-        let kind = if writes {
+        let kind = if writes || options.databases.wanted.iter().any(|wanted| wanted == name) {
             AllowKind::DbWrite
         } else {
             AllowKind::DbRead
