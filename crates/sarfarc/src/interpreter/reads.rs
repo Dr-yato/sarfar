@@ -1583,9 +1583,7 @@ impl<'a> Vm<'a> {
         if !self.invariants.is_empty() {
             return None;
         }
-        let Some(base) = self.stack.len().checked_sub(place.stacked + 1) else {
-            return None;
-        };
+        let base = self.stack.len().checked_sub(place.stacked + 1)?;
         let at = Var {
             at: place.at,
             name: 0,
@@ -1601,12 +1599,8 @@ impl<'a> Vm<'a> {
         if !writable {
             return None;
         }
-        let Some((slot, _, path)) = self.owner_of::<COUNTS>(place, &self.stack[base..]) else {
-            return None;
-        };
-        let Some(value) = self.stack.pop() else {
-            return None;
-        };
+        let (slot, _, path) = self.owner_of::<COUNTS>(place, &self.stack[base..])?;
+        let value = self.stack.pop()?;
         self.stack.truncate(base);
         let mut gone = 0;
         if let Some(target) = self.value_at_mut(slot, &path) {
