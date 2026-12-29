@@ -905,6 +905,56 @@ fn tests_that_reach_no_database_need_no_grant() {
 }
 
 #[test]
+fn a_test_never_commits() {
+    let source = writes(
+        r#"change(fails: bool) -> Result[int, string] {
+    return db_transaction("shop", fn() -> Result[int, string] {
+        n := db_execute("shop", "update items set a = 1")?
+        if fails {
+            return Result.Err(error: "no")
+        }
+        return Result.Ok(value: n)
+    })
+}
+
+test "all" {
+    assert(change(false).is_ok())
+    assert(change(true).is_err())
+    assert(db_execute("shop", "update items set a = 2").is_ok())
+}
+"#,
+    );
+    let shop = server(updates());
+    let report = test_source_with("t.sfr", &source, &options(&shop), None);
+    assert!(report.ok, "{report:?}");
+    shop.log_with("closed");
+    let settings = "set local statement_timeout = 10000; set local extra_float_digits = 3";
+    let keep = "savepoint sarfar_end; set constraints all immediate; rollback to savepoint sarfar_end; release savepoint sarfar";
+    let again = format!("savepoint sarfar; {settings}");
+    let expected = [
+        "connect",
+        &format!("begin isolation level serializable read write; {settings}; savepoint sarfar"),
+        "update items set a = 1",
+        keep,
+        &again,
+        "update items set a = 1",
+        "rollback to savepoint sarfar; release savepoint sarfar",
+        &again,
+        "update items set a = 2",
+        keep,
+        "rollback",
+        "terminate",
+        "closed",
+    ];
+    assert_eq!(shop.log(), expected);
+    // A program that is run, and not tested, commits as it did.
+    let shop = server(updates());
+    let run = format!("{source}\nmain {{\n    echo(change(false))\n}}\n");
+    assert_eq!(printed(&shop, &run), "Result.Ok(value: 1)\n");
+    assert!(shop.log().iter().any(|line| line == "commit"));
+}
+
+#[test]
 fn a_program_cannot_read_the_password_of_a_database() {
     let dir = std::env::temp_dir().join(format!("sarfar-db-secret-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
