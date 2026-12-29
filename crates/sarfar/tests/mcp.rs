@@ -4075,3 +4075,51 @@ fn sarfar_call_takes_the_limits_and_the_audit_log() {
     assert!(argument_error(&result).contains("`input` and `args`"));
     server.finish();
 }
+
+/// v0.94: the outline and the entries have doc comments under a name that
+/// says whose words they are, and what each entry can do.
+#[test]
+fn the_authors_words_and_what_an_entry_can_do_are_told_apart() {
+    let mut server = Server::ready();
+    let source = "/// Writes it down.
+@entry
+keep(n: int) -> bool {
+    return write_file(\"x\", \"{n}\").is_ok()
+}
+
+/// lost
+
+struct P {
+    /// How many.
+    x: int
+}
+
+@entry
+plain(n: int) -> int {
+    return n
+}
+";
+    let out = server.call("sarfar_symbols", json!({"source": source}));
+    let symbols = structured(&out)["symbols"].clone();
+    assert_eq!(symbols[0]["author_note"], "Writes it down.");
+    assert_eq!(symbols[1].get("author_note"), None);
+    assert_eq!(symbols[1]["children"][0]["author_note"], "How many.");
+    let out = server.call("sarfar_entries", json!({"source": source}));
+    let entries = structured(&out)["entries"].clone();
+    assert_eq!(entries[0]["author_note"], "Writes it down.");
+    assert_eq!(entries[0]["reach"]["text"], "writes files");
+    assert_eq!(entries[0]["reach"]["read_only"], false);
+    assert_eq!(entries[1].get("author_note"), None);
+    assert_eq!(
+        entries[1]["reach"],
+        json!({"read_only": true, "text": "nothing outside the program", "uses": []})
+    );
+    // A warning is no error: the program checks.
+    let out = server.call("sarfar_check", json!({"source": source}));
+    assert_eq!(out["isError"], false, "{out}");
+    let report = structured(&out);
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["diagnostics"][0]["id"], "SFR-E0145");
+    assert_eq!(report["diagnostics"][0]["severity"], "warning");
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
+}

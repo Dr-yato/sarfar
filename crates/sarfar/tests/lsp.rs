@@ -4304,3 +4304,85 @@ fn an_entry_says_so_in_hover_and_in_the_outline() {
     );
     client.finish();
 }
+
+/// v0.94: a doc comment is shown with what the name is, as its author's words,
+/// and one that documents nothing is a warning, not an error.
+#[test]
+fn doc_comments_are_shown_as_their_authors_words() {
+    let mut client = initialized();
+    let uri = "file:///tmp/sarfar-lsp-demo/notes.sfr";
+    let text = "/// Net to gross. ![x](http://e) \u{202e}
+/// See `rate`.
+gross(net: decimal, rate: decimal) -> decimal {
+    return net * rate
+}
+
+/// What is left.
+struct Rest {
+    /// In days.
+    days: int
+}
+
+main {
+    r := Rest(days: 3)
+    echo(r.days)
+    echo(gross(2d, 3d)) /// lost
+}
+";
+    open(&mut client, uri, text);
+    let diags = client.diagnostics_for(uri);
+    let found: Vec<(&Value, &Value)> = diags.iter().map(|d| (&d["code"], &d["severity"])).collect();
+    // The character that turns the line, and the one after code.
+    assert_eq!(
+        found,
+        [
+            (&json!("SFR-E0145"), &json!(2)),
+            (&json!("SFR-E0145"), &json!(2))
+        ],
+        "{diags:?}"
+    );
+    let ask = |client: &mut Client, method: &str, (line, character): (u32, u32)| {
+        let reply = client.request(
+            method,
+            json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}),
+        );
+        reply["result"].clone()
+    };
+    let hover = |client: &mut Client, at: (u32, u32)| {
+        let result = ask(client, "textDocument/hover", at);
+        result["contents"]["value"]
+            .as_str()
+            .unwrap_or("-")
+            .to_string()
+    };
+    let note = "Author's note, not checked by SARFAR:\n> Net to gross. !\\[x\\](http://e) \\u{202e}\n> See `rate`.";
+    // At its use, where the type of the call is shown too, and where it is
+    // declared, which showed nothing before.
+    let shown = hover(&mut client, (15, 10));
+    assert!(shown.starts_with("```sarfar\n"), "{shown}");
+    assert!(shown.ends_with(&format!("\n```\n\n{note}")), "{shown}");
+    assert_eq!(
+        hover(&mut client, (2, 1)),
+        format!("```sarfar\ngross(net: decimal, rate: decimal) -> decimal\n```\n\n{note}")
+    );
+    assert!(hover(&mut client, (14, 12)).ends_with("> In days."));
+    assert!(hover(&mut client, (13, 10)).ends_with("> What is left."));
+    // A name without one is shown as before.
+    assert_eq!(hover(&mut client, (14, 9)), "```sarfar\nRest\n```");
+
+    let items = ask(&mut client, "textDocument/completion", (15, 11));
+    let item = |label: &str| {
+        let mut all = items.as_array().unwrap().iter();
+        all.find(|i| i["label"] == label).unwrap().clone()
+    };
+    assert_eq!(
+        item("gross")["documentation"],
+        json!({"kind": "markdown", "value": note})
+    );
+    let help = ask(&mut client, "textDocument/signatureHelp", (15, 15));
+    assert_eq!(
+        help["signatures"][0]["documentation"],
+        json!({"kind": "markdown", "value": note})
+    );
+    client.finish();
+}

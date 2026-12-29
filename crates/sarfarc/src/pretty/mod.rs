@@ -129,13 +129,11 @@ impl Printer {
             }
             Item::Trait(decl) => self.print_trait(decl),
             Item::Function(func) => {
-                // `@entry` on a line of its own (v0.78). A comment
-                // after it, or between it and the function, goes above it.
+                // A comment after `@entry`, or between it and the function,
+                // goes above it.
                 if let Some(mark) = func.entry {
                     self.lift_trailing(mark.start.line);
                     self.hoist_between(mark.start.line, func.span.start.line);
-                    self.write_indent();
-                    self.out.push_str("@entry\n");
                 }
                 let header = format!(
                     "{}{}{}({}){}",
@@ -157,6 +155,13 @@ impl Printer {
                 }
                 if func.span.start.line != func.body.span.start.line {
                     self.lift_trailing(func.span.start.line);
+                }
+                // `@entry` on a line of its own (v0.78), below every comment
+                // that moves above the function, so that formatting again
+                // changes nothing.
+                if func.entry.is_some() {
+                    self.write_indent();
+                    self.out.push_str("@entry\n");
                 }
                 self.print_contract_block(&header, &func.contracts, Some(&func.body));
             }
@@ -232,6 +237,8 @@ impl Printer {
         for (i, variant) in decl.variants.iter().enumerate() {
             let line = variant.span.start.line;
             self.emit_gap(prev, line);
+            // Its fields go on one line, and what was between them above it.
+            self.hoist_between(line, last_line(variant.span) + 1);
             self.write_indent();
             self.out.push_str(&variant.name);
             if !variant.fields.is_empty() {
@@ -346,6 +353,8 @@ impl Printer {
         for (i, field) in decl.fields.iter().enumerate() {
             let line = field.span.start.line;
             self.emit_gap(prev, line);
+            // A default value goes on one line, and what was in it above.
+            self.hoist_between(line, last_line(field.span) + 1);
             self.write_indent();
             self.out.push_str(&format!("{}: {}", field.name, field.ty));
             // A default value (v0.41).
@@ -360,7 +369,7 @@ impl Printer {
                 self.append_trailing_line(line);
             }
             self.out.push('\n');
-            prev = line;
+            prev = last_line(field.span);
         }
         // `invariant cond` (v0.74), one per line, after the fields.
         for clause in &decl.invariants {
