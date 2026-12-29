@@ -31,6 +31,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::flat::Kind;
 use super::hot::Program;
 use super::ops::{Loop, Op, PathOp};
 use super::slots::Var;
@@ -154,6 +155,28 @@ pub(super) struct Walk {
     ops: usize,
     /// Whether nothing in the body may write the variable.
     in_place: bool,
+}
+
+impl Read {
+    /// Whether it leaves what it makes, or the value of an `Ok`, on the
+    /// operand stack.
+    pub(super) fn makes_one(&self) -> bool {
+        let inserts = matches!(
+            self.act,
+            Act::Builtin(Builtin::MapInsert | Builtin::SetInsert)
+        );
+        matches!(self.then, Then::Push | Then::Unwrap) && !inserts
+    }
+
+    pub(super) fn ops(&self) -> usize {
+        self.ops
+    }
+}
+
+impl Walk {
+    pub(super) fn ops(&self) -> usize {
+        self.ops
+    }
 }
 
 /// The prelude's `unwrap_or` of an `Option` or a `Result`, which takes a
@@ -833,7 +856,7 @@ impl<'a> Vm<'a> {
             From::Place(place) => self.at_place(place)?,
         };
         if let Some(code) = arg.currency {
-            if !matches!(value, Value::Money(m) if m.code() == code) {
+            if !matches!(value, Value::Money(m) if m.is_in(code)) {
                 return None;
             }
         }
@@ -844,7 +867,36 @@ impl<'a> Vm<'a> {
     /// `None` when the ops must do it: then nothing has changed.
     pub(super) fn read_in_place(&mut self, read: &'a Read, ip: usize) -> Option<usize> {
         let next = ip + read.ops;
-        let result = match &read.act {
+        if let Act::Builtin(Builtin::MapInsert | Builtin::SetInsert) = read.act {
+            return self.insert(read, next);
+        }
+        let result = self.read_value(read)?;
+        self.end_read(read, result, next)
+    }
+
+    /// The same for a read that makes one plain value, of the kind `kind`,
+    /// for a register (v0.89).
+    pub(super) fn read_plain(&mut self, read: &'a Read, kind: Kind) -> Option<i64> {
+        let cell = match self.read_value(read)? {
+            Value::Struct { shape, fields } if matches!(read.then, Then::Unwrap) => {
+                if shape.name != "Result.Ok" {
+                    return None;
+                }
+                kind.cell(fields.first()?)?
+            }
+            value => kind.cell(&value)?,
+        };
+        if read.stacked > 0 {
+            let base = self.stack.len().checked_sub(read.stacked)?;
+            self.stack.truncate(base);
+        }
+        Some(cell)
+    }
+
+    /// What a read makes of its arguments, which stay where they are.
+    #[inline(always)]
+    fn read_value(&mut self, read: &'a Read) -> Option<Value> {
+        Some(match &read.act {
             Act::Copy => self.argument(read, 0)?.clone(),
             Act::Binary(op) => {
                 self.compare_or_compute(*op, self.argument(read, 0)?, self.argument(read, 1)?)?
@@ -875,9 +927,6 @@ impl<'a> Vm<'a> {
                 value
             }
             Act::Builtin(which) => match which {
-                Builtin::MapInsert | Builtin::SetInsert => {
-                    return self.insert(read, next);
-                }
                 // The number itself, not the `Result` around it.
                 Builtin::ParseInt if matches!(read.then, Then::Unwrap) => {
                     let Value::Str(text) = self.argument(read, 0)? else {
@@ -887,8 +936,7 @@ impl<'a> Vm<'a> {
                 }
                 _ => self.result_of(*which, read)?,
             },
-        };
-        self.end_read(read, result, next)
+        })
     }
 
     /// Drop the arguments on the stack and use the result.
@@ -1423,7 +1471,7 @@ impl<'a> Vm<'a> {
     /// Whether the amount on top of the stack is in the currency its type
     /// names; the op says so when it is not.
     pub(super) fn in_currency(&self, code: &'static str, each: bool) -> bool {
-        matches!(self.stack.last(), Some(Value::Money(m)) if !each && m.code() == code)
+        matches!(self.stack.last(), Some(Value::Money(m)) if !each && m.is_in(code))
             || self.assert_currency(code, each, Span::point(1, 1)).is_ok()
     }
 }

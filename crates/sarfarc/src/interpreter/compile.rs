@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::flat::Kind;
 use super::ops::{Clause, Op, PathOp};
 use super::slots::{Names, Var};
 use super::CompiledFn;
@@ -55,6 +56,9 @@ struct OpenBlock {
 
 struct Compiler<'a> {
     code: Vec<Op>,
+    /// For the ops that leave a plain value, as the type checker types it, or
+    /// bind one: what kind of value it is (v0.89, for [`super::flat`]).
+    kinds: Vec<(u32, Kind)>,
     /// Number of `Enter`s not yet matched by an `Exit` on the straight-line path.
     depth: usize,
     loops: Vec<LoopCx>,
@@ -148,6 +152,8 @@ pub(super) fn compile_function(
         name: func.name.clone(),
         params: param_vars,
         code: compiler.code,
+        kinds: compiler.kinds,
+        gives: Kind::of(&func.ret),
         ensures: None,
         ..CompiledFn::default()
     };
@@ -331,10 +337,10 @@ pub(super) fn compile_block(
     user_fns: &HashSet<String>,
     in_main: bool,
     lambdas: &RefCell<Vec<CompiledFn>>,
-) -> Vec<Op> {
+) -> (Vec<Op>, Vec<(u32, Kind)>) {
     let mut compiler = Compiler::new(types, checks, user_fns, in_main, lambdas);
     compiler.block(block);
-    compiler.code
+    (compiler.code, compiler.kinds)
 }
 
 /// Hidden local holding a `match` subject. `$` cannot start a SARFAR name.
@@ -354,6 +360,7 @@ impl<'a> Compiler<'a> {
     ) -> Compiler<'a> {
         Compiler {
             code: Vec::new(),
+            kinds: Vec::new(),
             depth: 0,
             loops: Vec::new(),
             types,
@@ -709,6 +716,16 @@ impl<'a> Compiler<'a> {
                 let index = index.as_ref().map(|(index, _)| self.declare(index));
                 let var = self.declare(name);
                 self.code.push(Op::BindIter { span: *span });
+                let of = match iter {
+                    Expr::Borrow { expr, .. } => self.types.get(&expr.span()),
+                    _ => self.types.get(&iter.span()),
+                };
+                self.note_kind(match (of.map(Type::referent), &index) {
+                    (Some(Type::Array(item) | Type::Set(item)), _) => Some(item),
+                    (Some(Type::Map(key, _)), None) => Some(key),
+                    (Some(Type::Map(_, value)), Some(_)) => Some(value),
+                    _ => None,
+                });
                 // `for (a, b) in xs` (v0.37): take the element apart.
                 if let Some(pattern) = pattern {
                     self.code.push(Op::Load {
@@ -1075,9 +1092,17 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// The op just written leaves, or binds, a value of the type `ty`.
+    fn note_kind(&mut self, ty: Option<&Type>) {
+        if let Some(kind) = ty.and_then(Kind::of) {
+            self.kinds.push((self.code.len() as u32 - 1, kind));
+        }
+    }
+
     fn expr(&mut self, expr: &Expr, mode: Use) {
         self.expr_code(expr, mode);
         let span = expr.span();
+        self.note_kind(self.types.get(&span));
         if let Some(check) = self.checks.all.get(&span) {
             self.checks.emitted.borrow_mut().insert(span);
             self.code.push(Op::CheckCurrency {
@@ -1640,6 +1665,7 @@ impl<'a> Compiler<'a> {
             name: "<fn>".to_string(),
             params,
             code: inner.code,
+            kinds: inner.kinds,
             ensures: None,
             ..CompiledFn::default()
         };

@@ -131,9 +131,13 @@ A program's output, diagnostics, step count, counted memory, and audit log are p
 ```sh
 python3 scripts/compare_runs.py OLD NEW    # every program in the repository, those inside tests too, under many limits: about 3 minutes
 python3 scripts/fuzz_runs.py OLD NEW       # random programs, for as long as `--time` says
+python3 scripts/fuzz_typed.py OLD NEW      # well-typed random programs around hot loops, from a second generator: 500, or as long as `--time` says
+python3 scripts/operand_runs.py OLD NEW    # each operation with each kind of operand, in a loop that turns often: about 2 minutes
 ```
 
-Both print each difference and exit with 1 when there is one. A change that means to move a number says so in the pull request and in `docs/roadmap.md`.
+Each prints the differences and exits with 1 when there is one. A change that means to move a number says so in the pull request and in `docs/roadmap.md`.
+
+Code that runs often is compiled to work in registers (v0.89, `interpreter/flat`), after 40 turns or calls. `RUSTFLAGS="--cfg sarfar_eager" CARGO_TARGET_DIR=<another directory>` builds an interpreter that does so after 2, so that nearly every loop and call of a test or a random program meets it: give such a build to the four scripts too when you change that module. Two tests of `variable_slots.rs`, which write down the memory peak of an audit log to the byte, do not pass in it.
 
 Memory is counted by an estimate that must never be below the count of the program's values (v0.84, `interpreter/budget.rs`): whatever makes a value, or room for one, adds it to the estimate at once, and only what is certainly gone is taken off. A debug build compares the two as it runs and panics when that is broken, so run the tests in one. A change to when the memory is counted, and not to what counts, passes both scripts with `--peaks-may-differ`; one that sees something earlier than before, with `--earlier-memory-stops` too.
 

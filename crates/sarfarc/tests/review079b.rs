@@ -326,8 +326,11 @@ fn reading_the_last_of_many_fields_costs_what_the_first_does() {
             names.last().unwrap()
         )
     };
-    let few = ns_per_step(&program(4), &RunOptions::default(), 200_000, 1_200_000);
-    let many = ns_per_step(&program(5000), &RunOptions::default(), 200_000, 1_200_000);
+    // Reading the 5,000 long names takes about 900 ms before the first step,
+    // and the 1,000,000 steps that were timed until v0.89 take 16 ms now, so
+    // what was measured was how evenly a busy machine reads.
+    let few = ns_per_step(&program(4), &RunOptions::default(), 200_000, 20_200_000);
+    let many = ns_per_step(&program(5000), &RunOptions::default(), 200_000, 20_200_000);
     same_cost("5,000 fields", few, many, 8.0);
 }
 
@@ -361,7 +364,11 @@ fn a_long_string_literal_costs_steps_for_its_bytes() {
         200_000,
         1_200_000,
     );
-    same_cost("a 1 MiB literal", short, long, 8.0);
+    // A step of the short one is a turn in registers since v0.89, and one of
+    // the long one the copy of 1 KiB into memory that the system hands out
+    // anew each time, which took 510 ns on a slow Windows machine beside 52.
+    // Without the charge a step of it would take a hundred times as long.
+    same_cost("a 1 MiB literal", short, long, 30.0);
     // Deterministically: each run of the literal costs a step per 1,024
     // bytes.
     let once = |len: usize| {
