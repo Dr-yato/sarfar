@@ -215,9 +215,12 @@ class Maker:
             if places:
                 return f"{self.pick(places)}.get({v('text')}).unwrap_or({v()})"
         if kind == 10:
-            places = self.places("lines") + self.places("text") + self.places("words")
+            places = [] if self.chance(0.3) else self.places("lines") + self.places("text") + self.places("words")
             if places:
                 return f"len({self.pick(places)})"
+            maps = [place for kind in KEYS for place in self.places(kind)]
+            if maps:
+                return f"len({self.pick(maps)}.{self.pick(['keys', 'values'])}())"
         return f"{v('maybe')}.unwrap_or({v()})"
 
     def make_bool(self, depth):
@@ -429,7 +432,7 @@ class Maker:
         return [f"{'mut ' if mutable else ''}{name}: {TYPES[type]} := {text}"]
 
     def statement(self, room=2):
-        kinds = ["assign"] * 7 + ["let"] * 3 + ["map"] * 4 + ["text"] * 3 + ["push", "push", "call", "call", "swap", "show"]
+        kinds = ["assign"] * 7 + ["let"] * 3 + ["map"] * 4 + ["text"] * 3 + ["push", "push", "call", "call", "swap", "show", "tie", "guard"]
         if room > 0:
             kinds += ["tried"] + ["if"] * 3 + ["match"] * 5 + ["loop"] * 3 + ["jump"]
         return getattr(self, "do_" + self.pick(kinds))(room) or self.do_assign(room) or self.let()
@@ -468,6 +471,56 @@ class Maker:
             text = f"({place} {self.pick(['+', '-'])} {text})"
         return [f"{place} = {self.tamed(type, text)}"]
 
+    def do_tie(self, room):
+        """Something rounded at just half of its last place, up in one turn and
+        down in the next where the rounding looks at what is even."""
+        type = self.pick(["eur", "eur", "dec"])
+        places = self.places(type, change=True)
+        if not self.turn or not places:
+            return None
+        place, mode = self.pick(places), self.value("mode", 0)
+        n = self.pick([self.turn, f"(-{self.turn})", f"({self.turn} - 30)"])
+        cents = f'money(to_decimal({n}) * 0.01d, "EUR")'
+        by = self.pick(["0.5d", "0.05d", "2.5d", "-0.5d"])
+        if type == "eur":
+            text = self.pick([
+                f"mul({cents}, {by}, {mode})",
+                f"div({cents}, {self.pick(['2d', '4d', '0.4d'])}, {mode})",
+                f"prorate({cents}, {self.pick([1, 3])}, 2, {mode})",
+                f'money(to_decimal({n}) * 0.005d, "EUR", {mode})',
+            ])
+        else:
+            text = self.pick([
+                f"round_to(to_decimal({n}) * {by}, 0, {mode})",
+                f"mul(to_decimal({n}), {by}, 0, {mode})",
+                f"div(to_decimal({n}), {self.pick(['2d', '-2d', '0.4d'])}, 0, {mode})",
+            ])
+        return [f"{place} = {self.tamed(type, f'{place} + {text}')}"]
+
+    def do_guard(self, room):
+        """A rule that a guard changes: the arms after it look at the one from
+        before, and so do the names that they bind."""
+        counts = self.places("int", change=True)
+        names = ("rate", "cap", "amount", "price", "free", "how", "code", "weight", "line", "state")
+        if not self.turn or not counts or any(v.name in names for v in self.visible()):
+            return None
+        count, rule = self.pick(counts), self.fresh("r")
+        first, second = self.rng.sample([name for name in RULES if name != "Free"], 2)
+        # What it is after the guard.
+        other = self.pick(["Rule.Free", self.make_rule(0)])
+        write = self.pick([f" if freed(&mut {rule}, true)", f" if (if {self.turn} % 3 != 0 {{\n{rule} = {other}\nfalse }} else {{ {self.value('bool', 0)} }})"])
+        lines = []
+        for name in (first, second, first, second, "Free"):
+            bound = [Var(f, t, False) for f, t in RULES[name]]
+            self.scopes.append(bound)
+            more = self.pick([v.name for v in bound if v.type == "int"] or ["1"])
+            self.scopes.pop()
+            guard = write if len(lines) < 6 else ""
+            head = f"{name}({', '.join(v.name for v in bound)})" if bound else name
+            lines += [f"{head}{guard} {{", f"{count} = {self.tamed('int', f'{count} * 3 + {more} + {self.rng.randrange(9)}')}", "}"]
+        made = [f"Rule.{name}({', '.join(f'{f}: {self.value(t, 0)}' for f, t in RULES[name])})" for name in (first, second)]
+        return [f"mut {rule} := if {self.turn} % 2 == 0 {{ {made[0]} }} else {{ {made[1]} }}", f"match {rule} {{", *lines, "else {", f"{count} = 0", "}", "}"]
+
     def do_map(self, room):
         type = self.pick([*VALUES, "sums", "accounts", "seen"])
         places = self.places(type, change=True)
@@ -500,10 +553,14 @@ class Maker:
         else:
             text = f"{place} + {more}"
         reset = f'"{self.pick(WORDS)}"'
-        if self.chance(0.12):
+        if self.chance(0.2):
             # Most of what the program holds, for the memory limits.
-            text += f' + repeated("{self.pick(["ab", "é", "0123456789"])}", {self.pick([90, 700])})'
-            return [f"{place} = {text}", f"if len({place}) > {self.pick([9000, 30000])} {{", f"{place} = {reset}", "}"]
+            plain = [p for p in places if "." not in p and "[" not in p]
+            if plain and self.chance(0.7):
+                place = self.pick(plain)
+                text = self.pick([place, place, place, f"{place} + {more}", f"{place} + {self.pick(places)}"])
+            text += f' + repeated("{self.pick(["ab", "é", "0123456789"])}", {self.pick([90, 700, 2500])})'
+            return [f"{place} = {text}", f"if len({place}) > {self.pick([9000, 30000, 30000])} {{", f"{place} = {reset}", "}"]
         return [f"{place} = {text}", f"if len({place}) > {self.pick([20, 60, 300])} {{", f"{place} = {reset}", "}"]
 
     def do_tried(self, room):
