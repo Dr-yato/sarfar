@@ -432,7 +432,7 @@ class Maker:
         return [f"{'mut ' if mutable else ''}{name}: {TYPES[type]} := {text}"]
 
     def statement(self, room=2):
-        kinds = ["assign"] * 7 + ["let"] * 3 + ["map"] * 4 + ["text"] * 3 + ["push", "push", "call", "call", "swap", "show", "tie", "guard"]
+        kinds = ["assign"] * 7 + ["let"] * 3 + ["map"] * 4 + ["text"] * 3 + ["push", "push", "call", "call", "swap", "show", "tie", "guard", "closure"]
         if room > 0:
             kinds += ["tried"] + ["if"] * 3 + ["match"] * 5 + ["loop"] * 3 + ["jump"]
         return getattr(self, "do_" + self.pick(kinds))(room) or self.do_assign(room) or self.let()
@@ -470,6 +470,66 @@ class Maker:
         if type in ("int", "dec", "eur") and self.chance(0.4):
             text = f"({place} {self.pick(['+', '-'])} {text})"
         return [f"{place} = {self.tamed(type, text)}"]
+
+    def do_closure(self, room):
+        """A closure over numbers, amounts, texts, and days, some of which it
+        lends: called by its name, or by the prelude for each number of a list,
+        each line, or each order."""
+        gives = self.pick(["int", "eur", "dec", "text"])
+        places = self.places(gives, change=True)
+        found = [v for v in self.visible() if v.type in ("int", "dec", "eur", "day", "text", "bool", "status") and not v.lent]
+        if not places or not found or not self.turn:
+            return None
+        place, turn, scopes = self.pick(places), self.turn, self.scopes
+        way = self.pick(["name", "name", "map", "fold", "count", "sort"])
+        type, items, lines = "int", None, []
+        if way == "sort" or way != "name" and self.chance(0.6):
+            type = self.pick(["line", "line", "order"])
+            lists = self.places(f"{type}s", change=way == "sort")
+            if not lists:
+                return None
+            items = self.pick(lists)
+        elif way != "name":
+            items = self.fresh("w")
+            lines = [f"{items} := [{', '.join(self.pick(['1', '7', turn, '-3', '20']) for _ in range(self.pick([3, 5, 60])))}]"]
+        held = self.rng.sample(found, min(len(found), self.rng.randint(1, 3)))
+        n = Var(self.fresh("n"), type, False)
+        self.turn, self.scopes = None, [[*held, n]]
+        lent = []
+        for var in held:
+            if self.chance(0.4):
+                loan, own = self.fresh("l"), Var(self.fresh("o"), var.type, False)
+                lent += [f"{loan} := &{var.name}", f"{own.name} := clone({loan})"]
+                self.scopes[0].append(own)
+        text = self.tamed(gives, self.value(gives, 1))
+        test = self.value("bool", 1)
+        key = self.pick(self.places("eur") + self.places("dec") + self.places("int")) if type != "int" else "0"
+        self.turn, self.scopes = turn, scopes
+        body, total = "\n".join([*lent, text]), self.tamed(gives, f"{place} + {{}}")
+        given = f"{n.name}: {TYPES[type]}"
+        if way == "name":
+            name, each = self.fresh("f"), self.fresh("i")
+            return [f"{name} := fn({given}) -> {TYPES[gives]} {{", body, "}",
+                    f"for {each} in 0..{self.pick([1, 3, 6])} {{", f"{place} = {total.format(f'{name}({each} + {turn})')}", "}"]
+        if way == "map":
+            each, list = self.fresh("x"), self.fresh("m")
+            return [*lines, f"{list} := map(&{items}, fn({given}) -> {TYPES[gives]} {{", body, "})",
+                    f"for {each} in {list} {{", f"{place} = {total.format(each)}", "}"]
+        if way == "count":
+            counts = self.places("int", change=True)
+            what = self.pick(["count", "filter", "position"])
+            call = f"{what}(&{items}, fn({given}) -> bool {{\n" + "\n".join([*lent, test]) + "\n})"
+            call = {"count": call, "filter": f"len({call})", "position": f"{call}.unwrap_or(7)"}[what]
+            return [*lines, f"{self.pick(counts)} = {call}"] if counts else None
+        if way == "sort":
+            a, b = self.fresh("a"), self.fresh("b")
+            one, other = (key.replace(n.name, x) for x in (a, b))
+            if one == other:
+                return None
+            return [f"sort_by(&mut {items}, fn({a}: {TYPES[type]}, {b}: {TYPES[type]}) -> bool {{", *lent, f"{one} < {other}", "})"]
+        sum = self.fresh("s")
+        return [*lines, f"{place} = fold(&{items}, {place}, fn({sum}: {TYPES[gives]}, {given}) -> {TYPES[gives]} {{",
+                *lent, self.tamed(gives, f"{sum} + {text}"), "})"]
 
     def do_tie(self, room):
         """Something rounded at just half of its last place, up in one turn and
