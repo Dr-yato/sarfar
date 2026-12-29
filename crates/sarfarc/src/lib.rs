@@ -1,4 +1,4 @@
-//! SARFAR compiler library (`sarfarc`) v0.88.
+//! SARFAR compiler library (`sarfarc`) v0.91.
 //!
 //! Pipeline implemented here:
 //!
@@ -842,6 +842,10 @@ pub struct Service {
     /// The program as it was checked. Every call is made of it
     /// ([`call_when_asked`]), never of its files again.
     pub snapshot: sources::Snapshot,
+    /// The program's `@allow` declarations prove that no call changes a
+    /// file or a database (v0.90), and no file of it names
+    /// `require_approval`, which leaves a question behind.
+    pub read_only: bool,
 }
 
 /// Load and check the program at `path` once, for `sarfar serve`: like
@@ -880,9 +884,13 @@ pub fn load_service(
             )]);
         }
         capabilities::grant(path, source, &compiled.declared, options, false)?;
+        let snapshot = compiled.map.snapshot();
+        let asks = ast::Builtin::RequireApproval.name();
         Ok(Service {
             entries,
-            snapshot: compiled.map.snapshot(),
+            read_only: compiled.declared.prove_read_only(options.strict)
+                && !snapshot.files().any(|(_, text)| text.contains(asks)),
+            snapshot,
         })
     })
 }

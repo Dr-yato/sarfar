@@ -1,4 +1,4 @@
-# Serving a file over HTTP (v0.85)
+# Serving a file over HTTP (v0.85), and to AI agents (v0.90)
 
 `sarfar serve FILE` answers HTTP requests by calling the `@entry` functions of a file. A request is a call: `POST /call/quote` with a JSON object is `sarfar call FILE quote` with that object as its arguments, with the same strict reading, the same rules, the same limits, the same audit log, and the same report as the answer. [calling.md](calling.md) is the contract of a call; this page is what HTTP adds to it.
 
@@ -32,6 +32,7 @@ $ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Team", "se
 | `POST /call/NAME` | One call of the entry `NAME`. The body is the object of its arguments; the answer is the report `sarfar call --output json` prints, byte for byte. |
 | `GET /entries` | The entries with their types, JSON Schemas, and contracts, as `sarfar call FILE --list --output json` lists them. |
 | `GET /openapi.json` | The same as an OpenAPI 3.1 document, which many clients, gateways, and agents can read. Its `info.version` is a hash of the program, so it changes when the program does. |
+| `POST /mcp` | The same calls for an AI agent, as tools of the Model Context Protocol (v0.90, [below](#for-an-ai-agent-the-entries-as-tools-v090)). |
 | `GET /health` | `{"ok":true}` while the server takes calls, 503 when it is ending. The only route that needs no token. |
 
 `HEAD` works where `GET` does. A path takes no query: arguments go into the body, where they are typed and are not written into the logs of whatever is in between.
@@ -236,9 +237,195 @@ One line on standard error for each request, but for health checks that went wel
 
 An answer says what `sarfar call` says, which for a call that failed can include a line of the source and values that are not secret. **`--private-errors`** keeps that inside: a client then learns the id of the diagnostic and the call's id, the rest goes into the server's log under that id, and so does what the program prints, up to 32 KiB for each call. What the caller did wrong it is still told. A `secret[...]` is in neither, with and without the flag ([secrets.md](secrets.md)).
 
+## For an AI agent: the entries as tools (v0.90)
+
+An agent that speaks the [Model Context Protocol](https://modelcontextprotocol.io/specification) finds the entries of the program as its tools, and calls them. It gets what a client over HTTP gets, and no more: **the person who starts the server has fixed the program, the grants, the databases, the approvals, the limits, and the directory of the logs, and no message changes any of it.** This is the difference to `sarfar mcp` ([mcp.md](mcp.md)), where the agent sends the program and asks for the grants.
+
+There are two ways to it, with the same tools and the same answers:
+
+- **`POST /mcp`** on a running server, for an agent that is given an address. The token, the `Host`, the `Origin`, and every limit are asked for as at `/call/NAME`.
+- **`sarfar serve FILE --stdio`**, for an agent host that starts its servers itself and talks to them over standard input and output. No port is opened, so there is nobody else to keep out: the options about a port, such as `--listen` and `--token-file`, are refused.
+
+In a project's `.mcp.json`, and in the `mcpServers` of most other hosts:
+
+```json
+{
+  "mcpServers": {
+    "billing": {
+      "command": "sarfar",
+      "args": ["serve", "examples/serving.sfr", "--stdio", "--audit", "logs"]
+    },
+    "billing-shared": {
+      "type": "http",
+      "url": "http://127.0.0.1:7370/mcp",
+      "headers": {"Authorization": "Bearer ${BILLING_TOKEN}"}
+    }
+  }
+}
+```
+
+With `--stdio` the program runs as the user of the agent's host, and an agent that may also edit that configuration, or start programs of its own, can start the server with other grants. **Where a grant or an approval has to hold against the agent, run the server as another user, and give the agent the address** ([approvals.md](approvals.md), "Who holds the key").
+
+### What the agent sees
+
+`tools/list` has one tool for each entry, in the order of the file. `agent.py` (in `scripts/readme-files/`) talks to `--stdio` as a host does, and prints of each tool all but the `outputSchema`:
+
+```console
+$ python3 agent.py examples/approval.sfr -- tools/list
+[
+  {
+    "name": "pay",
+    "description": "`pay(payment: Payment) -> Order`\n\n`requires payment.amount > money(0d, \"EUR\")`",
+    "inputSchema": {
+      "$defs": {
+        "Payment": {
+          "additionalProperties": false,
+          "properties": {
+            "amount": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "description": "an exact decimal, at most 18 places: a JSON number or a string of one, \"19.99\"",
+                  "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
+                  "type": [
+                    "string",
+                    "number"
+                  ]
+                },
+                "currency": {
+                  "const": "EUR"
+                }
+              },
+              "required": [
+                "amount",
+                "currency"
+              ],
+              "type": "object"
+            },
+            "iban": {
+              "type": "string"
+            },
+            "invoice": {
+              "type": "string"
+            },
+            "vendor": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "vendor",
+            "iban",
+            "amount",
+            "invoice"
+          ],
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "payment": {
+          "$ref": "#/$defs/Payment"
+        }
+      },
+      "required": [
+        "payment"
+      ],
+      "type": "object"
+    }
+  }
+]
+```
+
+- **The name** is the entry's. A function that is not marked is not in the list, and calling it is answered like a name that nobody declared.
+- **The description** is the declaration and its contracts, as in the OpenAPI document. A comment above the function is a note to the readers of the source, and is not shown: write a rule as `requires`, where it is also checked. The declaration and each rule stand as code, and a character that a reader does not see, or that turns the direction of a line, as its number (`\u{202e}`): a text in a rule cannot go on as if the server said it, nor say to a model what the person who looks at the tool does not see. It is still the text of the program's author.
+- **The schemas** are made of the declared types, as those of `GET /entries`: `inputSchema` of the parameters, `outputSchema` of the whole report with the type of the result in it.
+- **`annotations.readOnlyHint`** is there, and `true`, only where the program proves it: it declares what it uses with `@allow` and no `write` or `db_write` is among it, or the server was started with `--strict`, under which everything has to be declared; and it asks for no approval. A run is held to those declarations, so this is not a promise of the program's author. Of any other program nothing is said, and a host then takes its tools for ones that may change things. The hint is about files and databases, and one for the whole program.
+
+### What the agent gets back
+
+`tools/call` is one call, made in the same way as `POST /call/NAME`: the same strict reading of the arguments, from the text the client sent, a worker process, the limits, the sandbox, a place in the queue, and a log of its own.
+
+```console
+$ python3 agent.py examples/serving.sfr -- quote '{"plan": "Team", "seats": 12, "vat": "0.19"}'
+{
+  "_meta": {
+    "sarfar/call": "ID"
+  },
+  "content": [
+    {
+      "text": "{\"ok\":true,\"status\":\"returned\",\"function\":\"quote\",\"result\":{\"Ok\":{\"value\":{\"seats\":12,\"net\":{\"amount\":\"108.00\",\"currency\":\"EUR\"},\"vat\":{\"amount\":\"20.52\",\"currency\":\"EUR\"},\"total\":{\"amount\":\"128.52\",\"currency\":\"EUR\"}}}},\"stdout\":\"\",\"diagnostics\":[]}",
+      "type": "text"
+    }
+  ],
+  "isError": false,
+  "structuredContent": {
+    "ok": true,
+    "status": "returned",
+    "function": "quote",
+    "result": {
+      "Ok": {
+        "value": {
+          "seats": 12,
+          "net": {
+            "amount": "108.00",
+            "currency": "EUR"
+          },
+          "vat": {
+            "amount": "20.52",
+            "currency": "EUR"
+          },
+          "total": {
+            "amount": "128.52",
+            "currency": "EUR"
+          }
+        }
+      }
+    },
+    "stdout": "",
+    "diagnostics": []
+  }
+}
+```
+
+`structuredContent` is the report of the call, and the last text says the same for clients that know no other. `_meta` has the id of the call, which the server's log and the name of its audit log have too.
+
+| How the call ended | `isError` | What the agent is told |
+| --- | --- | --- |
+| `returned`, `returned_err` | `false` | The result. An `Err` is an answer of the rule, as everywhere. |
+| `refused`, `failed` | `true` | The report with its diagnostics. After `refused` nothing ran, and the agent can correct what it passed. After `failed` the program may have done some of its work. |
+| `stopped` | `true` | First, in words, that the call may have done some or all of its work and is not to be made again before that is known; or, when no worker could be started, that nothing ran. Then the report. |
+| `needs_approval`, `denied` | `true` | First, in words, the question or the no, and that the agent cannot answer it; then the report. |
+| There was no place for it in time, or the server is ending | `true` | In words, and with no report, that nothing ran and when to call again. |
+
+The question for a person comes first, because a model may read no further:
+
+```console
+$ head -c 32 /dev/urandom > key; python3 agent.py examples/approval.sfr --approvals asked --approval-key-file key -- pay "$(cat large-payment.json)" --first
+stopped for the approval of a person: "Pay EUR 1250.00 to Nordlicht GmbH, IBAN DE02120300000000202051?": nobody has approved it yet
+
+Only a person can answer this. You cannot approve it, and no tool can. Show the question to the person you work for, word for word, and wait. Once it is approved on the server's machine, make this call again with exactly the same arguments in the same order; until then it stops here each time.
+```
+
+The person answers with `sarfar approve`, and the agent makes the same call again. The yes is for the text of the arguments, byte for byte, so the same values in another order are another question.
+
+No answer names the directory of the logs, that of the approvals, a key, the token, or the address of a database. Where a call could not be made because one of them is gone, `/call` says which, and a tool only that the server's log knows. What `/call` shows of the program itself, a file's name, a line of its source, the values in a message, a tool shows too: `--private-errors` keeps that inside for both. The question of an approval then stays inside too: the agent is given its digest, and told not to guess the question.
+
+### The protocol
+
+The revisions are those of `sarfar mcp`: 2026-07-28, which has no handshake, and 2025-11-25, 2025-06-18, 2025-03-26, and 2024-11-05, which have ([mcp.md](mcp.md#protocol-revisions)). The methods are `initialize`, `ping`, `server/discover`, `tools/list`, and `tools/call`. `ttlMs` is five minutes and `cacheScope` `private`: the tools change when the server is started again, and no cache is to show them to someone without the token.
+
+- **One message in, one JSON answer out.** There is no stream of events and no session: `GET` and `DELETE` on `/mcp` are 405, `initialize` gives no `Mcp-Session-Id`, and a request without a revision is taken for one of a client that did the handshake. A notification is answered with 202 and nothing else, and does nothing, also when it is a `tools/call` without an `id`.
+- **No batch.** An array of messages, which the 2025-03-26 revision alone allows, is refused with `-32600`. It would make any number of calls of one request.
+- **Over HTTP, 2026-07-28 repeats the revision, the method, and the tool's name in headers** (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`), for a gateway to go by. They must be there and say what the body says, or it is `-32020` and nothing runs: a gateway that lets `quote` through must not have let `pay` through. The older revisions have no such headers for the method and the name, so a request of one may leave them out, and a gateway that goes by them has to refuse what comes without; where they are there, they have to be true in every revision.
+- **What is wrong with a message** is an error of the protocol: `-32700` for what is not JSON, `-32600` for what is no request, a key written twice included, `-32601` for a method there is not, `-32602` for a tool there is not or arguments that are no object, `-32022` for a revision there is not. The HTTP status is 400, but for `-32602` (200) and `-32601` (404 for 2026-07-28, 200 before it, where a 404 means a session that is over). What is refused before the message is read, for its token, its origin, or its size, is answered as at every path.
+- **A message has at most `--max-body` bytes** (1 MiB), and at most 64 KiB besides the arguments. The server reads only that little; the arguments go to the worker as they came. An `id` goes back as it was written.
+- **Over standard input** a message is one line. Calls are made at the same time, `--max-calls` of them, and each is answered when it ends, so a short one does not wait for a long one; everything else is answered at once. After 128 messages without an answer the server reads no further until one is answered. One worker is kept ready (`--ready-workers`), not one for each core.
+
+In the server's log a call of a tool is a line like any other, with `/mcp:tools/call:NAME` as its route, and for `--stdio` with `stdio` in the place of the HTTP method, `-` in that of the status, and the `id` of the message as `request`, when it is short and plain. With `--stdio` standard output has the messages of the protocol and nothing else; what the program prints is in the report.
+
 ## Ending the server
 
-On Linux and macOS, Ctrl-C or `SIGTERM` ends the server after the calls that run: new requests get a 503, the calls have eight seconds, or until the server is asked a second time, and what still runs then is stopped, its log ended and its client told. The exit code is 0. A third request ends the process at once. On Windows the process ends at once; so it does everywhere when it is killed. A worker that waits ends when its server is gone, and on Linux one that works does too; elsewhere it ends with its call or its limits.
+On Linux and macOS, Ctrl-C or `SIGTERM` ends the server after the calls that run: new requests get a 503, the calls have eight seconds, or until the server is asked a second time, and what still runs then is stopped, its log ended and its client told. The exit code is 0. A third request ends the process at once. With `--stdio` (v0.90) the end of the input ends the server in the same way, on every platform: what was sent is still done and answered, for up to eight seconds. On Windows the process ends at once; so it does everywhere when it is killed. A worker that waits ends when its server is gone, and on Linux one that works does too; elsewhere it ends with its call or its limits.
 
 ## How fast
 
@@ -250,6 +437,7 @@ A request that makes a call takes a few milliseconds, and nearly all of it is th
 - No keep-alive, no HTTP/2, no compression, no `chunked` body, no streaming, no files.
 - No reload: a changed program is served by a new server. To change it without a pause, start the new server on another port and let the proxy switch.
 - No sessions, no transactions across calls, no queue that outlives the server. A call whose client went away is made all the same, and nobody gets its answer: the audit log has it.
+- Over the Model Context Protocol: no batches, no streams, no progress, no cancelling, no list of who may call which tool.
 - No sandbox for the server itself, nor on macOS and Windows. On 64-bit Linux every call is in one since v0.88, from the moment its program runs: the kernel refuses it files outside the granted directories, sockets but to the granted databases, and other processes ([security.md](security.md#the-sandbox-v088)). `--sandbox=required` starts no server where any of it is missing; by default the server says at its start what is. Either way, run it as a user that can do little, in a container.
 - The memory of the machine is not shared out: `--max-calls` times `--hard-memory` is what a hostile set of calls could take.
 
@@ -263,4 +451,5 @@ A request that makes a call takes a few milliseconds, and nearly all of it is th
 - `GET /openapi.json` or `GET /entries` lists what can be called, with JSON Schemas.
 - 200: returned, also an `Err` (`"status": "returned_err"`). 400: the body is not JSON. 422: the arguments are refused; `diagnostics[0].message` says which one, and nothing ran. 404: no such entry. 401: send `Authorization: Bearer TOKEN`. 500: the program stopped, and it may have done some of its work. 503: nothing ran; send it again after `Retry-After` seconds.
 - After you change the file, start the server again: it serves the program as it was when it started.
+- For an agent that speaks MCP: `http://ADDR/mcp`, or let its host start `sarfar serve file.sfr --stdio`. Each entry is a tool; a result's `structuredContent` is the same report. After `needs_approval` show the person the question and wait: no tool can answer it.
 ```

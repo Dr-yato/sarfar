@@ -13,7 +13,8 @@
 │   │   ├── src/main.rs
 │   │   ├── src/lsp.rs         `sarfar lsp`, the language server
 │   │   ├── src/mcp.rs         `sarfar mcp`, the Model Context Protocol server (v0.44)
-│   │   ├── src/serve.rs       `sarfar serve` (v0.85): the server, its connections, places for calls, and workers kept ready; serve/config.rs (its command line), serve/worker.rs (the workers that check the program and make a call), serve/openapi.rs
+│   │   ├── src/protocol.rs    what it shares with `sarfar serve`: revisions, messages, methods, errors (v0.90)
+│   │   ├── src/serve.rs       `sarfar serve` (v0.85): the server, its connections, places for calls, and workers kept ready; serve/config.rs (its command line), serve/worker.rs (the workers that check the program and make a call), serve/openapi.rs, serve/mcp.rs (the entries as MCP tools, v0.90)
 │   │   ├── src/approve.rs     `sarfar approve` (v0.87), and the flags of approvals
 │   │   ├── src/http.rs        reading one HTTP/1.1 request, strictly and within limits, and writing one answer (v0.85)
 │   │   ├── src/uri.rs         `file://` URIs to paths and back, for Unix and Windows (v0.55)
@@ -41,7 +42,7 @@
 │       │   ├── ownership/     move and borrow checker: mod.rs, loans.rs, last_use.rs, escapes.rs (call-only parameters, v0.62)
 │       │   ├── lend_fix.rs    the fixes of `SFR-E0028` and `SFR-E0030`: a parameter declared as a borrow, tried on the program within a counted budget before it is named, or a `clone` and its line (v0.81)
 │       │   ├── declared.rs    a declaration as its line stands, with `mut` added, for fixes (v0.81)
-│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops, and since v0.83 the place of every variable), ops.rs, mod.rs (VM), slots.rs (where variables live, v0.83), hot.rs (fast paths for common groups of ops, v0.83), reads.rs (loops and built-ins that read a variable where it is, v0.84), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs, money.rs, ranges.rs (range values, v0.58), format.rs (formatting built-ins, v0.61), secrets.rs (`secret`, `reveal`, `mask`, `redact`, and the run-time net for secrets, v0.76), json.rs (the JSON built-ins: trees to values and back, and the invariants of what was decoded, v0.77), budget.rs (the counted memory model and the count, v0.79), record.rs (what each operation may allocate, steps charged before the work, and the audit records of a run, v0.79)
+│       │   ├── interpreter/   prototype interpreter: compile.rs (AST to ops, and since v0.83 the place of every variable), ops.rs, mod.rs (VM), slots.rs (where variables live, v0.83), hot.rs (fast paths for common groups of ops, v0.83), reads.rs (loops and built-ins that read a variable where it is, v0.84), flat/ (hot loops and functions in registers, v0.89: build.rs compiles ops, run.rs runs them), memory.rs, value.rs, floats.rs, decimals.rs, sets.rs, money.rs, ranges.rs (range values, v0.58), format.rs (formatting built-ins, v0.61), secrets.rs (`secret`, `reveal`, `mask`, `redact`, and the run-time net for secrets, v0.76), json.rs (the JSON built-ins: trees to values and back, and the invariants of what was decoded, v0.77), budget.rs (the counted memory model and the count, v0.79), record.rs (what each operation may allocate, steps charged before the work, and the audit records of a run, v0.79)
 │       │   ├── pretty/        canonical formatter: mod.rs, values.rs (`if` / `match` as values)
 │       │   ├── decimal.rs     exact decimal arithmetic (v0.30); exact `div` and `mul` with places, and 256-bit intermediates (v0.71)
 │       │   ├── money.rs       the currency table and money arithmetic, split, and allocate (v0.46)

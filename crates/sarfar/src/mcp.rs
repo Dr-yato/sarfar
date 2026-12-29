@@ -35,14 +35,19 @@
 //! finds without building the request ([`crate::scan`]). A request line
 //! longer than the request cap is dropped unread.
 
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::hard::{self, Hard};
+use crate::protocol::{
+    self, error_response, raw_marker, read_line, render, Line, RpcError, Session, INTERNAL_ERROR,
+    INVALID_REQUEST, PROTOCOL_VERSION,
+};
 use crate::sandbox::Mode;
 use crate::scan;
+use crate::strict::Node;
 use sarfarc::approvals::{ApprovalKey, Approvals, Store};
 use sarfarc::audit::AuditHardLimits;
 use sarfarc::chain::{AuditKey, ChainedRecord};
@@ -57,31 +62,6 @@ use sarfarc::{
     DEFAULT_MCP_OUTPUT, DEFAULT_MCP_STEPS, DEFAULT_STRICT_SOURCE, VERSION,
 };
 use serde_json::{json, Map, Value};
-
-/// Every revision this server speaks, newest first. The first has no
-/// handshake; the others open with `initialize`.
-const SUPPORTED: [&str; 5] = [
-    "2026-07-28",
-    "2025-11-25",
-    "2025-06-18",
-    "2025-03-26",
-    "2024-11-05",
-];
-/// What `initialize` answers when the client asks for a revision this
-/// server does not have: the newest one with a handshake.
-const LATEST_HANDSHAKE: &str = "2025-11-25";
-
-const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
-const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
-const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
-
-/// JSON-RPC error codes, and MCP's for an unsupported revision.
-const PARSE_ERROR: i64 = -32700;
-const INVALID_REQUEST: i64 = -32600;
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
-const INTERNAL_ERROR: i64 = -32603;
-const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 
 /// Steps a run, or each test, may take unless the call says otherwise.
 const DEFAULT_MAX_STEPS: u64 = DEFAULT_MCP_STEPS;
@@ -286,51 +266,6 @@ pub fn serve(args: &[String]) -> Result<i32, String> {
     }
 }
 
-/// What [`read_line`] found.
-enum Line {
-    /// The input ended.
-    End,
-    /// A line, in the buffer.
-    Message,
-    /// A line of this many bytes, more than the cap: read to its end and
-    /// dropped.
-    TooLong(u64),
-}
-
-/// Read one line into `line`, holding at most `cap` bytes of it: a longer
-/// line is read to its end in the reader's own blocks and not kept, so a
-/// request of any length costs a fixed amount of memory.
-fn read_line(input: &mut impl BufRead, cap: u64, line: &mut Vec<u8>) -> io::Result<Line> {
-    line.clear();
-    let mut total: u64 = 0;
-    loop {
-        let available = match input.fill_buf() {
-            Ok(available) => available,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(err),
-        };
-        let (take, ended) = match available.iter().position(|byte| *byte == b'\n') {
-            Some(at) => (at + 1, true),
-            None => (available.len(), available.is_empty()),
-        };
-        total += take as u64;
-        if total <= cap {
-            line.extend_from_slice(&available[..take]);
-        } else {
-            // Give the kept part back at once: it is not needed.
-            *line = Vec::new();
-        }
-        input.consume(take);
-        if ended {
-            return Ok(match total {
-                0 => Line::End,
-                total if total > cap => Line::TooLong(total),
-                _ => Line::Message,
-            });
-        }
-    }
-}
-
 /// Answer one request line from a worker of its own: what the worker
 /// wrote, or, when it was stopped or died, an answer in its place.
 /// `None` for a line that gets no reply (a notification).
@@ -495,13 +430,13 @@ pub fn work() -> i32 {
     let batch = input[end + 1..].trim_ascii().first() == Some(&b'[');
     let _ = SANDBOX.set(mode.sandbox(!batch));
     crate::sandbox::quiet();
-    let mut server = Server { initialized };
-    let reply = server
-        .handle_line(&input[end + 1..])
+    let mut session = Session { initialized };
+    let reply = session
+        .handle_line(&input[end + 1..], &mut Toolchain)
         .map(|reply| render(&reply));
     drop(input);
     let mut out = io::stdout().lock();
-    let written = writeln!(out, "{}", u8::from(server.initialized)).and_then(|()| match &reply {
+    let written = writeln!(out, "{}", u8::from(session.initialized)).and_then(|()| match &reply {
         Some(reply) => writeln!(out, "{reply}"),
         None => Ok(()),
     });
@@ -602,9 +537,10 @@ fn stopped_message(request: &[u8], stop: &hard::Stop) -> Option<Value> {
         _ => AuditShape::None,
     };
     let modern = scan::member_at(request, &["params", "_meta", PROTOCOL_VERSION]).is_some();
-    let result = finish(
+    let result = protocol::finish(
         stopped_result(&tool, &shown, &function, audit, stop),
         modern,
+        &Toolchain,
     );
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
@@ -680,347 +616,51 @@ fn stopped_result(
     })
 }
 
-/// A reply as the line it is sent as. `Value`'s `Display` is compact
-/// JSON, which never contains a raw newline.
-fn render(message: &Value) -> String {
-    let mut text = message.to_string();
-    // A result that must go out as the exact text it is (v0.78): the
-    // value holds a marker string, replaced here by that text.
-    for (marker, raw) in RAW.with(|raw| std::mem::take(&mut *raw.borrow_mut())) {
-        if let Ok(quoted) = serde_json::to_string(&marker) {
-            text = text.replacen(&quoted, &raw, 1);
-        }
-    }
-    text
-}
-
 thread_local! {
-    /// The texts to put in place of their markers when the reply is sent.
-    static RAW: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The exact text of `params.arguments.arguments` of the `tools/call`
     /// being answered, as the client sent it (v0.78): the arguments of a
     /// `sarfar_call`.
     static RAW_ARGUMENTS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// A marker no program and no client can write: random per process.
-fn raw_marker(raw: String) -> Value {
-    use std::hash::{BuildHasher, Hasher};
-    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let nonce = *NONCE.get_or_init(|| {
-        std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish()
-    });
-    RAW.with(|all| {
-        let mut all = all.borrow_mut();
-        let marker = format!("\u{1}sarfar-raw-{nonce:016x}-{}", all.len());
-        all.push((marker.clone(), raw));
-        Value::String(marker)
-    })
-}
+/// The tools of this server, for [`Session`].
+struct Toolchain;
 
-struct Server {
-    /// Whether a client has opened with `initialize`, which lets later
-    /// requests leave out `_meta`.
-    initialized: bool,
-}
-
-/// A JSON-RPC error.
-struct RpcError {
-    code: i64,
-    message: String,
-    data: Option<Value>,
-}
-
-impl RpcError {
-    fn new(code: i64, message: impl Into<String>) -> Self {
-        RpcError {
-            code,
-            message: message.into(),
-            data: None,
-        }
+impl protocol::Tools for Toolchain {
+    fn server_info(&self) -> Value {
+        json!({"name": "sarfar", "title": "SARFAR", "version": VERSION})
     }
 
-    fn invalid_params(message: impl Into<String>) -> Self {
-        RpcError::new(INVALID_PARAMS, message)
-    }
-}
-
-fn error_response(id: Value, error: RpcError) -> Value {
-    let mut body = json!({"code": error.code, "message": error.message});
-    if let Some(data) = error.data {
-        body["data"] = data;
-    }
-    json!({"jsonrpc": "2.0", "id": id, "error": body})
-}
-
-impl Server {
-    /// One line of input: a message, a batch of them, or nothing. Returns
-    /// what to write back, if anything.
-    fn handle_line(&mut self, line: &[u8]) -> Option<Value> {
-        let text = line.trim_ascii();
-        if text.is_empty() {
-            return None;
-        }
-        // A strict first reading (v0.78): a key written twice is refused,
-        // and the text of each value is kept.
-        let strict = crate::strict::parse(text);
-        let id_of = |node: &crate::strict::Node| -> Value {
-            node.get("id")
-                .and_then(|id| {
-                    let (from, to) = id.span();
-                    serde_json::from_slice::<Value>(&text[from..to]).ok()
-                })
-                .filter(|id| id.is_string() || id.is_number())
-                .unwrap_or(Value::Null)
-        };
-        if let Some(node) = &strict {
-            if let Some((key, place)) = node.duplicate() {
-                let id = match node {
-                    crate::strict::Node::Object(..) => id_of(node),
-                    _ => Value::Null,
-                };
-                let place = if place.is_empty() {
-                    "the message".to_string()
-                } else {
-                    format!("`{place}`")
-                };
-                return Some(error_response(
-                    id,
-                    RpcError::new(
-                        INVALID_REQUEST,
-                        format!("Invalid Request: the key {} is written twice in {place}; write each key once, since readers disagree about which one counts", serde_json::to_string(&key).unwrap_or_default()),
-                    ),
-                ));
-            }
-        }
-        let message: Value = match serde_json::from_slice(text) {
-            Ok(message) => message,
-            Err(err) => {
-                // A request the strict reading read, which is deeper than
-                // `serde_json` reads (128 levels), keeps its id.
-                let id = match &strict {
-                    Some(node @ crate::strict::Node::Object(..)) => id_of(node),
-                    _ => Value::Null,
-                };
-                return Some(error_response(
-                    id,
-                    RpcError::new(PARSE_ERROR, format!("Parse error: {err}")),
-                ));
-            }
-        };
-        let raw_arguments = |node: Option<&crate::strict::Node>| {
-            node.and_then(|n| n.get("params"))
-                .and_then(|p| p.get("arguments"))
-                .and_then(|a| a.get("arguments"))
-                .and_then(|a| {
-                    let (from, to) = a.span();
-                    std::str::from_utf8(&text[from..to])
-                        .ok()
-                        .map(str::to_string)
-                })
-        };
-        match message {
-            // A JSON-RPC batch, which the 2025-03-26 revision allows.
-            Value::Array(items) if items.is_empty() => Some(error_response(
-                Value::Null,
-                RpcError::new(INVALID_REQUEST, "Invalid Request: empty batch"),
-            )),
-            Value::Array(items) => {
-                let replies: Vec<Value> = items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, item)| {
-                        let node = match &strict {
-                            Some(crate::strict::Node::Array(nodes, _)) => nodes.get(i),
-                            _ => None,
-                        };
-                        RAW_ARGUMENTS.with(|raw| *raw.borrow_mut() = raw_arguments(node));
-                        self.handle_message(item)
-                    })
-                    .collect();
-                (!replies.is_empty()).then_some(Value::Array(replies))
-            }
-            message => {
-                RAW_ARGUMENTS.with(|raw| *raw.borrow_mut() = raw_arguments(strict.as_ref()));
-                self.handle_message(&message)
-            }
-        }
+    fn instructions(&self) -> String {
+        INSTRUCTIONS.to_string()
     }
 
-    fn handle_message(&mut self, message: &Value) -> Option<Value> {
-        let invalid = |id: Value, why: &str| {
-            Some(error_response(
-                id,
-                RpcError::new(INVALID_REQUEST, format!("Invalid Request: {why}")),
-            ))
-        };
-        let Some(object) = message.as_object() else {
-            return invalid(Value::Null, "a message must be a JSON object");
-        };
-        // A response from the client. This server sends no requests, so
-        // there is nothing to match it with.
-        if !object.contains_key("method")
-            && (object.contains_key("result") || object.contains_key("error"))
-        {
-            return None;
-        }
-        let id = match object.get("id") {
-            None => None,
-            Some(id @ (Value::String(_) | Value::Number(_))) => Some(id.clone()),
-            Some(_) => return invalid(Value::Null, "`id` must be a string or a number"),
-        };
-        let reply_id = id.clone().unwrap_or(Value::Null);
-        if object.get("jsonrpc") != Some(&json!("2.0")) {
-            return invalid(reply_id, "`jsonrpc` must be \"2.0\"");
-        }
-        let Some(method) = object.get("method").and_then(Value::as_str) else {
-            return invalid(reply_id, "`method` must be a string");
-        };
-        let empty = Value::Object(Map::new());
-        let params = match object.get("params") {
-            None | Some(Value::Null) => &empty,
-            Some(params @ Value::Object(_)) => params,
-            Some(_) => {
-                return id.map(|id| {
-                    error_response(id, RpcError::invalid_params("`params` must be an object"))
-                })
-            }
-        };
-        // Notifications get no reply: `notifications/initialized`,
-        // `notifications/cancelled` (requests are answered in order, so
-        // there is never one to cancel), and any other.
-        let id = id?;
-        Some(match self.request(method, params) {
-            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            Err(error) => error_response(id, error),
-        })
+    fn list(&self) -> Value {
+        tools()
     }
 
-    fn request(&mut self, method: &str, params: &Value) -> Result<Value, RpcError> {
-        match method {
-            "initialize" => self.initialize(params),
-            // Part of every handshake revision; harmless to answer always.
-            "ping" => Ok(finish(json!({}), modern_version(params).is_some())),
-            "server/discover" => {
-                self.era(params)?;
-                let mut result = json!({
-                    "supportedVersions": SUPPORTED,
-                    "capabilities": capabilities(),
-                    "instructions": INSTRUCTIONS,
-                    "ttlMs": CACHE_TTL_MS,
-                    "cacheScope": "public"
-                });
-                result = finish(result, true);
-                Ok(result)
-            }
-            "tools/list" => {
-                let modern = self.era(params)?;
-                if params.get("cursor").is_some_and(|c| !c.is_null()) {
-                    return Err(RpcError::invalid_params(
-                        "Invalid params: unknown cursor (the tool list has one page)",
-                    ));
-                }
-                let mut result = json!({"tools": tools()});
-                if modern {
-                    result["ttlMs"] = json!(CACHE_TTL_MS);
-                    result["cacheScope"] = json!("public");
-                }
-                Ok(finish(result, modern))
-            }
-            "tools/call" => {
-                let modern = self.era(params)?;
-                Ok(finish(call_tool(params)?, modern))
-            }
-            _ => Err(RpcError::new(
-                METHOD_NOT_FOUND,
-                format!("Method not found: {method}"),
-            )),
-        }
+    fn cache(&self) -> (u64, &'static str) {
+        (CACHE_TTL_MS, "public")
     }
 
-    /// The handshake of the 2024-11-05 to 2025-11-25 revisions: answer
-    /// with the client's revision when this server has it, else with the
-    /// newest handshake revision, and let the client decide.
-    fn initialize(&mut self, params: &Value) -> Result<Value, RpcError> {
-        let Some(asked) = params.get("protocolVersion").and_then(Value::as_str) else {
-            return Err(RpcError::invalid_params(
-                "Invalid params: `protocolVersion` must be a string",
-            ));
-        };
-        let agreed = if asked != SUPPORTED[0] && SUPPORTED.contains(&asked) {
-            asked
-        } else {
-            LATEST_HANDSHAKE
-        };
-        self.initialized = true;
-        Ok(json!({
-            "protocolVersion": agreed,
-            "capabilities": capabilities(),
-            "serverInfo": server_info(),
-            "instructions": INSTRUCTIONS
-        }))
+    fn call(&mut self, params: &Value) -> Result<Value, RpcError> {
+        call_tool(params)
     }
 
-    /// Whether a request is modern (its revision in `_meta`) or belongs to
-    /// a handshake session. A modern request must name a revision this
-    /// server has and declare its capabilities; any other request needs
-    /// `initialize` first.
-    fn era(&self, params: &Value) -> Result<bool, RpcError> {
-        if let Some(version) = modern_version(params) {
-            let Some(version) = version.as_str() else {
-                return Err(RpcError::invalid_params(format!(
-                    "Invalid params: `_meta.{PROTOCOL_VERSION}` must be a string"
-                )));
-            };
-            if !SUPPORTED.contains(&version) {
-                return Err(RpcError {
-                    code: UNSUPPORTED_PROTOCOL_VERSION,
-                    message: "Unsupported protocol version".to_string(),
-                    data: Some(json!({"supported": SUPPORTED, "requested": version})),
-                });
-            }
-            if !params["_meta"][CLIENT_CAPABILITIES].is_object() {
-                return Err(RpcError::invalid_params(format!(
-                    "Invalid params: `_meta.{CLIENT_CAPABILITIES}` is required"
-                )));
-            }
-            return Ok(true);
-        }
-        if self.initialized {
-            return Ok(false);
-        }
-        Err(RpcError {
-            code: INVALID_PARAMS,
-            message: format!(
-                "Invalid params: send `initialize` first, or give the protocol version in `_meta.{PROTOCOL_VERSION}`"
-            ),
-            data: Some(json!({"supported": SUPPORTED})),
-        })
+    /// Keep the arguments of a `sarfar_call` as they were written.
+    fn sent(&mut self, message: Option<&Node>, text: &[u8]) {
+        let raw = message
+            .and_then(|n| n.get("params"))
+            .and_then(|p| p.get("arguments"))
+            .and_then(|a| a.get("arguments"))
+            .and_then(|a| {
+                let (from, to) = a.span();
+                std::str::from_utf8(&text[from..to])
+                    .ok()
+                    .map(str::to_string)
+            });
+        RAW_ARGUMENTS.with(|kept| *kept.borrow_mut() = raw);
     }
-}
-
-/// The revision a modern request names, if it names one.
-fn modern_version(params: &Value) -> Option<&Value> {
-    params.get("_meta")?.get(PROTOCOL_VERSION)
-}
-
-/// A modern result says it is complete and who answered.
-fn finish(mut result: Value, modern: bool) -> Value {
-    if modern {
-        result["resultType"] = json!("complete");
-        result["_meta"] = json!({ SERVER_INFO: server_info() });
-    }
-    result
-}
-
-fn capabilities() -> Value {
-    json!({"tools": {"listChanged": false}})
-}
-
-fn server_info() -> Value {
-    json!({"name": "sarfar", "title": "SARFAR", "version": VERSION})
 }
 
 /// `tools/call`. A missing or unknown tool, or `arguments` that is not an

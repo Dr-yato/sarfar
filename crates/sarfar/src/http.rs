@@ -513,7 +513,10 @@ impl Response {
             phrase(self.http),
             crate::serve::http_date()
         );
-        if self.http != 204 {
+        if self.http == 202 {
+            // A message that gets no reply: there is no JSON either.
+            out.push_str("Content-Length: 0\r\n");
+        } else if self.http != 204 {
             out.push_str(&format!(
                 "Content-Type: application/json\r\nContent-Length: {}\r\n",
                 self.body.len()
@@ -528,7 +531,7 @@ impl Response {
         }
         out.push_str("\r\n");
         let mut out = out.into_bytes();
-        if !self.head_only && self.http != 204 {
+        if !self.head_only && !matches!(self.http, 202 | 204) {
             out.extend_from_slice(&self.body);
         }
         out
@@ -538,6 +541,7 @@ impl Response {
 fn phrase(http: u16) -> &'static str {
     match http {
         200 => "OK",
+        202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
