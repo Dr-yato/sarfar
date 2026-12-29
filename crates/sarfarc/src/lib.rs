@@ -602,7 +602,7 @@ fn prepare_call(
             .any(|p| matches!(p.ty, ast::Type::RefMut(_)));
     let driver = callable.then(|| entry::driver(&func, numbers));
     let extra = driver.as_ref().map(|d| d.items.clone()).unwrap_or_default();
-    let mut compiled = compile_loaded(
+    let compiled = compile_loaded(
         path,
         source,
         Mode::Tests,
@@ -651,6 +651,7 @@ fn prepare_call(
         }
     };
     let returns_result = sig.returns_result;
+    let reach = compiled.paths.as_ref().map(|paths| paths.reach(sig, &[]));
     Ok(ReadyCall {
         function: function.to_string(),
         numbers,
@@ -664,7 +665,7 @@ fn prepare_call(
         json,
         listed,
         granted,
-        reach: compiled.reaches.remove(function),
+        reach,
     })
 }
 
@@ -832,32 +833,6 @@ pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> en
     })
 }
 
-/// What each entry of the main file can set off (v0.94). `program` is what
-/// the type checker was given.
-fn reaches_of(
-    program: &Program,
-    typed: &TypeCheck,
-    declared: &capabilities::Declared,
-    files: &[String],
-) -> std::collections::HashMap<String, reach::Reach> {
-    let own = |e: &&entry::EntrySig| sources::in_main_file(e.name_span.start.line);
-    let mut entries = typed.entries.iter().filter(own).peekable();
-    if entries.peek().is_none() {
-        return Default::default();
-    }
-    let paths = reach::Paths::new(program, &typed.lowered, declared);
-    entries
-        .map(|e| {
-            let shapes = |c: &json::Codec| {
-                let holds = |s: &json::Shape| matches!(s, json::Shape::Struct(_));
-                c.shapes.iter().any(holds)
-            };
-            let decodes = e.params.iter().any(|p| shapes(&p.codec));
-            (e.name.clone(), paths.reach(&e.name, decodes, files))
-        })
-        .collect()
-}
-
 /// The entries of the file at `path` itself, in a program that checked,
 /// with types as the file writes them (v0.78): a name an import list
 /// brings in, `Q` for `(P as Q)`, not `lib.P`.
@@ -868,9 +843,15 @@ fn entries_of(compiled: &Compilation, path: &str) -> Vec<entry::EntryInfo> {
         .filter(|e| sources::in_main_file(e.name_span.start.line))
         .map(|e| {
             let named = |text: &str| compiled.map.namespaces().listed_names(0, text);
-            let reach = compiled.reaches.get(&e.name).cloned().unwrap_or_default();
+            let reach = compiled.paths.as_ref().map(|paths| paths.reach(e, &[]));
             let doc = compiled.map.docs().of(e.name_span);
-            let mut info = entry::EntryInfo::of(e, path, reach.outside(), doc, &compiled.type_docs);
+            let mut info = entry::EntryInfo::of(
+                e,
+                path,
+                reach.unwrap_or_default().outside(),
+                doc,
+                &compiled.type_docs,
+            );
             info.signature = named(&info.signature);
             for param in &mut info.parameters {
                 param.ty = named(&param.ty);
@@ -1465,9 +1446,9 @@ struct Compilation {
     declared: capabilities::Declared,
     /// Its `@entry` functions (v0.78), when it checked.
     entries: Vec<entry::EntrySig>,
-    /// What each of the entries of the main file can set off (v0.94), by its
-    /// name, and what the program's types say of themselves.
-    reaches: std::collections::HashMap<String, reach::Reach>,
+    /// The ways through its code (v0.94), when it checked and has entries.
+    paths: Option<reach::Paths>,
+    /// What its types say of themselves (v0.94).
     type_docs: docs::TypeDocs,
     /// The review of a strict check (limits), for a program that checked.
     review: Option<review::Review>,
@@ -1571,7 +1552,7 @@ fn compile_loaded(
         map,
         declared,
         entries: Vec::new(),
-        reaches: Default::default(),
+        paths: None,
         type_docs: Default::default(),
         review: None,
         statements: Vec::new(),
@@ -1647,12 +1628,15 @@ fn compile_loaded(
         let diagnostics = map.fix_all(undeclared);
         return done(Err(diagnostics), map, declared);
     }
-    let files: Vec<String> = map.files().map(|(file, _, _)| file.to_string()).collect();
-    let files = audit::review_paths(path, &files, imports);
-    let reaches = reaches_of(&program, &typed, &declared, &files);
+    let paths = typed
+        .entries
+        .first()
+        .map(|_| reach::Paths::new(&program, &typed.lowered, &declared));
     let type_docs = map.docs().types(&program);
     let review = match (strict, loaded_program) {
         (Some(options), Some(loaded)) => {
+            let files: Vec<String> = map.files().map(|(file, _, _)| file.to_string()).collect();
+            let files = audit::review_paths(path, &files, imports);
             let listed = declared.listed(path, imports);
             Some(review::review(
                 &loaded,
@@ -1661,7 +1645,7 @@ fn compile_loaded(
                 &files,
                 listed,
                 &review::Told {
-                    reaches: &reaches,
+                    paths: paths.as_ref(),
                     docs: map.docs(),
                     types: &type_docs,
                     entries: &typed.entries,
@@ -1685,7 +1669,7 @@ fn compile_loaded(
         map,
         declared,
         entries: typed.entries,
-        reaches,
+        paths,
         type_docs,
         review,
         statements,

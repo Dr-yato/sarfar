@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::ast::*;
 use crate::capabilities::{Declared, DB_TRANSACTION};
 use crate::docs::visible;
+use crate::entry::EntrySig;
 use crate::prelude::in_prelude;
 use crate::run_options::{Access, EnvAccess, RunOptions};
 use crate::sources::{file_index, local_line};
@@ -143,7 +144,7 @@ struct Piece {
 }
 
 /// The pieces of a program and how to find them.
-pub(crate) struct Paths<'a> {
+pub(crate) struct Paths {
     pieces: Vec<Piece>,
     functions: HashMap<String, Vec<usize>>,
     /// Every function `Type.method`, by the method's name.
@@ -154,13 +155,13 @@ pub(crate) struct Paths<'a> {
     constants: HashMap<String, usize>,
     /// Of each struct: its default values, then its invariants.
     structs: HashMap<String, (usize, usize)>,
-    declared: &'a Declared,
+    declared: Declared,
 }
 
-impl<'a> Paths<'a> {
+impl Paths {
     /// `checked` is the program before the type checker, with its `impl`
     /// blocks, and `run` the one the interpreter runs.
-    pub(crate) fn new(checked: &Program, run: &Program, declared: &'a Declared) -> Paths<'a> {
+    pub(crate) fn new(checked: &Program, run: &Program, declared: &Declared) -> Paths {
         let mut out = Paths {
             pieces: Vec::new(),
             functions: HashMap::new(),
@@ -169,7 +170,7 @@ impl<'a> Paths<'a> {
             traits: HashSet::new(),
             constants: HashMap::new(),
             structs: HashMap::new(),
-            declared,
+            declared: declared.clone(),
         };
         let user_fns = user_functions(run);
         let walk = |label: Option<String>| Walker {
@@ -285,9 +286,15 @@ impl<'a> Paths<'a> {
         }
     }
 
-    /// What the function named `entry` can do. `decodes`: its arguments may
-    /// hold structs. `files` names the program's files, for a review.
-    pub(crate) fn reach(&self, entry: &str, decodes: bool, files: &[String]) -> Reach {
+    /// What a call of `entry` can do. `files` names the program's files, for
+    /// a review.
+    pub(crate) fn reach(&self, entry: &EntrySig, files: &[String]) -> Reach {
+        let holds_struct = |p: &crate::entry::EntryParam| {
+            let mut shapes = p.codec.shapes.iter();
+            shapes.any(|shape| matches!(shape, crate::json::Shape::Struct(_)))
+        };
+        let decodes = entry.params.iter().any(holds_struct);
+        let entry = &entry.name;
         // Each piece found, with the one it was found from.
         let mut from: HashMap<usize, Option<usize>> = HashMap::new();
         let mut queue: VecDeque<usize> = VecDeque::new();

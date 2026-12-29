@@ -25,7 +25,7 @@ use crate::docs::{Doc, Docs, TypeDocs};
 use crate::entry::EntrySig;
 use crate::json::Shape;
 use crate::prelude::in_prelude;
-use crate::reach::Reach;
+use crate::reach::{Paths, Reach};
 use crate::run_options::{RunOptions, DEFAULT_AUDIT_BYTES, DEFAULT_AUDIT_RECORDS};
 use crate::sources::{file_index, local_line};
 use crate::span::Span;
@@ -246,7 +246,7 @@ pub struct HardReviewLimits {
 
 /// What an entry is besides its declaration (v0.94).
 pub(crate) struct Told<'a> {
-    pub(crate) reaches: &'a HashMap<String, Reach>,
+    pub(crate) paths: Option<&'a Paths>,
     pub(crate) docs: &'a Docs,
     pub(crate) types: &'a TypeDocs,
     /// The entries as the type checker found them, with their types.
@@ -254,6 +254,15 @@ pub(crate) struct Told<'a> {
 }
 
 impl Told<'_> {
+    /// What a call of `entry` can set off, with the way to it.
+    fn reach(&self, entry: &Function, files: &[String]) -> Reach {
+        let sig = self.entries.iter().find(|e| e.name_span == entry.name_span);
+        match (self.paths, sig) {
+            (Some(paths), Some(sig)) => paths.reach(sig, files),
+            _ => Reach::default(),
+        }
+    }
+
     /// The names of the types, fields, and variants that the entries take
     /// and give, each once.
     fn names(&self) -> Vec<String> {
@@ -387,7 +396,7 @@ pub(crate) fn review(
                             line: local_line(c.span.start.line),
                         })
                         .collect(),
-                    reach: told.reaches.get(&f.name).cloned().unwrap_or_default(),
+                    reach: told.reach(f, files),
                     author_note: told.docs.of(f.name_span).map(Doc::told),
                 })
             }
