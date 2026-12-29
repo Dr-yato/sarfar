@@ -138,10 +138,16 @@ class Maker:
             return [f"box.{self.pick('ab')} = {self.amount()}"]
         if kind < 0.86 and self.closure:
             return [f"t = t + look(i, {self.amount()})"]
+        if kind < 0.9:
+            # A new amount between two looks at the same variable.
+            name, looks = self.pick(self.names), lambda: f"t = t + eur({name})"
+            other = self.pick(self.names)
+            late = [f"if i == {self.pick([47, 90])} {{", f"{other} = dollars", "}"] if self.chance(0.4) else []
+            return [looks(), f"{name} = {other} {self.pick('+-')} {other}", looks(), *late]
         if depth > 1:
             return ["t = t + 1d"]
         self.count += 1
-        if kind < 0.94:
+        if kind < 0.95:
             when = self.pick(["== 47", "== 90", "< 0", ">= 95", "% 9 == 4"])
             late = [f"{self.pick(self.names)} = {self.pick(['dollars', 'dollars + dollars', 'u'])}"] if self.chance(0.25) else []
             return [f"if i {when} {{", *self.statement(depth + 1), *late, "}"]
@@ -173,6 +179,10 @@ class Maker:
             if self.chance(0.25):
                 lines.append(f"t = t + {self.pick([f'seen(&{name})', f'add_to(&mut {name}, {name} - {name})'])}")
         body = [line for _ in range(self.rng.randint(3, 8)) for line in self.statement()]
+        for name in self.names:
+            if self.chance(0.4):
+                # What is looked for in it is not one currency.
+                body += ["if i < 0 {", f"t = t + usd({name})", "}"]
         for name in [*self.names, "e", "box.a", "box.b"]:
             body += [f"if abs(amount({name})) > {self.pick(['1000000d', '2000000000000000d'])} {{", f"{name} = euro", "}"]
         shown = 'echo("' + " ".join(f"{{{name}}}" for name in ["t", *self.names, "e", "box", "list", "map"]) + '")'
