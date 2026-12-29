@@ -538,7 +538,9 @@ impl Drop for Server {
 fn the_tools_return_a_log_that_verifies_and_never_the_key() {
     let dir = temp_dir("mcp");
     write(&dir, &[("k", KEY), ("sub/note.txt", "x")]);
-    let spin = "main {\n    mut n := 0\n    while true {\n        n = n + 1\n    }\n}\n";
+    // The text makes each turn slow: since v0.89 a loop over numbers alone
+    // reaches the step limit before the seconds are over.
+    let spin = "main {\n    mut n := 0\n    mut text := \"\"\n    while true {\n        n = n + 1\n        text = \"{n}\"\n    }\n}\n";
     for key in [&[][..], &["--audit-key-file", "k"]] {
         let mut server = Server::start(&dir, &[key, &["--hard-seconds", "10"]].concat());
         for (tool, source, more, code) in [

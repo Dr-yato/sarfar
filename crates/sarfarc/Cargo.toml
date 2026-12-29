@@ -10,3 +10,8 @@ description = "SARFAR compiler library (lexer, parser, type checker, move checke
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
 
+
+[lints.rust]
+# `RUSTFLAGS="--cfg sarfar_eager"` makes an interpreter that compiles code at
+# its second turn or call (src/interpreter/flat), for tests of that module.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(sarfar_eager)"] }

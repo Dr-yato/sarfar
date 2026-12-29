@@ -5,6 +5,7 @@
 //! (clone, drop, equality, printing) uses an explicit stack, so the depth of a
 //! value is limited by memory, not by the host thread's stack.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -195,14 +196,44 @@ pub(super) struct Closure {
 
 /// A map key. `int` and `string` only, and `date` since v0.73, so keys
 /// have an order. One map holds keys of one kind.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum MapKey {
     Int(i64),
     Str(String),
     Date(crate::date::Date),
 }
 
+impl PartialOrd for MapKey {
+    #[inline(always)]
+    fn partial_cmp(&self, other: &MapKey) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MapKey {
+    /// In the order of the kinds, as a derived one, with numbers first: a
+    /// lookup compares about twenty times (v0.89).
+    #[inline(always)]
+    fn cmp(&self, other: &MapKey) -> Ordering {
+        match (self, other) {
+            (MapKey::Int(a), MapKey::Int(b)) => a.cmp(b),
+            (a, b) => a.cmp_other(b),
+        }
+    }
+}
+
 impl MapKey {
+    #[inline(never)]
+    fn cmp_other(&self, other: &MapKey) -> Ordering {
+        match (self, other) {
+            (MapKey::Str(a), MapKey::Str(b)) => a.as_bytes().cmp(b.as_bytes()),
+            (MapKey::Date(a), MapKey::Date(b)) => a.cmp(b),
+            (MapKey::Int(a), MapKey::Int(b)) => a.cmp(b),
+            (MapKey::Int(_), _) | (MapKey::Str(_), MapKey::Date(_)) => Ordering::Less,
+            _ => Ordering::Greater,
+        }
+    }
+
     pub(super) fn from_value(value: Value) -> Option<MapKey> {
         match value {
             Value::Int(n) => Some(MapKey::Int(n)),
