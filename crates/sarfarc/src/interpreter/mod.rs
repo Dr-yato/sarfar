@@ -24,6 +24,7 @@ use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::run_options::RunOptions;
 use crate::span::Span;
 
+mod append;
 mod approvals;
 mod budget;
 mod builtins;
@@ -275,6 +276,9 @@ struct Prepared {
     /// Where each function and each loop begins (v0.89).
     heads: Vec<flat::Head>,
     whole: flat::Whole,
+    /// The variants of enums whose variants all have no fields, by
+    /// [`Shape::tag`] (v0.93).
+    tags: Vec<Rc<Shape>>,
     /// The shapes of [`builtins::PRELUDE_VARIANTS`].
     variants: [Option<Rc<Shape>>; 4],
 }
@@ -345,9 +349,17 @@ impl Prepared {
             .collect();
         // What the invariants checked while a constant is built read.
         let needs = crate::contracts::constant_needs(program);
+        // The enums whose variants all have no fields (v0.93).
+        let tags = program.items.iter().filter_map(|item| match item {
+            Item::Enum(decl) if decl.variants.iter().all(|v| v.fields.is_empty()) => {
+                Some(decl.name.clone())
+            }
+            _ => None,
+        });
         let consts = constant_order(&consts, &needs);
         let checks = &compile::Checks {
             all: checks,
+            tags: tags.collect(),
             json,
             emitted: std::cell::RefCell::new(std::collections::HashSet::new()),
             names: std::cell::RefCell::new(Names::default()),
@@ -444,12 +456,19 @@ impl Prepared {
         });
         let displays = shape_displays(program);
         let owners = shape_owners(program);
+        let mut tags = Vec::new();
         let shapes: HashMap<String, Rc<Shape>> = struct_fields(program)
             .into_iter()
             .map(|(name, fields)| {
                 let display = displays.get(&name).cloned().unwrap_or_else(|| name.clone());
                 let owner = owners.get(&name).cloned().unwrap_or_default();
-                let shape = Rc::new(Shape::new(name.clone(), fields, display, owner));
+                let mut shape = Shape::new(name.clone(), fields, display, owner);
+                let tag = checks.tags.contains(&shape.owner);
+                shape.tag = tag.then_some(tags.len() as u32);
+                let shape = Rc::new(shape);
+                if shape.tag.is_some() {
+                    tags.push(Rc::clone(&shape));
+                }
                 (name, shape)
             })
             .collect();
@@ -509,7 +528,7 @@ impl Prepared {
             checked: &|name| invariants.contains_key(name),
         };
         for (at, func) in funcs.iter_mut().enumerate() {
-            func.fast = hot::link(at, &func.code, &linked);
+            func.fast = hot::link(at, &func.code, &func.kinds, &linked);
             func.entry_bytes = hot::entry_bytes(&func.params, &var_names);
             func.simple_params = func
                 .params
@@ -528,6 +547,7 @@ impl Prepared {
             names,
             func_values,
             shapes,
+            tags,
             main,
             tests,
             lambda_base,
@@ -573,6 +593,7 @@ impl Prepared {
             names: &self.names,
             func_values: &self.func_values,
             shapes: &self.shapes,
+            tags: &self.tags,
             lambda_base: self.lambda_base,
             steps: 0,
             max_steps: options.max_steps.unwrap_or(u64::MAX),
@@ -585,6 +606,7 @@ impl Prepared {
                 loops: Loops::default(),
                 call_span: None,
                 kind: None,
+                again: 0,
             }],
             scopes: Vec::new(),
             slots: Vec::new(),
@@ -610,6 +632,7 @@ impl Prepared {
             in_test,
             budget: budget::Budget::new(options.max_memory, audited),
             counted_lists: 0,
+            absent: Vec::new(),
             output_used: 0,
             max_output: options.max_output.unwrap_or(u64::MAX),
             guarded: crate::audit::guarded_path(options),
@@ -643,6 +666,7 @@ impl Prepared {
                 loops: Loops::default(),
                 call_span: None,
                 kind: None,
+                again: 0,
             }];
             // A step limit is for `main` or the test (v0.40). Constants
             // cannot loop or call, so computing them always ends, and it
@@ -739,6 +763,9 @@ struct Frame {
     /// the `return`, the struct literal, or the assignment.
     call_span: Option<Span>,
     kind: Option<Box<FrameKind>>,
+    /// Where the region that left this frame for one op goes on after it, as
+    /// one more than its position in `Flat::doors` (v0.93); 0 for none.
+    again: u32,
 }
 
 type Rt<T> = Result<T, Box<Diagnostic>>;
@@ -750,6 +777,7 @@ struct Vm<'a> {
     names: &'a HashMap<String, usize>,
     func_values: &'a HashMap<String, Rc<Closure>>,
     shapes: &'a HashMap<String, Rc<Shape>>,
+    tags: &'a [Rc<Shape>],
     /// Index in `funcs` of the first closure body (v0.25).
     lambda_base: usize,
     /// Steps taken so far, and how many may be taken before a loop or call
@@ -805,6 +833,9 @@ struct Vm<'a> {
     budget: budget::Budget,
     /// What the estimate counts of the interpreter's own lists (v0.84).
     counted_lists: u64,
+    /// The texts that were moved from their variables where the ops copy them,
+    /// the last one last (v0.93, see `append`).
+    absent: Vec<append::Absent>,
     /// Bytes of output so far, and the cap on them (v0.79; `u64::MAX`
     /// without one).
     output_used: u64,
@@ -858,6 +889,9 @@ impl<'a> Vm<'a> {
         self.frames[frame_idx].ip = ip + 1;
         if self.budget.on {
             let alloc = Alloc::of(op);
+            if !self.absent.is_empty() {
+                self.bring_back(op);
+            }
             self.step(op)?;
             self.account(alloc, func, ip)?;
         } else {
@@ -1531,6 +1565,7 @@ impl<'a> Vm<'a> {
                             var,
                             index_var,
                             keys: None,
+                            gone: 0,
                         });
                     }
                 }
@@ -1561,6 +1596,7 @@ impl<'a> Vm<'a> {
                             var,
                             index_var,
                             keys,
+                            gone: 0,
                         });
                     }
                 }
@@ -1576,6 +1612,7 @@ impl<'a> Vm<'a> {
                             var,
                             index_var,
                             keys: None,
+                            gone: 0,
                         });
                     }
                 }
@@ -1635,6 +1672,7 @@ impl<'a> Vm<'a> {
                         var,
                         index_var,
                         keys,
+                        ..
                     }) => (
                         *var,
                         items[*index].clone(),
@@ -1842,6 +1880,7 @@ impl<'a> Vm<'a> {
             loops: Loops::at(self.loops.len()),
             call_span: Some(span),
             kind: None,
+            again: 0,
         });
         self.push_scope();
         for (param, value) in func.params.iter().zip(args) {
@@ -1924,6 +1963,7 @@ impl<'a> Vm<'a> {
                 loops: Loops::at(self.loops.len()),
                 call_span: Some(span),
                 kind: Some(Box::new(FrameKind::Ensures(wrap))),
+                again: 0,
             });
             self.push_scope();
             for (param, value) in funcs[checker].params.iter().zip(bound) {
@@ -2011,6 +2051,7 @@ impl<'a> Vm<'a> {
             loops: Loops::at(self.loops.len()),
             call_span: Some(span),
             kind: Some(Box::new(kind)),
+            again: 0,
         });
         self.push_scope();
         Ok(())

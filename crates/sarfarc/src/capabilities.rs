@@ -1292,6 +1292,7 @@ pub(crate) fn grant(
                 database.writes = writes;
                 narrowed.databases.granted.push(database);
             }
+            _ if tests && writes => narrowed.databases.wanted.push(name.clone()),
             _ if tests => {}
             _ => unmet.push(Unmet::Database(decl, name, granted.is_some())),
         }

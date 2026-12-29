@@ -277,6 +277,10 @@ pub enum ErrorId {
     StatementWrites,
     /// A database that could not be asked about a statement (v0.91).
     DatabaseNotAsked,
+    /// A text between `"""` that begins on their line (v0.92).
+    TextLines,
+    /// A statement whose value nothing uses (v0.92).
+    UnusedValue,
     /// A doc comment that nobody is told, or not as it is written (v0.94).
     /// Always a warning.
     DocComment,
@@ -407,6 +411,8 @@ impl ErrorId {
         ErrorId::MayBeNull,
         ErrorId::StatementWrites,
         ErrorId::DatabaseNotAsked,
+        ErrorId::TextLines,
+        ErrorId::UnusedValue,
         ErrorId::DocComment,
     ];
 
@@ -535,6 +541,8 @@ impl ErrorId {
             ErrorId::MayBeNull => "SFR-E0135",
             ErrorId::StatementWrites => "SFR-E0136",
             ErrorId::DatabaseNotAsked => "SFR-E0137",
+            ErrorId::TextLines => "SFR-E0138",
+            ErrorId::UnusedValue => "SFR-E0139",
             ErrorId::DocComment => "SFR-E0145",
         }
     }
@@ -664,6 +672,8 @@ impl ErrorId {
             ErrorId::MayBeNull => "sfr-e0135",
             ErrorId::StatementWrites => "sfr-e0136",
             ErrorId::DatabaseNotAsked => "sfr-e0137",
+            ErrorId::TextLines => "sfr-e0138",
+            ErrorId::UnusedValue => "sfr-e0139",
             ErrorId::DocComment => "sfr-e0145",
         }
     }
@@ -672,6 +682,7 @@ impl ErrorId {
         match self {
             ErrorId::UnexpectedChar
             | ErrorId::UnterminatedString
+            | ErrorId::TextLines
             | ErrorId::InvalidEscape
             | ErrorId::IntOutOfRange => Category::Lex,
             ErrorId::Parse | ErrorId::TooDeep => Category::Parse,
@@ -705,6 +716,7 @@ impl ErrorId {
             | ErrorId::InexactDivision
             | ErrorId::NoValue
             | ErrorId::ReturnValue
+            | ErrorId::UnusedValue
             | ErrorId::DateArithmetic
             | ErrorId::CurrencyTypes
             | ErrorId::JsonType
@@ -1215,7 +1227,7 @@ mod tests {
                 id.anchor()
             );
         }
-        assert_eq!(seen.len(), 124);
+        assert_eq!(seen.len(), 126);
     }
 
     #[test]

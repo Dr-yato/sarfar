@@ -7,6 +7,9 @@ use crate::diagnostics::ErrorId;
 use crate::lexer::{Tk, Token, TokenKind};
 use crate::span::{Pos, Span};
 
+/// The fix for an expression that was cut by the end of a line (v0.92).
+const OVER_LINES: &str = "The end of a line ends a statement, except inside brackets: put the whole expression in `(...)`, and it can go over as many lines as it needs, for example `total := (net` and in the next line `+ tax)`.";
+
 impl Parser<'_> {
     /// At `(`: true when the first argument is written `name: value`.
     pub(super) fn named_args_follow(&mut self) -> bool {
@@ -137,10 +140,19 @@ impl Parser<'_> {
     pub(super) fn parse_primary(&mut self) -> Expr {
         if self.at_expr_boundary() {
             let span = self.peek().span;
+            // A line that ends with an operator (v0.92).
+            let ends = self.at(Tk::Newline)
+                && self.tokens[..self.pos]
+                    .last()
+                    .is_some_and(|t| crate::lexer::joins_values(t.kind.class()));
             self.error(
                 span,
                 "expected an expression",
-                Some("Write a value, a name, or a parenthesized expression.".into()),
+                Some(if ends {
+                    OVER_LINES.into()
+                } else {
+                    "Write a value, a name, or a parenthesized expression.".into()
+                }),
             );
             return Expr::Error { span };
         }
@@ -201,7 +213,8 @@ impl Parser<'_> {
                 value: false,
                 span: tok.span,
             },
-            TokenKind::String(pieces) => self.parse_string(pieces, tok.span),
+            TokenKind::String(pieces) => self.parse_string(pieces, false, tok.span),
+            TokenKind::Lines(pieces) => self.parse_string(pieces, true, tok.span),
             TokenKind::Ident(name) => Expr::Name {
                 name,
                 span: tok.span,
@@ -256,11 +269,27 @@ impl Parser<'_> {
             }
             TokenKind::Error => Expr::Error { span: tok.span },
             _ => {
+                let what = tok.kind.describe();
+                // A line that begins with an operator (v0.92): the one
+                // before ended its statement.
+                let begins = self.tokens[..self.pos.saturating_sub(1)]
+                    .last()
+                    .is_none_or(|t| t.kind.class() == Tk::Newline);
+                let cut = begins && crate::lexer::joins_values(tok.kind.class());
                 self.error(
                     tok.span,
-                    format!("expected an expression, found {}", tok.kind.describe()),
-                    Some("Write a value, a name, or a parenthesized expression.".into()),
+                    format!("expected an expression, found {what}"),
+                    Some(if cut {
+                        OVER_LINES.into()
+                    } else {
+                        "Write a value, a name, or a parenthesized expression.".into()
+                    }),
                 );
+                // The rest of the line says nothing more.
+                while cut && !matches!(self.peek().kind.class(), Tk::Newline | Tk::RBrace | Tk::Eof)
+                {
+                    self.bump();
+                }
                 Expr::Error { span: tok.span }
             }
         }
@@ -378,6 +407,7 @@ impl Parser<'_> {
     pub(super) fn parse_string(
         &mut self,
         pieces: Vec<crate::lexer::StringPiece>,
+        lines: bool,
         span: Span,
     ) -> Expr {
         let mut parts = Vec::new();
@@ -403,10 +433,13 @@ impl Parser<'_> {
                     };
                     let expr = sub.parse_expr();
                     if !sub.at(Tk::Eof) {
-                        sub.error_here(
-                            "unexpected token in interpolation",
-                            Some("An interpolation contains exactly one expression.".into()),
-                        );
+                        let fix = if sub.at(Tk::Colon) {
+                            // `{n:05}`, `{x:.2}` (v0.92).
+                            "There is no format after a `:`. Write a call that gives the text: `{pad_start(to_string(n), 5, \"0\")}` for a width, `{to_fixed(x, 2)}` for places, `{group_digits(x, \",\")}` for thousands, `{hex(n)}`."
+                        } else {
+                            "An interpolation contains exactly one expression."
+                        };
+                        sub.error_here("unexpected token in interpolation", Some(fix.into()));
                     }
                     let before = self.diagnostics.len();
                     self.lets.extend(sub.lets.drain(..).map(|mut binding| {
@@ -422,6 +455,6 @@ impl Parser<'_> {
                 }
             }
         }
-        Expr::Str { parts, span }
+        Expr::Str { parts, lines, span }
     }
 }

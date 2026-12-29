@@ -27,12 +27,14 @@
 //! audit log, has a list of its own since v0.84 ([`Fast::free`]), with paths
 //! that leave out the copies the others count (`super::reads`), and a copy of
 //! [`Vm::run_hot`] made without the counting. Its step total shows nowhere
-//! and is not kept.
+//! and is not kept. Runs that count have those paths too since v0.93, charged
+//! for each copy that they leave out ([`Fast::charged`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::append::{self, More};
 use super::budget::{
     self, extra, least_extra, plain, text_held, BINDING_BYTES, SLOT_BYTES, VALUE_BYTES,
 };
@@ -134,6 +136,12 @@ pub(super) enum Hot {
     Write(u32),
     Unwrap(u32),
     Checked,
+    /// Read a variable whose text comes back to it before anything else looks at
+    /// it (v0.93, see `super::append`): its own, or also the one it lends; the same
+    /// with an empty text before it (4); and give it back.
+    TakeText(At, bool),
+    TakeShown(At, bool),
+    PutText(At),
 }
 
 /// What the fast paths of a function refer to.
@@ -166,6 +174,11 @@ struct Made {
 #[derive(Default)]
 pub(super) struct Fast {
     pub(super) hot: Vec<Hot>,
+    /// Those of a run that counts, with the paths that are charged for a copy
+    /// they do not make (v0.93). An audited run takes them in a region only: the
+    /// peak in its log depends on when the memory is counted, and outside of
+    /// regions that is when it always was.
+    pub(super) charged: Vec<Hot>,
     /// Those of a run without a step limit, a memory limit, or an audit log
     /// (v0.84), which need not make the copies that those count.
     pub(super) free: Vec<Hot>,
@@ -224,7 +237,7 @@ impl Fast {
     /// (v0.89).
     pub(super) fn covers(&self, code: &[Op], ip: usize, counts: bool) -> Option<usize> {
         let links = &self.links;
-        let paths = if counts { &self.hot } else { &self.free };
+        let paths = if counts { &self.charged } else { &self.free };
         Some(match *paths.get(ip)? {
             Hot::Read(id) => links.reads.reads[id as usize].ops(),
             Hot::Walk(id) => links.reads.walks[id as usize].ops(),
@@ -236,6 +249,7 @@ impl Fast {
             Hot::VarInt(..) | Hot::VarVar(..) | Hot::TestInt(..) => 3,
             Hot::BinaryInt(..) | Hot::BinaryVar(..) | Hot::Test(..) => 2,
             Hot::Text(_) | Hot::Show | Hot::Len(_) => 2,
+            Hot::TakeShown(..) => 4,
             Hot::And(_) | Hot::Or(_) | Hot::Turn | Hot::NextTurn(..) | Hot::Next(..) => {
                 return None
             }
@@ -261,12 +275,18 @@ impl Fast {
 }
 
 /// Find the fast paths of `code`.
-pub(super) fn link(func: usize, code: &[Op], program: &Program) -> Fast {
+pub(super) fn link(
+    func: usize,
+    code: &[Op],
+    kinds: &[(u32, flat::Kind)],
+    program: &Program,
+) -> Fast {
     let mut links = Links::default();
     let hot: Vec<Hot> = (0..code.len())
         .map(|ip| at(&code[ip..], (func, ip), program, &mut links))
         .collect();
     let mut free = hot.clone();
+    let mut charged = hot.clone();
     for found in reads::find(code, program, &mut links.reads) {
         free[found.at] = match found.path {
             reads::Path::Read(id) => Hot::Read(id),
@@ -277,8 +297,19 @@ pub(super) fn link(func: usize, code: &[Op], program: &Program) -> Fast {
             reads::Path::Unwrap(id) => Hot::Unwrap(id),
             reads::Path::Checked => Hot::Checked,
         };
+        // A copy of an array that a loop walks is there until it ends, so a run
+        // that counts makes it.
+        if !matches!(found.path, reads::Path::Walk(_)) {
+            charged[found.at] = free[found.at];
+        }
     }
-    Fast { hot, free, links }
+    append::find(code, kinds, &mut free, &mut charged);
+    Fast {
+        hot,
+        charged,
+        free,
+        links,
+    }
 }
 
 /// The fast path at the first of `ops`, which is at `here` in the program:
@@ -513,7 +544,7 @@ impl<'a> Vm<'a> {
     /// Whether another scope, and another frame, finds room, or may make
     /// some because no memory is counted.
     #[inline(always)]
-    fn scope_room<const COUNTS: bool>(&self) -> bool {
+    pub(super) fn scope_room<const COUNTS: bool>(&self) -> bool {
         !COUNTS || !self.budget.on || self.scopes.len() < self.scopes.capacity()
     }
 
@@ -531,7 +562,7 @@ impl<'a> Vm<'a> {
     }
 
     #[inline(always)]
-    fn at(&self, at: At) -> usize {
+    pub(super) fn at(&self, at: At) -> usize {
         Var { at, name: 0 }.slot(self.base)
     }
 
@@ -633,11 +664,15 @@ impl<'a> Vm<'a> {
         let funcs: &'a [CompiledFn] = self.funcs;
         'frame: loop {
             let depth = self.frames.len() - 1;
+            // A region left for an op, or for the call that has just returned.
+            if !PART && self.frames[depth].again != 0 && self.come_back::<COUNTS>() {
+                continue 'frame;
+            }
             let func = &funcs[self.frames[depth].func];
-            let hot: &'a [Hot] = if COUNTS {
-                &func.fast.hot
-            } else {
-                &func.fast.free
+            let hot: &'a [Hot] = match COUNTS {
+                false => &func.fast.free,
+                true if PART || !self.audited() => &func.fast.charged,
+                true => &func.fast.hot,
             };
             let links: &'a Links = &func.fast.links;
             let mut ip = self.frames[depth].ip;
@@ -726,12 +761,18 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(1, bytes);
                         ip += 1;
                     }
-                    Hot::Assign(to) => {
+                    Hot::PutText(to) if self.put_text(to) => ip += 1,
+                    Hot::Assign(to) | Hot::PutText(to) => {
                         check!(self.spare::<COUNTS>(1, 0) && !self.stack.is_empty());
                         check!(self.can_set::<COUNTS>(to));
                         let value = need!(self.stack.pop());
                         self.set::<COUNTS>(to, value);
                         self.spend::<COUNTS>(1, 0);
+                        ip += 1;
+                    }
+                    Hot::Binary(BinOp::Add)
+                        if (!COUNTS || PART || !self.audited()) && self.add_top::<COUNTS>() =>
+                    {
                         ip += 1;
                     }
                     Hot::Binary(op) => {
@@ -751,6 +792,14 @@ impl<'a> Vm<'a> {
                         check!(self.has_room::<COUNTS>(1) && self.spare::<COUNTS>(2, 0));
                         self.replace_top(value);
                         self.spend::<COUNTS>(2, 0);
+                        ip += 2;
+                    }
+                    Hot::BinaryVar(BinOp::Add, b)
+                        if matches!(self.stack.last(), Some(Value::Str(_)))
+                            && (!COUNTS || PART || !self.audited())
+                            && self.has_room::<COUNTS>(1)
+                            && self.add_text::<COUNTS>(More::Variable(b), (2, 0)) =>
+                    {
                         ip += 2;
                     }
                     Hot::BinaryVar(op, b) => {
@@ -953,6 +1002,14 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(1, 0);
                         ip += 1;
                     }
+                    Hot::Turn
+                        if COUNTS
+                            && !self.audited()
+                            && matches!(self.loops.last(), Some(Loop::For { .. })) =>
+                    {
+                        check!(self.turn_charged());
+                        ip += 2;
+                    }
                     Hot::Turn => {
                         let mut position = None;
                         let (next, base) = (self.slots.len(), self.base);
@@ -964,14 +1021,15 @@ impl<'a> Vm<'a> {
                                 var,
                                 index_var,
                                 keys,
+                                ..
                             }) => {
                                 // Each takes the next place.
                                 let first = next + usize::from(index_var.is_some());
                                 check!(var.slot(base) == first);
                                 check!(index_var.is_none_or(|var| var.slot(base) == next));
                                 let item = need!(items.get_mut(*index));
-                                // No turn after this one looks at it. Counted,
-                                // it stays: the list holds it until it ends.
+                                // No turn after this one looks at it. In an
+                                // audited run it stays: the list holds it.
                                 let give = |item: &mut Value| match item {
                                     item if COUNTS || plain(item) => item.clone(),
                                     item => std::mem::replace(item, Value::Bool(false)),
@@ -1364,10 +1422,15 @@ impl<'a> Vm<'a> {
                         ip += 1;
                     }
                     Hot::Read(id) => {
-                        ip = need!(self.read_in_place(&links.reads.reads[id as usize], ip));
+                        let read = &links.reads.reads[id as usize];
+                        ip = need!(self.read_in_place::<COUNTS>(read, ip));
                     }
                     Hot::Walk(id) => {
                         ip = need!(self.walk_in_place(&links.reads.walks[id as usize], ip));
+                    }
+                    Hot::Literal(id, ops) if COUNTS => {
+                        check!(self.literal_charged(&links.reads.values[id as usize], ops));
+                        ip += ops as usize;
                     }
                     Hot::Literal(id, ops) => {
                         self.stack.push(links.reads.values[id as usize].clone());
@@ -1375,22 +1438,49 @@ impl<'a> Vm<'a> {
                     }
                     Hot::Lend(id) => {
                         let place = &links.reads.places[id as usize];
-                        check!(self.lend_place(place));
+                        check!(if COUNTS {
+                            self.lend_charged(place)
+                        } else {
+                            self.lend_place::<false>(place)
+                        });
                         ip += place.ops;
                     }
                     Hot::Write(id) => {
-                        check!(self.write_place(&links.reads.places[id as usize]));
+                        let place = &links.reads.places[id as usize];
+                        check!(if COUNTS {
+                            self.write_charged(place)
+                        } else {
+                            self.write_place::<false>(place).is_some()
+                        });
                         ip += 1;
                     }
                     Hot::Unwrap(id) => {
-                        check!(self.unwrap_or(&links.reads.unwraps[id as usize]));
+                        let unwrap = &links.reads.unwraps[id as usize];
+                        check!(if COUNTS {
+                            self.unwrap_charged(unwrap)
+                        } else {
+                            self.unwrap_or(unwrap)
+                        });
                         ip += 1;
+                    }
+                    Hot::TakeText(at, lent) => {
+                        let taken = match COUNTS {
+                            true => self.take_counted(at),
+                            false => self.take_text(at, lent),
+                        };
+                        check!(taken || self.load::<COUNTS>(at));
+                        ip += 1;
+                    }
+                    Hot::TakeShown(at, lent) => {
+                        check!(!COUNTS && self.take_text(at, lent));
+                        ip += 4;
                     }
                     Hot::Checked => {
                         let Op::AssertCurrency { code, each, .. } = func.code[ip] else {
                             leave!()
                         };
-                        check!(self.in_currency(code, each));
+                        check!(self.spare::<COUNTS>(1, 0) && self.in_currency(code, each));
+                        self.spend::<COUNTS>(1, 0);
                         ip += 1;
                     }
                     Hot::Call(callee) => {
@@ -1523,6 +1613,7 @@ impl<'a> Vm<'a> {
             loops: Loops::at(self.loops.len()),
             call_span: Some(span),
             kind: None,
+            again: 0,
         };
         self.push_frame(frame);
     }
@@ -1537,7 +1628,7 @@ impl<'a> Vm<'a> {
     /// The steps a literal costs besides its op: those of a copy of its
     /// text, which are counted only under a step limit.
     #[inline(always)]
-    fn text_steps(&self, text: &str) -> u64 {
+    pub(super) fn text_steps(&self, text: &str) -> u64 {
         if self.limited() {
             text.len() as u64 / 1024
         } else {
@@ -1547,14 +1638,15 @@ impl<'a> Vm<'a> {
 
     /// What a copy of `value` costs besides the op that makes it, in steps
     /// and in bytes, without making it.
-    fn copied(&self, value: &Value) -> (u64, u64) {
-        let steps = if self.limited() { weight(value) } else { 0 };
-        let bytes = if self.budget.on {
-            budget::copy_extra(value)
-        } else {
-            0
-        };
-        (steps, bytes)
+    pub(super) fn copied(&self, value: &Value) -> (u64, u64) {
+        let (mut steps, mut bytes) = (0, 0);
+        copy_costs(value, 4, &mut steps, &mut bytes);
+        debug_assert_eq!(steps, weight(value), "the steps of a copy");
+        debug_assert_eq!(bytes, budget::copy_extra(value), "the bytes of a copy");
+        (
+            if self.limited() { steps } else { 0 },
+            if self.budget.on { bytes } else { 0 },
+        )
     }
 
     /// [`Vm::copy_cost`] of a copy of `value` that need not be made. The
@@ -1602,7 +1694,7 @@ impl<'a> Vm<'a> {
 
     /// Bind the next variable of the innermost scope.
     #[inline(always)]
-    fn push_slot(&mut self, var: Var, value: Value, mutable: bool) {
+    pub(super) fn push_slot(&mut self, var: Var, value: Value, mutable: bool) {
         self.slots.push(Slot {
             value: Some(value),
             name: var.name,
@@ -1638,7 +1730,7 @@ impl<'a> Vm<'a> {
     }
 
     #[inline(always)]
-    fn replace_top(&mut self, value: Value) {
+    pub(super) fn replace_top(&mut self, value: Value) {
         if let Some(top) = self.stack.last_mut() {
             *top = value;
         }
@@ -1669,6 +1761,37 @@ impl<'a> Vm<'a> {
     }
 }
 
+/// Add the steps ([`weight`]) and the bytes ([`budget::copy_extra`]) of a copy of
+/// `value`, found at once. Lists are followed `depth` deep, further by those two,
+/// which need no room on the host's stack.
+fn copy_costs(value: &Value, depth: u32, steps: &mut u64, bytes: &mut u64) {
+    match value {
+        Value::Str(text) => {
+            *steps += text.len() as u64 / 1024;
+            *bytes += budget::text_bytes(text);
+        }
+        Value::Array(items)
+        | Value::Struct {
+            fields: Fields(items),
+            ..
+        } if depth > 0 => {
+            let count = items.len() as u64;
+            *steps += count;
+            *bytes += budget::room_bytes(items.len(), items.len()) + count * VALUE_BYTES;
+            for item in items {
+                if !plain(item) {
+                    copy_costs(item, depth - 1, steps, bytes);
+                }
+            }
+        }
+        value if plain(value) => {}
+        value => {
+            *steps += weight(value);
+            *bytes += budget::copy_extra(value);
+        }
+    }
+}
+
 /// Longer than the text of any value but a string that [`Hot::Show`] shows:
 /// a decimal has at most 39 digits, a sign, and a point, and an amount its
 /// code besides.
@@ -1677,7 +1800,7 @@ const SHORT_TEXT: usize = 64;
 /// The most that the count of `text` grows by when `more` bytes are added
 /// to it: its room doubles, at the most, or is what it needs.
 #[inline(always)]
-fn most_grown(text: &String, more: usize) -> u64 {
+pub(super) fn most_grown(text: &String, more: usize) -> u64 {
     let most = (text.capacity() * 2).max(text.len() + more + 8);
     budget::BLOCK_BYTES + (most - text.capacity()) as u64
 }
@@ -1695,7 +1818,7 @@ pub(super) fn let_go(value: Value) {
 
 /// Whether a loan's path costs no steps to follow.
 #[inline(always)]
-fn short(path: &[RefStep]) -> bool {
+pub(super) fn short(path: &[RefStep]) -> bool {
     path.is_empty() || path.len() < 16 && path.iter().all(|step| matches!(step, RefStep::At(_)))
 }
 
@@ -1738,7 +1861,7 @@ fn push_pair(text: &mut String, pair: u8) {
 
 /// The part of `value` that `fields` lead to.
 #[inline(always)]
-fn part_of<'v>(value: &'v Value, fields: &[FieldAt]) -> Option<&'v Value> {
+pub(super) fn part_of<'v>(value: &'v Value, fields: &[FieldAt]) -> Option<&'v Value> {
     let mut value = value;
     for field in fields {
         let Value::Struct { shape, fields } = value else {

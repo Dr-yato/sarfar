@@ -21,6 +21,9 @@ pub enum TokenKind {
     /// `19.99d`, `5d` (v0.30).
     Decimal(crate::decimal::Dec),
     String(Vec<StringPiece>),
+    /// A text between `"""` over several lines (v0.92), without the
+    /// indentation its lines share.
+    Lines(Vec<StringPiece>),
     Newline,
     Eof,
     Error,
@@ -184,7 +187,7 @@ impl TokenKind {
             TokenKind::Int(_) => Tk::Int,
             TokenKind::Float(_) => Tk::Float,
             TokenKind::Decimal(_) => Tk::Decimal,
-            TokenKind::String(_) => Tk::String,
+            TokenKind::String(_) | TokenKind::Lines(_) => Tk::String,
             TokenKind::Newline => Tk::Newline,
             TokenKind::Eof => Tk::Eof,
             TokenKind::Error => Tk::Error,
@@ -259,6 +262,7 @@ impl TokenKind {
             TokenKind::Float(x) => format!("number `{x:?}`"),
             TokenKind::Decimal(d) => format!("decimal `{}d`", d.to_text()),
             TokenKind::String(_) => "string".to_string(),
+            TokenKind::Lines(_) => "a text of several lines".to_string(),
             TokenKind::Newline => "newline".to_string(),
             TokenKind::Eof => "end of file".to_string(),
             TokenKind::Error => "invalid token".to_string(),

@@ -1314,8 +1314,7 @@ impl Review {
             ));
         }
         for s in &self.statements {
-            // One line, whatever white space the literal has.
-            let sql: Vec<&str> = s.sql.split_whitespace().collect();
+            let sql = one_line(&s.sql);
             out.push_str(&format!(
                 "{}:{}:{}: sends to the database `{}` with `{}` in {}: {}\n",
                 s.file,
@@ -1324,7 +1323,7 @@ impl Review {
                 s.database,
                 s.builtin,
                 s.function,
-                crate::db::shown(&sql.join(" "), usize::MAX - 1)
+                crate::db::shown(&sql, usize::MAX - 1)
             ));
         }
         for a in &self.approvals {
@@ -1445,5 +1444,31 @@ fn written_args(ty: &Type, args: &HashMap<String, Type>) -> Type {
         ),
         Type::Tuple(elems) => Type::Tuple(elems.iter().map(|e| written_args(e, args)).collect()),
         other => crate::types::substitute_params(other, args),
+    }
+}
+/// The SQL of a statement in one line, whatever white space it has. Where a
+/// line's end decides what is a comment, `--`, it is shown as `\n`.
+fn one_line(sql: &str) -> String {
+    let between = if sql.contains("--") { " \\n " } else { " " };
+    crate::lines::lines(sql)
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(between)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_comment_of_a_statement_ends_where_it_ends() {
+        let one = super::one_line;
+        assert_eq!(
+            one("\n select a,\n\n        b\r\nfrom t "),
+            "select a, b from t"
+        );
+        assert_eq!(
+            one("delete from t -- all\n  where a = $1"),
+            "delete from t -- all \\n where a = $1"
+        );
     }
 }

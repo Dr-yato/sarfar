@@ -776,7 +776,19 @@ impl Printer {
         } else {
             "    ".repeat(self.indent)
         };
-        fmt_expr(expr, 0).replace('\n', &format!("\n{pad}"))
+        let text = fmt_expr(expr, 0);
+        // An empty line, of a text over several lines (v0.92), stays one.
+        let mut out = String::with_capacity(text.len());
+        for (at, line) in text.split('\n').enumerate() {
+            if at > 0 {
+                out.push('\n');
+                if !line.is_empty() {
+                    out.push_str(&pad);
+                }
+            }
+            out.push_str(line);
+        }
+        out
     }
 
     fn write_indent(&mut self) {
@@ -918,6 +930,9 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
         Expr::Bool { value: true, .. } => "true".to_string(),
         Expr::Bool { value: false, .. } => "false".to_string(),
         Expr::Name { name, .. } => name.clone(),
+        Expr::Str {
+            parts, lines: true, ..
+        } => fmt_lines(parts).unwrap_or_else(|| fmt_string(parts)),
         Expr::Str { parts, .. } => fmt_string(parts),
         Expr::Unary { op, expr, .. } => {
             let symbol = match op {
@@ -1078,6 +1093,50 @@ fn fmt_string(parts: &[StrPart]) -> String {
     }
     out.push('"');
     out
+}
+
+/// A text over several lines (v0.92): `"""`, its lines, and `"""`, each one
+/// level in. What prints an expression with several lines indents them all
+/// by the same, which the lexer takes off again. `None` for a text with a
+/// line of spaces alone, which only escapes can write: as lines it would
+/// lose them.
+fn fmt_lines(parts: &[StrPart]) -> Option<String> {
+    let mut text = String::new();
+    for part in parts {
+        match part {
+            StrPart::Text(piece) => {
+                for ch in piece.chars() {
+                    match ch {
+                        '\n' => text.push('\n'),
+                        // Three of them would end the text.
+                        '"' if text.ends_with("\"\"") => text.push_str("\\\""),
+                        '"' => text.push('"'),
+                        ch => text.push_str(&escape_source(ch.encode_utf8(&mut [0; 4]))),
+                    }
+                }
+            }
+            StrPart::Expr(expr) => {
+                text.push('{');
+                text.push_str(&fmt_expr(expr, 0));
+                text.push('}');
+            }
+        }
+    }
+    let mut out = String::from("\"\"\"\n");
+    if !text.is_empty() {
+        for line in text.split('\n') {
+            if !line.is_empty() {
+                if line.trim_matches([' ', '\t']).is_empty() {
+                    return None;
+                }
+                out.push_str("    ");
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+    }
+    out.push_str("    \"\"\"");
+    Some(out)
 }
 
 pub(crate) fn escape_source(text: &str) -> String {

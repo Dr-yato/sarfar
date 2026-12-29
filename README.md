@@ -266,6 +266,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | [docs/calling.md](docs/calling.md) | Calling a function: `@entry`, `sarfar call`, the arguments and the result, status and exit codes, what is guaranteed, the card for an AI model |
 | [docs/serving.md](docs/serving.md) | Serving entries over HTTP: the routes, every status, who may call, the audit logs, what a proxy has to add |
 | [docs/databases.md](docs/databases.md) | Databases: the grant and the declaration, literal SQL, how rows become types, errors, transactions, limits, the card for an AI model |
+| [docs/service.md](docs/service.md) | A whole billing service, `examples/billing`, from an empty database to calls over HTTP and from an AI agent |
 | [docs/approvals.md](docs/approvals.md) | Approval by a person: the call, what a yes is for, who holds the key, `sarfar approve`, tests, the card for an AI model |
 | [docs/json.md](docs/json.md) | Typed JSON: how each type is read and written, the strict rules, what a reviewer and a consumer must know, the card for an AI model |
 | [docs/grammar.md](docs/grammar.md) | Formal EBNF grammar |

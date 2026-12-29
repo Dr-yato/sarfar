@@ -1,6 +1,7 @@
 //! The instructions for each op.
 
 use super::super::super::hot::Hot;
+use super::super::Calc;
 use super::*;
 
 impl<'a> Builder<'_, 'a> {
@@ -13,11 +14,65 @@ impl<'a> Builder<'_, 'a> {
             Op::Int(n) => self.push(Entry::Const(Kind::Int, *n)),
             Op::Bool(b) => self.push(Entry::Const(Kind::Bool, i64::from(*b))),
             Op::Float(x) => self.push(Entry::Const(Kind::Float, x.to_bits() as i64)),
+            Op::Decimal(d) => self.push(Entry::Const(
+                Kind::Decimal,
+                super::super::amount::of_dec(*d)?,
+            )),
+            // A variant of an enum whose variants have no fields.
+            Op::MakeStruct { name, fields, .. }
+                if fields.is_empty()
+                    && self.vm.shapes.get(name).is_some_and(|s| s.tag.is_some()) =>
+            {
+                let tag = self.vm.shapes.get(name)?.tag?;
+                self.push(Entry::Const(Kind::Tag, i64::from(tag)));
+            }
+            Op::IsVariant { key, .. } if self.known(0) == Some(Kind::Tag) => {
+                let tag = i64::from(self.vm.shapes.get(key)?.tag?);
+                match self.plain(None)? {
+                    Entry::Const(_, cell) => {
+                        self.push(Entry::Const(Kind::Bool, i64::from(cell == tag)));
+                    }
+                    entry => {
+                        let temp = self.temp(self.state.stack.len())?;
+                        let (_, reg) = self.reg(entry, temp)?;
+                        let test = Test {
+                            op: BinOp::Eq,
+                            kind: Kind::Tag,
+                            a: Operand::Reg(reg),
+                            b: Operand::Const(tag),
+                        };
+                        self.test(test, ip)?;
+                    }
+                }
+            }
+            Op::AssertCurrency { .. } | Op::CheckCurrency { .. } => {
+                self.in_currency(wanted_currency(&code[ip])?)?;
+            }
+            Op::DecimalArith { op, .. } => {
+                if self.known(0)? != Kind::Decimal || self.known(1)? != Kind::Decimal {
+                    return None;
+                }
+                self.exact_binary(*op)?;
+            }
             Op::MakeTuple(0) => self.push(Entry::Const(Kind::Nothing, 0)),
-            Op::Load { var, take, .. } => return self.load(var, *take, ip),
+            Op::Load { .. } | Op::Str(_)
+                if matches!(self.hot[ip], Hot::TakeText(..) | Hot::TakeShown(..)) =>
+            {
+                return None
+            }
+            Op::Load { var, take, .. } => {
+                if !take {
+                    if let Some(next) = self.load_part(var, ip) {
+                        return Some(next);
+                    }
+                }
+                return self.load(var, *take, ip);
+            }
+            // A text that goes back to its variable (v0.93).
+            Op::Assign { .. } if matches!(self.hot[ip], Hot::PutText(_)) => return None,
             Op::Bind { var, mutable } => self.bind(var, *mutable)?,
             Op::Assign { var, .. } => self.assign(var)?,
-            Op::Binary { op, .. } => self.binary(*op, ip)?,
+            Op::Binary { op, .. } => return self.binary_of(*op, ip),
             Op::Not { .. } => {
                 let entry = match self.plain(Some(Kind::Bool))? {
                     Entry::Const(Kind::Bool, cell) => {
@@ -36,7 +91,7 @@ impl<'a> Builder<'_, 'a> {
                     {
                         Entry::Test(Test {
                             op: BinOp::Eq,
-                            float: false,
+                            kind: Kind::Int,
                             a: Operand::Reg(reg),
                             b: Operand::Const(0),
                         })
@@ -57,6 +112,8 @@ impl<'a> Builder<'_, 'a> {
                 self.emit(match kind {
                     Kind::Int => Ins::Neg(temp, reg),
                     Kind::Float => Ins::NegFloat(temp, reg),
+                    Kind::Decimal => Ins::Calc(Calc::DecNeg, temp, reg, reg),
+                    Kind::Money => Ins::Calc(Calc::MoneyNeg, temp, reg, reg),
                     _ => return None,
                 });
                 self.push(Entry::Reg(kind, temp));
@@ -69,6 +126,7 @@ impl<'a> Builder<'_, 'a> {
                 self.state.stack.pop();
             }
             Op::Deref { .. } => match self.state.stack.last()? {
+                Entry::Real if !self.leaf => self.emit(Ins::Owned),
                 Entry::Real | Entry::Loan(_) | Entry::Copy(_) => return None,
                 _ => {}
             },
@@ -100,9 +158,8 @@ impl<'a> Builder<'_, 'a> {
                 if self.state.stack.iter().any(read) {
                     return None;
                 }
-                let gone = &self.state.locals[start as usize..];
-                if gone.iter().any(|local| local.plain.is_none()) {
-                    self.emit(Ins::Clear(u8::try_from(start).ok()?));
+                if let Some(from) = self.held_from(&self.state.locals, start as usize) {
+                    self.emit(Ins::Clear(from));
                 }
                 self.state.scopes.pop();
                 self.state.locals.truncate(start as usize);
@@ -228,6 +285,31 @@ impl<'a> Builder<'_, 'a> {
                     self.push(Entry::Loan(at));
                 }
             }
+            // `for x in &order.lines`: the whole walk is one instruction.
+            Op::ReadPlace { .. }
+                if !self.leaf && !self.counts && matches!(self.hot[ip], Hot::Walk(_)) =>
+            {
+                return self.walk(ip);
+            }
+            Op::ReadPlace { var, path, .. }
+                if !self.leaf
+                    && var.at & Var::GLOBAL == 0
+                    && matches!(path.last(), Some(PathOp::Field(_))) =>
+            {
+                self.read_part(var, path, ip)?;
+            }
+            Op::PlaceAssign { var, path, .. }
+                if !self.leaf && matches!(path.last(), Some(PathOp::Field(_))) =>
+            {
+                self.write_part(var, path)?;
+            }
+            Op::MakeStruct {
+                name,
+                fields,
+                base: false,
+                ..
+            } if !self.leaf => self.make(name, fields)?,
+            Op::Try { .. } if !self.leaf => self.unwrap(ip)?,
             Op::ReadPlace { var, path, .. } => {
                 if !matches!(path[..], [PathOp::Index]) {
                     return None;
@@ -265,12 +347,10 @@ impl<'a> Builder<'_, 'a> {
                 self.emit(Ins::SetElement(kind, at, index, value));
             }
             Op::Builtin { which, argc, .. } => return self.builtin(*which, *argc, ip),
-            Op::Str(text) if !self.leaf && !self.counts => return self.text(text, ip),
+            Op::Str(_) if self.known(0) == Some(Kind::Decimal) => return self.money_of(ip),
+            Op::Str(text) if !self.leaf => return self.text(text, ip),
             Op::Stringify { .. } => {
-                if !matches!(self.code.get(next), Some(Op::Concat { .. }))
-                    || self.leaf
-                    || self.counts
-                {
+                if !matches!(self.code.get(next), Some(Op::Concat { .. })) || self.leaf {
                     return None;
                 }
                 match *self.state.stack.last()? {
@@ -282,7 +362,8 @@ impl<'a> Builder<'_, 'a> {
                     _ => {
                         let kind = self.known(0)?;
                         // The op looks at the cap on the output first.
-                        let capped = kind == Kind::Float && self.vm.max_output != u64::MAX;
+                        let capped = kind == Kind::Float
+                            && (self.vm.max_output != u64::MAX || self.vm.audited());
                         if kind == Kind::Nothing || capped {
                             return None;
                         }
@@ -311,6 +392,8 @@ impl<'a> Builder<'_, 'a> {
                 self.state.stack.truncate(left);
                 self.push(Entry::Real);
             }
+            // `unwrap_or` needs no frame.
+            Op::Call { .. } if matches!(self.hot[ip], Hot::Unwrap(_)) => return None,
             Op::Call { name, argc, .. } => {
                 let func = *self.vm.names.get(name)? as u32;
                 self.call(func, *argc, None)?;
@@ -325,9 +408,12 @@ impl<'a> Builder<'_, 'a> {
                 self.call(closure.func, *argc, Some(closure))?;
             }
             Op::Return { span } => {
-                if self.vm.funcs[self.func as usize].ensures.is_some() || !self.leaf && self.counts
-                {
+                if self.vm.funcs[self.func as usize].ensures.is_some() {
                     return None;
+                }
+                if self.framed {
+                    self.back(*span)?;
+                    return Some(next);
                 }
                 self.flat.returns.push(*span);
                 let id = self.flat.returns.len() as u32 - 1;
@@ -376,6 +462,39 @@ impl<'a> Builder<'_, 'a> {
         Some(next)
     }
 
+    /// `return` in a leaf that has a frame: what it gives is in a register when
+    /// its type says so, and else on the operand stack.
+    fn back(&mut self, span: Span) -> Option<()> {
+        self.flat.returns.push(span);
+        let id = self.flat.returns.len() as u32 - 1;
+        match self.gives {
+            Some(kind) => {
+                let entry = self.plain(Some(kind))?;
+                let temp = self.temp(self.state.stack.len())?;
+                let (found, reg) = self.reg(entry, temp)?;
+                if found != kind {
+                    return None;
+                }
+                self.emit(Ins::Back(kind, reg, id));
+            }
+            None => {
+                match *self.state.stack.last()? {
+                    Entry::Real => {}
+                    Entry::Copy(at) if !self.behind.contains_key(&at) && !self.counts => {
+                        self.emit(Ins::Copy(at));
+                        self.state.stack.pop();
+                        self.push(Entry::Real);
+                        self.point = None;
+                    }
+                    _ => self.show_top(1)?,
+                }
+                self.emit(Ins::BackTop(id));
+            }
+        }
+        self.ended = true;
+        Some(())
+    }
+
     /// A literal text, or a part of one with values in it, and the texts that
     /// follow it at once.
     pub(super) fn text(&mut self, text: &str, ip: usize) -> Option<usize> {
@@ -388,8 +507,20 @@ impl<'a> Builder<'_, 'a> {
         let part = adds(ip).is_some() && self.state.stack.last() == Some(&Entry::Real);
         let (mut whole, mut next) = (text.to_string(), if part { ip + 2 } else { ip + 1 });
         while let Some(more) = adds(next) {
+            // Where memory counts, the room depends on the pieces.
+            if self.counts && (part || !whole.is_empty()) {
+                break;
+            }
             whole.push_str(more);
             next += 2;
+        }
+        // A longer one costs more steps than its ops.
+        if self.counts && whole.len() >= 1024 {
+            return None;
+        }
+        // One that is alone is a copy with no more room than it needs.
+        if self.counts && next == ip + 1 && !whole.is_empty() {
+            return None;
         }
         self.flat.room = self.flat.room.checked_sub(whole.len())?;
         self.flat.texts.push(whole);
@@ -500,8 +631,11 @@ impl<'a> Builder<'_, 'a> {
         let plain = match self.state.stack.last()? {
             Entry::Real => like.filter(|_| !lent),
             Entry::Copy(at) => {
-                let behind = self.behind.get(at).copied().or(like)?;
-                (!lent).then_some(behind)
+                let behind = self.behind.get(at).copied().or(like);
+                if behind.is_none() && !self.matched_in_place(var, self.ip) {
+                    return None;
+                }
+                behind.filter(|_| !lent)
             }
             Entry::Loan(_) => return None,
             entry => Builder::kind(*entry).filter(|_| !lent),
@@ -521,14 +655,24 @@ impl<'a> Builder<'_, 'a> {
             mutable,
             plain,
             reg: at,
+            currency: self.facts.currency_of(var.at, var.name),
         };
         if plain.is_some() {
             self.release_but_top(at)?;
             let entry = self.plain(like)?;
+            self.keep_currency(entry, local)?;
             self.bring_into(entry, at)?;
         } else {
             if self.pending(at) || self.state.stack.contains(&Entry::Loan(at)) {
                 return None;
+            }
+            if let Entry::Copy(from) = *self.state.stack.last()? {
+                if !self.behind.contains_key(&from) && self.matched_in_place(var, self.ip) {
+                    self.emit(Ins::Lend(from));
+                    self.state.stack.pop();
+                    self.push(Entry::Real);
+                    self.point = None;
+                }
             }
             self.show_top(1)?;
             self.flat.shown.push(Shown {
@@ -595,6 +739,7 @@ impl<'a> Builder<'_, 'a> {
             if Builder::kind(entry)? != kind {
                 return None;
             }
+            self.keep_currency(entry, local)?;
             return self.bring_into(entry, at);
         }
         self.release_but_top(at)?;
@@ -613,6 +758,52 @@ impl<'a> Builder<'_, 'a> {
             }
         }
         Some(())
+    }
+
+    /// The value `entry` goes to the variable `local`: when its type names a
+    /// currency, the amount is in that one, or the code leaves.
+    fn keep_currency(&mut self, entry: Entry, local: Local) -> Option<()> {
+        let Some(wanted) = local.currency else {
+            return Some(());
+        };
+        if Builder::kind(entry)? != Kind::Money || self.currency(entry) == Some(wanted) {
+            return Some(());
+        }
+        let Entry::Reg(_, reg) = entry else {
+            return None;
+        };
+        self.emit(Ins::Currency(reg, wanted));
+        self.coins.insert(reg, wanted);
+        Some(())
+    }
+
+    /// An operator, by the kinds of its operands: where to go on.
+    fn binary_of(&mut self, op: BinOp, ip: usize) -> Option<usize> {
+        let exact = |kind: Option<Kind>| matches!(kind, Some(Kind::Decimal | Kind::Money));
+        let gives = self.facts.kinds.get(&(ip as u32)).copied();
+        let (left, right) = (self.known(1), self.known(0));
+        if !(exact(left) || exact(right) || exact(gives)) {
+            self.binary(op, ip)?;
+            return Some(ip + 1);
+        }
+        // Of the two, one says what the other is.
+        let like = match (op, left.or(right)) {
+            (BinOp::Mul, Some(Kind::Money)) => Some(Kind::Int),
+            (BinOp::Mul, Some(Kind::Int)) => Some(Kind::Money),
+            (_, known) => known.or(gives),
+        };
+        let both = self.take::<2>(like)?;
+        both.into_iter().for_each(|entry| self.push(entry));
+        let tests = matches!(
+            op,
+            BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq
+        );
+        match (self.known(1)?, self.known(0)?) {
+            (Kind::Money, Kind::Money) if tests => return self.compare_money(op, ip),
+            (Kind::Decimal, Kind::Decimal) if tests => self.binary(op, ip)?,
+            _ => self.exact_binary(op)?,
+        }
+        Some(ip + 1)
     }
 
     pub(super) fn binary(&mut self, op: BinOp, ip: usize) -> Option<()> {
@@ -634,11 +825,15 @@ impl<'a> Builder<'_, 'a> {
         if Builder::kind(b)? != kind || kind == Kind::Nothing {
             return None;
         }
+        // Of these only what follows may be done: `a < b`.
+        if !tests && matches!(kind, Kind::Date | Kind::Tag) {
+            return None;
+        }
         let position = self.state.stack.len();
         let temp = self.temp(position)?;
         let spare = self.temp(position + 1)?;
         if tests {
-            if kind == Kind::Bool && !matches!(op, BinOp::Eq | BinOp::NotEq) {
+            if matches!(kind, Kind::Bool | Kind::Tag) && !matches!(op, BinOp::Eq | BinOp::NotEq) {
                 return None;
             }
             let mut side = |entry: Entry, temp: Reg| {
@@ -649,28 +844,11 @@ impl<'a> Builder<'_, 'a> {
             };
             let test = Test {
                 op,
-                float: kind == Kind::Float,
+                kind,
                 a: side(a, temp)?,
                 b: side(b, spare)?,
             };
-            // It is made when it is used, if that is at once.
-            let next = match self.code.get(ip + 1) {
-                Some(Op::Dup | Op::Not { .. }) => self.code.get(ip + 2),
-                Some(Op::ContractCheck(_) | Op::Assert { eq: false, .. }) => None,
-                next => next,
-            };
-            let at_once = matches!(next, Some(Op::JumpIfFalse { .. } | Op::JumpIfTrue { .. }))
-                || matches!(
-                    self.code.get(ip + 1),
-                    Some(Op::ContractCheck(_) | Op::Assert { eq: false, .. })
-                );
-            if at_once && !self.facts.targets.contains(&(ip + 1)) {
-                self.push(Entry::Test(test));
-            } else {
-                self.compute_test(test, temp)?;
-                self.push(Entry::Reg(Kind::Bool, temp));
-            }
-            return Some(());
+            return self.test(test, ip);
         }
         if kind == Kind::Bool {
             return None;
@@ -742,6 +920,29 @@ impl<'a> Builder<'_, 'a> {
         Some(())
     }
 
+    /// A test of plain values, which cannot fail: it is made when it is used,
+    /// if that is at once.
+    pub(super) fn test(&mut self, test: Test, ip: usize) -> Option<()> {
+        let next = match self.code.get(ip + 1) {
+            Some(Op::Dup | Op::Not { .. }) => self.code.get(ip + 2),
+            Some(Op::ContractCheck(_) | Op::Assert { eq: false, .. }) => None,
+            next => next,
+        };
+        let at_once = matches!(next, Some(Op::JumpIfFalse { .. } | Op::JumpIfTrue { .. }))
+            || matches!(
+                self.code.get(ip + 1),
+                Some(Op::ContractCheck(_) | Op::Assert { eq: false, .. })
+            );
+        if at_once && !self.facts.targets.contains(&(ip + 1)) {
+            self.push(Entry::Test(test));
+        } else {
+            let temp = self.temp(self.state.stack.len())?;
+            self.compute_test(test, temp)?;
+            self.push(Entry::Reg(Kind::Bool, temp));
+        }
+        Some(())
+    }
+
     /// `&&` and `||`: the left side is on the stack.
     pub(super) fn both(&mut self, ip: usize) -> Option<usize> {
         let when = match self.code.get(ip + 1)? {
@@ -768,6 +969,9 @@ impl<'a> Builder<'_, 'a> {
 
     pub(super) fn builtin(&mut self, which: Builtin, argc: usize, ip: usize) -> Option<usize> {
         let next = ip + 1;
+        if self.exact_builtin(which, argc).is_some() {
+            return Some(next);
+        }
         let known = matches!(
             which,
             Builtin::Push | Builtin::Min | Builtin::Max | Builtin::Abs
@@ -1038,6 +1242,7 @@ impl<'a> Builder<'_, 'a> {
                     mutable: false,
                     plain: Some(Kind::Int),
                     reg: at,
+                    currency: None,
                 });
                 self.state.scopes.last_mut()?.1 += 1;
                 let bound = self.label();
@@ -1081,8 +1286,14 @@ impl<'a> Builder<'_, 'a> {
                             self.turns.insert(ip - 1, (bound, turn));
                         }
                     }
-                    None if self.counts => return None,
+                    // A run that counts copies the element, or moves it. An
+                    // audited one leaves that to the ops, so that the memory is
+                    // counted when it always was.
+                    None if self.counts && (lends || self.vm.audited()) => return None,
                     None => {
+                        if !self.counts {
+                            self.turning.insert((at, var.name));
+                        }
                         self.flat.shown.push(Shown {
                             at,
                             kind: Kind::Nothing,
@@ -1091,10 +1302,16 @@ impl<'a> Builder<'_, 'a> {
                                 mutable: false,
                                 plain: None,
                                 reg: at,
+                                currency: None,
                             },
                         });
                         let shown = self.flat.shown.len() as u32 - 1;
-                        self.emit(Ins::TurnOther(index_at, shown));
+                        let taken = self.facts.taken.contains(&(var.at, var.name));
+                        self.emit(if taken || self.counts {
+                            Ins::TurnOther(index_at, shown)
+                        } else {
+                            Ins::TurnLent(index_at, shown)
+                        });
                     }
                 }
                 if let Some(index) = index {
@@ -1103,6 +1320,7 @@ impl<'a> Builder<'_, 'a> {
                         mutable: false,
                         plain: Some(Kind::Int),
                         reg: index_at,
+                        currency: None,
                     });
                 }
                 self.state.locals.push(Local {
@@ -1110,6 +1328,7 @@ impl<'a> Builder<'_, 'a> {
                     mutable: false,
                     plain: kind,
                     reg: at,
+                    currency: None,
                 });
                 self.state.scopes.last_mut()?.1 += 1 + u32::from(index.is_some());
                 if let (None, Some(kind)) = (kind, behind) {

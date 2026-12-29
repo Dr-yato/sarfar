@@ -9,7 +9,8 @@
 use sarfarc::db::wire::Connection;
 use sarfarc::db::Databases;
 use sarfarc::{
-    check_databases, render_human, run_source_with, AuditOptions, AuditTo, Report, RunOptions,
+    check_databases, render_human, run_source_with, test_source_with, AuditOptions, AuditTo,
+    Report, RunOptions,
 };
 
 struct Real {
@@ -1258,4 +1259,118 @@ fn a_check_that_stands_still_does_not_hold_its_locks() {
     admin.close();
     done.send(()).unwrap();
     between.join().unwrap();
+}
+
+/// What the tests of a program see is what a run sees, and nothing of it
+/// stays: each step of this program ends in another way.
+#[test]
+fn a_test_sees_what_a_run_sees_and_keeps_nothing() {
+    let Some(real) = real() else { return };
+    let setup = [
+        "create table parents (id int8 primary key, name text not null unique)",
+        "create table children (id int8 primary key, parent int8 not null references parents deferrable initially deferred, n int8 not null check (n > 0))",
+        "create table numbers (last int8 not null)",
+        "insert into numbers values (0)",
+    ];
+    let steps = r#"count_of() -> Result[int, string] {
+    return db_query_one("shop", "select (select count(*) from parents) * 100 + (select count(*) from children) * 10 + (select last from numbers)")
+}
+
+parent(id: int, name: string) -> Result[int, string] {
+    return db_execute("shop", "insert into parents values ($1, $2)", id, name)
+}
+
+child(id: int, of: int, n: int, fails: bool) -> Result[int, string] {
+    return db_transaction("shop", fn() -> Result[int, string] {
+        last: int := db_query_one("shop", "update numbers set last = last + 1 returning last")?
+        db_execute("shop", "insert into children values ($1, $2, $3)", id, of, n)?
+        if fails {
+            return Result.Err(error: "taken back")
+        }
+        return Result.Ok(value: last)
+    })
+}
+
+steps() {
+    echo(count_of())
+    echo(parent(1, "a"))
+    // A statement by itself that is refused, and one after it.
+    echo(parent(2, "a"))
+    echo(parent(2, "b"))
+    echo(child(1, 1, 5, false))
+    echo(count_of())
+    echo(child(2, 1, 5, true))
+    // Refused in the middle, and refused at the commit, which is where a
+    // deferred constraint is asked.
+    echo(child(2, 1, 0, false))
+    echo(child(2, 9, 5, false))
+    echo(count_of())
+    // A failure that the function hides.
+    echo(db_transaction("shop", fn() -> Result[int, string] {
+        hidden := parent(3, "a")
+        return Result.Ok(value: 1)
+    }))
+    // Rows that do not fit take the change back.
+    odd: Result[bool, string] := db_query_one("shop", "update numbers set last = 9 returning last")
+    echo(odd)
+    many: Result[int, string] := db_query_one("shop", "update parents set name = name || 'x' returning id")
+    echo(many)
+    // The constraint still waits for the end of the transaction.
+    echo(db_transaction("shop", fn() -> Result[int, string] {
+        db_execute("shop", "insert into children values (7, 7, 7)")?
+        parent(7, "late")?
+        return Result.Ok(value: 7)
+    }))
+    echo(count_of())
+}
+"#;
+    let mut run = real.database("test_run", &setup);
+    run.databases.granted[0].writes = true;
+    let ran = run_source_with(
+        "t.sfr",
+        &writes(&format!("{steps}\nmain {{\n    steps()\n}}\n")),
+        &run,
+    );
+    assert!(ran.ok, "{}", render_human(&ran.diagnostics));
+    for wanted in ["SQLSTATE 23505", "SQLSTATE 23514", "SQLSTATE 23503"] {
+        assert!(ran.stdout.contains(wanted), "{}", ran.stdout);
+    }
+    assert!(
+        ran.stdout.ends_with("Result.Ok(value: 321)\n"),
+        "{}",
+        ran.stdout
+    );
+    // The same as tests, of which the second finds nothing of the first.
+    let mut tested = real.database("test_test", &setup);
+    tested.databases.granted[0].writes = true;
+    let source = writes(&format!(
+        "{steps}\ntest \"one\" {{\n    steps()\n}}\n\ntest \"two\" {{\n    steps()\n    kept := parent(50, \"z\")\n    panic(\"stop\")\n}}\n\ntest \"three\" {{\n    steps()\n}}\n"
+    ));
+    let report = test_source_with("t.sfr", &source, &tested, None);
+    let ended: Vec<bool> = report.tests.iter().map(|t| t.ok).collect();
+    assert_eq!(ended, [true, false, true]);
+    for test in &report.tests {
+        let said = test.stdout.replace("test_test", "test_run");
+        assert_eq!(said, ran.stdout);
+    }
+    let left = "main {\n    n: Result[int, string] := db_query_one(\"shop\", \"select count(*) + (select count(*) from children) + (select last from numbers) from parents\")\n    echo(n)\n}\n";
+    let left = run_source_with("t.sfr", &writes(left), &tested).stdout;
+    assert_eq!(left, "Result.Ok(value: 0)\n");
+}
+
+#[test]
+fn a_test_of_a_program_that_only_reads_cannot_write_either() {
+    let Some(real) = real() else { return };
+    let options = real.database(
+        "test_reads",
+        &[
+            "create table t (id int8)",
+            "insert into t values (1)",
+            "create function adds() returns int8 language sql as 'insert into t values (2) returning id'",
+        ],
+    );
+    let source = "@allow(db_read: \"shop\")\n\ncount_of(sql_adds: bool) -> Result[int, string] {\n    return db_transaction(\"shop\", fn() -> Result[int, string] {\n        if sql_adds {\n            return db_query_one(\"shop\", \"select adds()\")\n        }\n        return db_query_one(\"shop\", \"select count(*) from t\")\n    })\n}\n\ntest \"reads\" {\n    echo(count_of(false))\n    echo(count_of(true))\n    echo(count_of(false))\n}\n";
+    let report = test_source_with("t.sfr", source, &options, None);
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.tests[0].stdout, "Result.Ok(value: 1)\nResult.Err(error: \"SQLSTATE 25006: cannot execute INSERT in a read-only transaction (database `shop`)\")\nResult.Ok(value: 1)\n");
 }

@@ -189,7 +189,7 @@ test "and not after a no" {
 
 The text is the one the person would read, so the test also says that the right question is asked. The answers are for the questions in their order. A test ends, and has passed, at a no it expected; a question it does not answer, another text, and an answer nothing asked for fail it. Outside a `test` block the two are `SFR-E0130`: a program cannot answer itself.
 
-**A test does the step.** After the yes it expects, a test goes on for real, with whatever `sarfar test` was granted: with `--allow-db-write` it deletes the orders, and no person was asked. So give tests a directory and a database of their own, and read the `test` blocks of a program that somebody else wrote before you run them with a grant, as you would read its `main`.
+**A test does the step.** After the yes it expects, a test goes on for real, with whatever `sarfar test` was granted, and no person was asked: with `--allow-write` it writes the file. What it does to a database is rolled back when it ends (v0.92, [databases.md](databases.md), "Tests"), but what the database's own functions do outside of a transaction is not. So give tests a directory and a database of their own, and read the `test` blocks of a program that somebody else wrote before you run them with a grant, as you would read its `main`.
 
 ## For an AI model: the approval card
 

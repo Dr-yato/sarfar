@@ -29,18 +29,24 @@
 //! there when the code is compiled. Both are only a guess for this module,
 //! which looks at the kind of each value it takes into a register.
 
+mod amount;
 mod build;
 mod run;
 
-use std::collections::HashMap;
+pub(super) use build::effect;
+
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::budget::{self, BINDING_BYTES, BLOCK_BYTES, SLOT_BYTES, VALUE_BYTES};
 use super::ops::{Loop, Op};
+use super::reads::FieldAt;
 use super::slots::{table_room, Scope, Slot};
-use super::value::{Fields, Steps, Value};
+use super::value::{Fields, Shape, Steps, Value};
 use super::{CompiledFn, Frame, Loops, Vm};
 use crate::ast::{BinOp, Type};
+use crate::date::Date;
+use crate::decimal::Rounding;
 use crate::span::Span;
 
 /// A kind of value that fits in a register.
@@ -49,16 +55,29 @@ pub(super) enum Kind {
     Int,
     Bool,
     Float,
+    /// A `decimal` and an amount of money that are not too large, and a day
+    /// (v0.93): see [`amount`].
+    Decimal,
+    Money,
+    Date,
+    /// A variant of an enum whose variants all have no fields (v0.93), by its
+    /// position in [`Vm::tags`].
+    Tag,
     /// The empty tuple, which a function returns that returns nothing.
     Nothing,
 }
 
 impl Kind {
-    pub(super) fn of(ty: &Type) -> Option<Kind> {
+    /// `tags`: the enums whose variants all have no fields.
+    pub(super) fn of(ty: &Type, tags: &HashSet<String>) -> Option<Kind> {
         Some(match ty {
             Type::Int => Kind::Int,
             Type::Bool => Kind::Bool,
             Type::Float => Kind::Float,
+            Type::Decimal => Kind::Decimal,
+            Type::Money(_) => Kind::Money,
+            Type::Date => Kind::Date,
+            Type::Enum(name, _) | Type::Named(name, _) if tags.contains(name) => Kind::Tag,
             ty if ty.is_nothing() => Kind::Nothing,
             _ => return None,
         })
@@ -71,6 +90,12 @@ impl Kind {
             (Kind::Int, Value::Int(n)) => *n,
             (Kind::Bool, Value::Bool(b)) => i64::from(*b),
             (Kind::Float, Value::Float(x)) => x.to_bits() as i64,
+            (Kind::Decimal, Value::Decimal(d)) => amount::of_dec(*d)?,
+            (Kind::Money, Value::Money(m)) => amount::of_money(*m)?,
+            (Kind::Date, Value::Date(d)) => d.ordinal(),
+            (Kind::Tag, Value::Struct { shape, fields }) if fields.is_empty() => {
+                i64::from(shape.tag?)
+            }
             _ => return None,
         })
     }
@@ -80,6 +105,10 @@ impl Kind {
             Value::Int(_) => Kind::Int,
             Value::Bool(_) => Kind::Bool,
             Value::Float(_) => Kind::Float,
+            Value::Decimal(_) => Kind::Decimal,
+            Value::Money(_) => Kind::Money,
+            Value::Date(_) => Kind::Date,
+            Value::Struct { shape, .. } if shape.tag.is_some() => Kind::Tag,
             _ => return None,
         })
     }
@@ -129,6 +158,51 @@ enum Ins {
     TestInt(BinOp, Reg, Reg, i32),
     Float(BinOp, Reg, Reg, Reg),
     NegFloat(Reg, Reg),
+    /// `decimal` and `money` (v0.93, see [`amount`]). `Calc` is what is seldom
+    /// used, of one or two registers.
+    DecAdd(Reg, Reg, Reg),
+    DecSub(Reg, Reg, Reg),
+    DecMul(Reg, Reg, Reg),
+    DecTest(BinOp, Reg, Reg, Reg),
+    IfDec(BinOp, Reg, Reg, u32),
+    MoneyAdd(Reg, Reg, Reg),
+    MoneySub(Reg, Reg, Reg),
+    /// An amount times an `int`.
+    MoneyTimes(Reg, Reg, Reg),
+    MoneyTest(BinOp, Reg, Reg, Reg),
+    IfMoney(BinOp, Reg, Reg, u32),
+    /// An amount times a `decimal`, rounded.
+    MoneyMul(Rounding, Reg, Reg, Reg),
+    /// A `decimal` as an amount in a currency, by its place in the table.
+    MoneyOf(Option<Rounding>, Reg, Reg, u8),
+    /// The number of an amount, and an `int` as a `decimal`.
+    Amount(Reg, Reg),
+    DecOfInt(Reg, Reg),
+    /// Round to that many places.
+    DecRound(Rounding, Reg, Reg, u8),
+    Calc(Calc, Reg, Reg, Reg),
+    /// The same with a number of places, or a third register, and a rounding.
+    CalcRound(CalcRound, Rounding, Reg, Reg, Reg, u8),
+    /// Leave unless the amount is in the currency at that place.
+    Currency(Reg, u8),
+    /// A plain value inside the variable (v0.93), by the position of its path
+    /// in [`Flat::paths`]; and one inside the element at an index.
+    Part(Kind, Reg, u8, u16),
+    PartAt(Kind, Reg, u8, Reg, u16),
+    /// The same in a run that counts, where the ops copy the whole variable:
+    /// that is charged.
+    PartWhole(Kind, Reg, u8, u16),
+    SetPart(Kind, u8, Reg, u16),
+    SetPartAt(Kind, u8, Reg, Reg, u16),
+    /// Jump unless a part of the variable is the variant at that position in
+    /// [`Flat::variants`]; the second as [`Ins::PartWhole`].
+    IfNotVariant(u8, u16, u32),
+    IfNotVariantWhole(u8, u16, u32),
+    /// Make a struct or a variant, by its position in [`Flat::makes`].
+    Make(u32),
+    /// The value of the `Some` or the `Ok` on the operand stack takes its
+    /// place there.
+    Try,
     Jump(u32),
     /// A jump back, to the start of a loop.
     Again(u32),
@@ -160,6 +234,13 @@ enum Ins {
     Call(Reg, u32),
     /// The same in a run that counts, by its position in [`Flat::crossings`].
     CallCounted(u32),
+    /// Call a function in a frame of its own (v0.93), by its position in
+    /// [`Flat::entering`]: its variables that are not plain are in their
+    /// places, as in a region.
+    CallFramed(u32),
+    /// Return from it: a register, or what is on the operand stack.
+    Back(Kind, Reg, u32),
+    BackTop(u32),
     /// Return, by the `return` at that position in [`Flat::returns`], or by
     /// one of the prelude, which passes on what another returned.
     Return(Reg, u32),
@@ -170,6 +251,9 @@ enum Ins {
     ReturnTop(u32),
     /// Leave: the ops go on here.
     Leave,
+    /// Leave for one op, or the call it makes: the region goes on after it, by
+    /// the position of the door in [`Flat::doors`] (v0.93).
+    LeaveFor(u32),
     /// The `return` at that position in [`Flat::returns`] ran, in a leaf
     /// whose code is in its caller's.
     Note(u32),
@@ -209,6 +293,8 @@ enum Ins {
     /// Put a value on it, below that many others.
     Put(Kind, Reg, u8),
     Drop,
+    /// Leave when the value on top of it is a loan (v0.93).
+    Owned,
     /// Bind what is on the operand stack to a variable, by its position
     /// in [`Flat::shown`].
     Bind(u32),
@@ -249,6 +335,9 @@ enum Ins {
     /// its position in [`Flat::shown`].
     Turn(Kind, Reg, Reg),
     TurnOther(Reg, u32),
+    /// The same for an element that nothing moves out of its variable: it is
+    /// lent, and the loan is used again from turn to turn (v0.93).
+    TurnLent(Reg, u32),
     NextTurn(u32),
     /// Both in one: the next turn of a loop, with its value and index.
     Step(Kind, Reg, Reg, u32),
@@ -256,6 +345,88 @@ enum Ins {
 }
 
 const _: () = assert!(std::mem::size_of::<Ins>() == 8);
+
+/// See [`Ins::CallFramed`].
+struct Entering {
+    unit: u32,
+    /// Where its registers begin, and its variables, in the caller's.
+    base: Reg,
+    slots: usize,
+    /// The arguments that go to its variables: the position and the name of
+    /// each, and how many of them are on the operand stack.
+    args: Vec<(u8, u32, Arg)>,
+    stacked: usize,
+    span: Span,
+    /// Where the caller goes on when the function returned to the ops.
+    door: u32,
+    /// The scopes and the operands that the caller has then.
+    scopes: usize,
+    stack: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Arg {
+    Plain(Source),
+    /// A loan of a variable of the caller.
+    Loan(u8),
+}
+
+/// See [`Ins::IfNotVariant`].
+struct VariantOf {
+    path: u16,
+    shape: Rc<Shape>,
+}
+
+/// See [`Ins::Make`]: where each field comes from, and how many of them from
+/// the operand stack, in the order they lie there.
+struct MakeOf {
+    shape: Rc<Shape>,
+    sources: Vec<Source>,
+    stacked: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Stack,
+    Reg(Kind, Reg),
+    Cell(Kind, i64),
+}
+
+/// See [`Ins::Calc`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Calc {
+    DecDiv,
+    DecRem,
+    DecNeg,
+    DecAbs,
+    DecMin,
+    DecMax,
+    MoneyNeg,
+    MoneyAbs,
+    MoneyMin,
+    MoneyMax,
+    /// -1, 0, or 1, of a `decimal` and of an amount.
+    DecSign,
+    MoneySign,
+    /// The days from one day to another, and a day so many days later.
+    Days,
+    AddDays,
+    Year,
+    Month,
+    Day,
+    Weekday,
+}
+
+/// See [`Ins::CalcRound`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum CalcRound {
+    DecMul,
+    DecDiv,
+    MoneyDiv,
+    MoneyRound,
+    /// The last register is the third argument.
+    Prorate,
+}
 
 /// What an instruction costs in steps, in a run that counts them: those of the
 /// ops since the one before it, its own with them, and its own alone, which it
@@ -323,7 +494,7 @@ enum Entry {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Test {
     op: BinOp,
-    float: bool,
+    kind: Kind,
     a: Operand,
     b: Operand,
 }
@@ -342,6 +513,9 @@ struct Local {
     mutable: bool,
     plain: Option<Kind>,
     reg: Reg,
+    /// The currency that the amount in it is known to be in, by its place in
+    /// the table (v0.93).
+    currency: Option<u8>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -419,19 +593,41 @@ struct Unit {
     nested: usize,
     /// Whether it works on registers only.
     plain: bool,
+    /// For a leaf: whether it is called in a frame of its own; and for each
+    /// parameter the kind that it takes in a register, if it does, and the
+    /// currency that it takes an amount to be in.
+    framed: bool,
+    func: u32,
+    params: Vec<(Option<Kind>, Option<u8>)>,
     needs: Needs,
-    /// For a region: what it expects of the frame, and what that takes.
-    entry: State,
-    entry_bytes: u64,
+    /// For a region: where it is entered at first, in [`Flat::doors`].
+    door: u32,
     closures: Vec<Captured>,
-    /// What a leaf returns.
+    /// What a leaf returns: `None` for a value on the operand stack, or one
+    /// that is not known yet.
     gives: Option<Kind>,
     /// How often it left without an error, and the calls and turns of loops
     /// it ran.
     left: u32,
     turns: u64,
-    /// How often it was given a rest.
+    /// How often it was given a rest, and how many more times it is not entered
+    /// after an op that it left for.
     rests: u32,
+    skips: u32,
+    /// The head of a region, or [`NO_HEAD`].
+    head: u32,
+}
+
+/// Where a region is entered: at its head, or after an op that it left for
+/// (v0.93).
+struct Door {
+    unit: u32,
+    /// The op, and the instruction for it.
+    ip: u32,
+    start: u32,
+    /// What it expects of the frame, and what that takes in the memory model.
+    state: State,
+    bytes: u64,
 }
 
 /// A call of a leaf that is running: the instruction, and where the
@@ -469,7 +665,12 @@ pub(super) struct Flat {
     /// The variables of the `for` loops over arrays: value and index; and how
     /// many loops the frame has then, those in registers too.
     loops: Vec<(super::slots::Var, Option<super::slots::Var>, u32)>,
+    paths: Vec<Vec<FieldAt>>,
+    variants: Vec<VariantOf>,
+    makes: Vec<MakeOf>,
+    entering: Vec<Entering>,
     units: Vec<Unit>,
+    doors: Vec<Door>,
     facts: HashMap<u32, Rc<build::Facts>>,
     /// How many bytes code may still take, about: [`ROOM`] at first, and
     /// [`OP_ROOM`] for each op of the program. With none left nothing more is
@@ -481,7 +682,7 @@ pub(super) struct Flat {
     regions: HashMap<u32, Vec<u32>>,
     /// The leaves by function and the kinds of their arguments. `None` for
     /// one that cannot be made.
-    leaves: HashMap<(u32, Vec<Kind>), Option<u32>>,
+    leaves: HashMap<(u32, Vec<Option<Kind>>), Option<u32>>,
     returns: Vec<Span>,
     regs: Vec<i64>,
     calls: Vec<Called>,
@@ -524,6 +725,8 @@ const COLD: u32 = if cfg!(sarfar_eager) { 2 } else { 40 };
 /// will not be.
 const HOT: u32 = 1;
 const NEVER: u32 = 0;
+/// No head: a leaf, which was entered after an op that it left for.
+const NO_HEAD: u32 = u32::MAX;
 /// The regions a head may have: one for each kind of its variables that it
 /// met.
 const REGIONS: usize = 4;
@@ -536,6 +739,15 @@ const OP_ROOM: usize = 2048;
 /// entered, and a leaf not called, with fewer calls left than this, so none of
 /// those can be one too many.
 const NESTED: usize = 8;
+
+/// What a function that was called with a frame has, while the frames around it
+/// are put back.
+struct Aside {
+    frame: Frame,
+    stack: Vec<Value>,
+    loops: Vec<Loop>,
+    slots: Vec<Slot>,
+}
 
 /// Whether a region can be entered.
 enum Fit {
@@ -581,9 +793,11 @@ impl<'a> Vm<'a> {
         let mut later = false;
         for at in 0..found {
             let unit = flat.regions[&head][at];
-            match self.load_region(flat, unit) {
+            let door = flat.units[unit as usize].door;
+            match self.load_region(flat, door) {
                 Fit::Now => {
-                    self.run_region(flat, unit, head);
+                    flat.units[unit as usize].skips = 0;
+                    self.run_region(flat, door);
                     return true;
                 }
                 Fit::Later => later = true,
@@ -601,10 +815,12 @@ impl<'a> Vm<'a> {
             self.heat[head as usize] = NEVER;
             return false;
         };
+        flat.units[unit as usize].head = head;
         flat.regions.entry(head).or_default().push(unit);
-        match self.load_region(flat, unit) {
+        let door = flat.units[unit as usize].door;
+        match self.load_region(flat, door) {
             Fit::Now => {
-                self.run_region(flat, unit, head);
+                self.run_region(flat, door);
                 true
             }
             Fit::Later => false,
@@ -613,6 +829,60 @@ impl<'a> Vm<'a> {
                 false
             }
         }
+    }
+
+    /// The running frame was left by a region for one op: run that op, unless
+    /// it is one that makes a call, and enter the region again after it. When
+    /// nothing was run, nothing has changed and the answer is `false`.
+    #[inline(never)]
+    pub(super) fn come_back<const COUNTS: bool>(&mut self) -> bool {
+        let Some(frame) = self.frames.last() else {
+            return false;
+        };
+        let (id, ip) = (frame.again, frame.ip);
+        let Some(mut flat) = self.flat.take() else {
+            return false;
+        };
+        let mut went = false;
+        if let Some(door) = flat.doors.get(id as usize - 1) {
+            let skips = &mut flat.units[door.unit as usize].skips;
+            if *skips > 0 {
+                *skips -= 1;
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.again = 0;
+                }
+                self.flat = Some(flat);
+                return false;
+            }
+            let next = door.ip as usize;
+            let mut at = ip;
+            if ip + 1 == next {
+                let code = &self.funcs[frame.func].code;
+                if matches!(code.get(ip), Some(Op::Call { .. } | Op::CallValue { .. })) {
+                    self.flat = Some(flat);
+                    return false;
+                }
+                at = self.run_part::<COUNTS>(ip, next);
+                went = at != ip;
+            }
+            // An op that must run, and then it is looked at again.
+            if at != ip || at == next {
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.again = 0;
+                }
+                if at == next && matches!(self.load_region(&mut flat, id - 1), Fit::Now) {
+                    self.run_region(&mut flat, id - 1);
+                    went = true;
+                }
+            } else if ip + 1 != next {
+                // It went on some other way.
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.again = 0;
+                }
+            }
+        }
+        self.flat = Some(flat);
+        went
     }
 
     /// What the variables, scopes, and loops of `state` take in the memory
@@ -636,18 +906,21 @@ impl<'a> Vm<'a> {
         scopes.sum::<u64>() + locals.sum::<u64>() + loops.sum::<u64>() + loans.sum::<u64>()
     }
 
-    /// Bring the plain variables of the running frame into registers, if they
-    /// are what the region expects.
-    fn load_region(&self, flat: &mut Flat, unit: u32) -> Fit {
+    /// Bring the plain variables of the running frame into registers, and
+    /// the operands and loops that the region has there, if they are what it
+    /// expects at the door.
+    fn load_region(&mut self, flat: &mut Flat, door: u32) -> Fit {
         let Flat {
             units,
+            doors,
             regs,
             longest,
             ..
         } = flat;
         let longest = *longest;
-        let unit = &units[unit as usize];
-        let state = &unit.entry;
+        let door = &doors[door as usize];
+        let unit = &units[door.unit as usize];
+        let state = &door.state;
         let Some(frame) = self.frames.last() else {
             return Fit::Other;
         };
@@ -672,9 +945,7 @@ impl<'a> Vm<'a> {
                 || self.frames.len() + needs.frames <= self.frames.capacity()
                     && frame.scope_base + needs.scopes <= self.scopes.capacity()
                     && frame.stack_base + needs.stack <= self.stack.capacity()
-                    && !self
-                        .budget
-                        .due(needs.bytes - unit.entry_bytes.min(needs.bytes));
+                    && !self.budget.due(needs.bytes - door.bytes.min(needs.bytes));
             if near || !room {
                 return Fit::Later;
             }
@@ -685,8 +956,15 @@ impl<'a> Vm<'a> {
         for (slot, local) in self.slots[base..].iter().zip(&state.locals) {
             let Some(kind) = local.plain else { continue };
             match slot.value.as_ref().and_then(|value| kind.cell(value)) {
-                Some(cell) => regs[local.reg as usize] = cell,
-                None => return Fit::Other,
+                // An amount in the currency that the code takes it to be in.
+                Some(cell)
+                    if local
+                        .currency
+                        .is_none_or(|code| code == amount::currency_of(cell)) =>
+                {
+                    regs[local.reg as usize] = cell
+                }
+                _ => return Fit::Other,
             }
         }
         for closure in &unit.closures {
@@ -708,19 +986,75 @@ impl<'a> Vm<'a> {
                 }
             }
         }
-        if let (Some(Turns::Range(reg, _)), Some(state)) = (state.loops.last(), self.loops.last()) {
-            let Loop::Range {
-                current,
-                last,
-                step: 1,
-                ..
-            } = state
-            else {
-                return Fit::Other;
-            };
-            regs[*reg as usize] = *current;
-            regs[*reg as usize + 1] = *last;
+        let loops = frame.loops.base as usize;
+        let mut moved = false;
+        for (turns, state) in state.loops.iter().zip(&self.loops[loops..]) {
+            match (turns, state) {
+                (Turns::Real, _) => continue,
+                (
+                    Turns::Range(reg, _),
+                    Loop::Range {
+                        current,
+                        last,
+                        step: 1,
+                        ..
+                    },
+                ) => {
+                    regs[*reg as usize] = *current;
+                    regs[*reg as usize + 1] = *last;
+                }
+                (Turns::Repeat(reg), Loop::Repeat { left }) => regs[*reg as usize] = *left,
+                _ => return Fit::Other,
+            }
+            moved = true;
         }
+        // Operands, the last thing that may not fit.
+        let stack_base = frame.stack_base;
+        let mut taken = false;
+        for (entry, value) in state.stack.iter().zip(&self.stack[stack_base..]) {
+            match *entry {
+                Entry::Real => continue,
+                Entry::Reg(kind, reg) => match kind.cell(value) {
+                    Some(cell) => regs[reg as usize] = cell,
+                    None => return Fit::Other,
+                },
+                // What was put off is again: nothing it reads has changed.
+                Entry::Const(..) | Entry::Test(_) | Entry::Copy(_) | Entry::Loan(_) => {}
+            }
+            taken = true;
+        }
+        if state.checking.len() > self.checking.len() {
+            return Fit::Other;
+        }
+        // From here on they are the region's.
+        if moved {
+            let mut turns = state.loops.iter();
+            let real = self.loops.split_off(loops).into_iter();
+            self.loops
+                .extend(real.filter(|_| turns.next() == Some(&Turns::Real)));
+        }
+        if taken {
+            let first = state.stack.iter().position(|entry| *entry != Entry::Real);
+            let first = first.unwrap_or(0);
+            let mut entries = state.stack[first..].iter();
+            let mut rest = self.stack.split_off(stack_base + first);
+            for value in rest.drain(..) {
+                match entries.next() {
+                    Some(Entry::Real) | None => self.stack.push(value),
+                    Some(entry) => {
+                        if self.budget.on {
+                            // It is again what it may hold at the most.
+                            if matches!(entry, Entry::Loan(_)) {
+                                self.budget.add(LOAN);
+                            }
+                            self.budget.free(budget::least_extra(&value));
+                        }
+                    }
+                }
+            }
+        }
+        let checking = self.checking.len() - state.checking.len();
+        self.checking.truncate(checking);
         Fit::Now
     }
 
@@ -731,6 +1065,19 @@ impl<'a> Vm<'a> {
             Kind::Int => Value::Int(cell),
             Kind::Bool => Value::Bool(cell != 0),
             Kind::Float => Value::Float(f64::from_bits(cell as u64)),
+            Kind::Decimal => Value::Decimal(amount::dec(cell)),
+            Kind::Money => Value::Money(amount::money(cell)),
+            Kind::Date => match Date::from_ordinal(cell) {
+                Ok(date) => Value::Date(date),
+                Err(_) => Value::Bool(false),
+            },
+            Kind::Tag => match self.tags.get(cell as usize) {
+                Some(shape) => Value::Struct {
+                    shape: Rc::clone(shape),
+                    fields: Fields(Vec::new()),
+                },
+                None => Value::Bool(false),
+            },
             Kind::Nothing => Value::Struct {
                 shape: self.tuple_shape(0),
                 fields: Fields(Vec::new()),
@@ -748,7 +1095,8 @@ impl<'a> Vm<'a> {
     }
 
     /// A loan of a variable of the running frame, or the loan it holds.
-    fn loan_of(&self, at: usize) -> Value {
+    /// `shares`: in a run that counts nothing, its path is not copied.
+    fn loan_of(&self, at: usize, shares: bool) -> Value {
         match self.slots.get(self.base + at) {
             Some(Slot {
                 value: Some(Value::Ref { slot, name, path }),
@@ -756,7 +1104,7 @@ impl<'a> Vm<'a> {
             }) => Value::Ref {
                 slot: *slot,
                 name: name.clone(),
-                path: path.clone(),
+                path: if shares { path.shared() } else { path.clone() },
             },
             slot => Value::Ref {
                 slot: self.base + at,
@@ -766,39 +1114,96 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Put everything where the ops would have it, so that they go on: the
-    /// frames of the calls that are running, and the one whose instruction
-    /// at `pc` leaves, with its registers from `base` on. The region's is
+    /// Put everything where the ops would have it, so that they go on at
+    /// `last`: the frames of the calls that are running, and the one that is
+    /// left at that point, with its registers from `base` on. The region's is
     /// there.
-    fn restore(&mut self, flat: &Flat, pc: usize, base: usize) {
-        let mut first = true;
-        for call in &flat.calls {
-            self.restore_all(flat, call.pc as usize, call.base as usize, &mut first, true);
+    fn restore(&mut self, flat: &Flat, last: (&Point, usize), base: usize) {
+        // What functions with a frame have is set aside, so that what the
+        // frames around them have goes below it.
+        let framed = |call: &Called| matches!(flat.code[call.pc as usize], Ins::CallFramed(_));
+        let mut aside = Vec::new();
+        for _ in 0..flat.calls.iter().filter(|call| framed(call)).count() {
+            let Some(frame) = self.frames.pop() else {
+                break;
+            };
+            aside.push(Aside {
+                stack: self.stack.split_off(frame.stack_base),
+                loops: self.loops.split_off(frame.loops.base as usize),
+                slots: self.slots.split_off(frame.base.min(self.slots.len())),
+                frame,
+            });
         }
-        self.restore_all(flat, pc, base, &mut first, false);
+        self.base = self.frames.last().map_or(0, |frame| frame.base);
+        let mut entered = None;
+        for call in &flat.calls {
+            let pc = call.pc as usize;
+            let point = &flat.points[flat.at[pc] as usize];
+            let next = (point.ip as usize + 1, true);
+            self.restore_all(flat, (point, next), call.base as usize, entered);
+            entered = Some(None);
+            if let Ins::CallFramed(id) = flat.code[pc] {
+                // Once it returns, this one goes on in its registers.
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.again = flat.entering[id as usize].door + 1;
+                }
+                entered = Some(aside.pop());
+            }
+        }
+        let (point, ip) = last;
+        self.restore_all(flat, (point, (ip, false)), base, entered);
     }
 
-    /// The frames that the instruction at `pc` is in: one, or more when it is
-    /// the code of a leaf in its caller's. `called` when the last one waits for
-    /// a call, too.
-    fn restore_all(&mut self, flat: &Flat, pc: usize, base: usize, first: &mut bool, called: bool) {
-        let mut chain = vec![&flat.points[flat.at[pc] as usize]];
+    /// The frames that a point is in: one, or more when it is in the code of a
+    /// leaf in its caller's. The innermost goes on at that op, and `waits` for
+    /// a call, or not. `entered`: how the first of them was called.
+    fn restore_all(
+        &mut self,
+        flat: &Flat,
+        (point, (ip, waits)): (&Point, (usize, bool)),
+        base: usize,
+        mut entered: Option<Option<Aside>>,
+    ) {
+        let mut chain = vec![point];
         while let Some(outer) = chain[chain.len() - 1].inside {
             chain.push(&flat.points[outer as usize]);
         }
         let regs = &flat.regs[base..];
         for (left, point) in chain.iter().enumerate().rev() {
-            if !std::mem::take(first) {
-                self.restore_call(point.func);
+            match entered.take() {
+                // The region's own.
+                None => {}
+                Some(None) => self.restore_call(point.func),
+                Some(Some(aside)) => self.restore_frame(aside),
             }
-            let calls = called || left > 0;
-            let gives = if calls { point.gives as usize } else { 0 };
+            entered = Some(None);
+            let gives = if waits || left > 0 { point.gives } else { 0 };
             if self.budget.on {
                 self.budget.add(self.state_bytes(&point.state));
             }
-            self.restore_state(point, gives, regs);
-            self.set_ip(point.ip as usize + usize::from(calls));
+            self.restore_state(point, gives as usize, regs);
+            self.set_ip(if left > 0 { point.ip as usize + 1 } else { ip });
         }
+    }
+
+    /// The frame of a function that was called with one, above what is there
+    /// now.
+    fn restore_frame(&mut self, aside: Aside) {
+        let Aside {
+            mut frame,
+            stack,
+            loops,
+            slots,
+        } = aside;
+        // Loans of its variables name their places, which are the same.
+        debug_assert_eq!(frame.base, self.slots.len());
+        frame.scope_base = self.scopes.len();
+        frame.stack_base = self.stack.len();
+        frame.loops.base = self.loops.len() as u32;
+        self.stack.extend(stack);
+        self.loops.extend(loops);
+        self.slots.extend(slots);
+        self.push_frame(frame);
     }
 
     /// The frame of a call that the running frame has just made.
@@ -816,6 +1221,7 @@ impl<'a> Vm<'a> {
             loops: Loops::at(self.loops.len()),
             call_span: span,
             kind: None,
+            again: 0,
         });
     }
 
@@ -849,7 +1255,7 @@ impl<'a> Vm<'a> {
                         .cloned()
                         .unwrap_or(Value::Bool(false)),
                     Entry::Loan(at) => {
-                        let loan = self.loan_of(at as usize);
+                        let loan = self.loan_of(at as usize, false);
                         if self.budget.on {
                             self.budget.free(LOAN);
                             self.budget.add(budget::extra(&loan));
@@ -926,8 +1332,10 @@ impl Test {
             Operand::Const(cell) => cell,
         };
         let (a, b) = (value(self.a), value(self.b));
-        if self.float {
-            return run::float_test(self.op, a, b);
+        match self.kind {
+            Kind::Float => return run::float_test(self.op, a, b),
+            Kind::Decimal => return amount::ordered(self.op, amount::dec_cmp(a, b)),
+            _ => {}
         }
         match self.op {
             BinOp::Eq => a == b,

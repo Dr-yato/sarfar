@@ -45,6 +45,8 @@ pub(super) struct Checks<'a> {
     /// The constants (v0.36), each with its place among them, in the order
     /// they are computed.
     pub(super) consts: HashMap<String, u32>,
+    /// The enums whose variants all have no fields (v0.93).
+    pub(super) tags: HashSet<String>,
 }
 
 /// The variables of one block being compiled (v0.83): each name with its
@@ -153,7 +155,7 @@ pub(super) fn compile_function(
         params: param_vars,
         code: compiler.code,
         kinds: compiler.kinds,
-        gives: Kind::of(&func.ret),
+        gives: Kind::of(&func.ret, &checks.tags),
         ensures: None,
         ..CompiledFn::default()
     };
@@ -344,7 +346,7 @@ pub(super) fn compile_block(
 }
 
 /// Hidden local holding a `match` subject. `$` cannot start a SARFAR name.
-const MATCH_SLOT: &str = "$match";
+pub(super) const MATCH_SLOT: &str = "$match";
 
 fn is_place(expr: &Expr) -> bool {
     place_parts(expr).is_some()
@@ -600,7 +602,7 @@ impl<'a> Compiler<'a> {
             Stmt::Echo { value, .. } => {
                 match value {
                     // The text goes straight out (v0.79).
-                    Expr::Str { parts, span } => self.interpolation(parts, *span, true),
+                    Expr::Str { parts, span, .. } => self.interpolation(parts, *span, true),
                     _ => self.expr(value, Use::Read),
                 }
                 self.code.push(Op::Echo { span: value.span() });
@@ -920,8 +922,12 @@ impl<'a> Compiler<'a> {
         fails: &mut Vec<usize>,
     ) {
         match pattern {
-            Pattern::Name { name, .. } => {
+            Pattern::Name {
+                name,
+                span: name_span,
+            } => {
                 self.load_match_path(path, span);
+                self.note_kind(self.types.get(name_span));
                 let var = self.declare(name);
                 self.code.push(Op::Bind {
                     var,
@@ -930,6 +936,7 @@ impl<'a> Compiler<'a> {
             }
             Pattern::Literal(literal) => {
                 self.load_match_path(path, span);
+                self.note_kind(self.types.get(&literal.span()));
                 self.expr(literal, Use::Read);
                 self.code.push(Op::Binary {
                     op: BinOp::Eq,
@@ -948,6 +955,7 @@ impl<'a> Compiler<'a> {
                 for (bound, op) in bounds {
                     if let Some(value) = bound.as_ref().and_then(int_pattern_value) {
                         self.load_match_path(path, span);
+                        self.note_kind(Some(&Type::Int));
                         self.code.push(Op::Int(value));
                         self.code.push(Op::Binary { op, span });
                         fails.push(self.emit(Op::JumpIfFalse { target: 0, span }));
@@ -1002,8 +1010,14 @@ impl<'a> Compiler<'a> {
                     self.patch_jump(jump, after);
                 }
             }
-            Pattern::At { name, pattern, .. } => {
+            Pattern::At {
+                name,
+                name_span,
+                pattern,
+                ..
+            } => {
                 self.load_match_path(path, span);
+                self.note_kind(self.types.get(name_span));
                 let var = self.declare(name);
                 self.code.push(Op::Bind {
                     var,
@@ -1094,7 +1108,7 @@ impl<'a> Compiler<'a> {
 
     /// The op just written leaves, or binds, a value of the type `ty`.
     fn note_kind(&mut self, ty: Option<&Type>) {
-        if let Some(kind) = ty.and_then(Kind::of) {
+        if let Some(kind) = ty.and_then(|ty| Kind::of(ty, &self.checks.tags)) {
             self.kinds.push((self.code.len() as u32 - 1, kind));
         }
     }
@@ -1218,7 +1232,7 @@ impl<'a> Compiler<'a> {
                 });
             }
             Expr::Bool { value, .. } => self.code.push(Op::Bool(*value)),
-            Expr::Str { parts, span } => self.interpolation(parts, *span, false),
+            Expr::Str { parts, span, .. } => self.interpolation(parts, *span, false),
             Expr::Name { name, span } => {
                 let take = matches!(mode, Use::Move) && self.non_copy(*span);
                 self.code.push(Op::Load {
@@ -1471,7 +1485,7 @@ impl<'a> Compiler<'a> {
                 for arg in args {
                     match arg {
                         // `print("{x}")` writes the text out (v0.79).
-                        Expr::Str { parts, span } if which == Builtin::Print => {
+                        Expr::Str { parts, span, .. } if which == Builtin::Print => {
                             self.interpolation(parts, *span, true)
                         }
                         _ => self.operand(arg, mode, whole),

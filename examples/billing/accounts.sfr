@@ -1,0 +1,8 @@
+// The one place where an account number is taken out of its `secret`: to be
+// stored. A program can show or write a secret nowhere else.
+@allow(db_write: "books")
+@allow(reveal)
+
+store_account(customer_id: int, iban: secret[string]) -> Result[int, string] {
+    return db_execute("books", "update customers set iban = $2 where id = $1", customer_id, reveal(iban))
+}

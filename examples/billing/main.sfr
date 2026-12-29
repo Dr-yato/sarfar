@@ -1,0 +1,348 @@
+// A billing service: customers, products, invoices, payments, credit notes,
+// refunds, and what is still to be paid. docs/service.md goes through it.
+//
+// Every function marked `@entry` can be called with JSON, over HTTP, and by
+// an AI agent; nothing else can. Each one that changes money takes a `key`
+// of the client's choice, so that it can send a request again when it does
+// not know whether the first one arrived.
+@allow(db_write: "books")
+@allow(reveal)
+
+import "accounts.sfr"
+import "requests.sfr"
+import "rules.sfr"
+
+// Above this many euros a refund waits for the yes of a person.
+const REFUND_LIMIT := 500d
+
+struct Customer {
+    id: int,
+    name: string,
+    email: string,
+    payment_days: int
+}
+
+struct Order {
+    sku: string,
+    quantity: int
+    invariant quantity > 0 && quantity <= 1000000
+}
+
+struct Head {
+    number: string,
+    customer_id: int,
+    issued: date,
+    due: date
+}
+
+struct Invoice {
+    head: Head,
+    lines: [Line],
+    totals: Totals
+}
+
+struct Account {
+    invoice: Invoice,
+    balance: Balance
+}
+
+struct Payment {
+    invoice: string,
+    received: date,
+    amount: money[EUR],
+    reference: string
+}
+
+// So many of the line at `position` of an invoice are taken back.
+struct CreditItem {
+    position: int,
+    quantity: int
+    invariant quantity > 0
+}
+
+struct CreditNote {
+    number: string,
+    invoice: string,
+    issued: date,
+    reason: string,
+    totals: Totals,
+    balance: Balance
+}
+
+struct Payee {
+    name: string,
+    iban: Option[secret[string]]
+}
+
+struct Unpaid {
+    number: string,
+    customer: string,
+    email: string,
+    due: date,
+    open: money[EUR]
+}
+
+struct Overdue {
+    days_late: int,
+    invoice: Unpaid
+}
+
+// What came in and went out in a month.
+struct Flows {
+    invoices: int,
+    received: money[EUR],
+    refunded: money[EUR]
+}
+
+@entry
+add_customer(name: string, email: string, payment_days: int) -> Result[Customer, string]
+    requires name != "" && contains(email, "@")
+    requires payment_days >= 0 && payment_days <= 120
+{
+    return db_query_one("books", """
+        insert into customers (name, email, payment_days) values ($1, $2, $3)
+        returning id, name, email, payment_days
+        """, name, email, payment_days)
+}
+
+// The answer shows the end of the account number and nothing else does.
+@entry
+set_account(customer_id: int, iban: secret[string]) -> Result[string, string] {
+    if store_account(customer_id, iban)? == 0 {
+        return Result.Err(error: "there is no customer {customer_id}")
+    }
+    return Result.Ok(value: mask(iban, 4))
+}
+
+@entry
+add_product(product: Product) -> Result[Product, string]
+    requires product.price > nothing()
+{
+    return db_query_one("books", """
+        insert into products (sku, name, price_amount, price_currency, tax_rate)
+        values ($1, $2, $3, $4, $5)
+        returning sku, name, price_amount, price_currency, tax_rate
+        """, product.sku, product.name, amount(product.price), currency(product.price), product.tax_rate)
+}
+
+@entry
+create_invoice(key: string, customer_id: int, issued: date, order: [Order]) -> Result[Invoice, string]
+    requires len(order) > 0 && len(order) <= 1000
+{
+    arguments := to_json((customer_id, issued, clone(order)))
+    answer := once(key, "create_invoice", arguments, fn() {
+        return Result.Ok(value: to_json(post_invoice(customer_id, issued, &order)?))
+    })?
+    return Invoice.from_json(answer)
+}
+
+// The part of `create_invoice` that is done one time, in its transaction.
+post_invoice(customer_id: int, issued: date, order: &[Order]) -> Result[Invoice, string] {
+    customer: Option[Customer] := db_query_optional("books", "select id, name, email, payment_days from customers where id = $1", customer_id)?
+    days := customer.ok_or("there is no customer {customer_id}")?.payment_days
+    mut lines: [Line] := []
+    for i, wanted in order {
+        found: Option[Product] := db_query_optional("books", """
+            select sku, name, price_amount, price_currency, tax_rate
+            from products
+            where sku = $1
+            """, wanted.sku)?
+        product := found.ok_or("there is no product {wanted.sku}")?
+        lines.push(line(i + 1, &product, wanted.quantity))
+    }
+    sums := totals(&lines)
+    number := next_number("INV-{year(issued)}")?
+    head := Head(number: number, customer_id: customer_id, issued: issued, due: add_days(issued, days))
+    db_execute("books", """
+        insert into invoices (number, customer_id, issued, due, net_amount, tax_amount, gross_amount)
+        values ($1, $2, $3, $4, $5, $6, $7)
+        """, number, customer_id, issued, head.due, amount(sums.net), amount(sums.tax), amount(sums.gross))?
+    for l in &lines {
+        db_execute("books", """
+            insert into invoice_lines (invoice, position, sku, description, quantity,
+                                       price_amount, tax_rate, net_amount, tax_amount)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            """, number, l.position, l.sku, l.description, l.quantity, amount(l.price), l.tax_rate, amount(l.net), amount(l.tax))?
+    }
+    return Result.Ok(value: Invoice(head: head, lines: lines, totals: sums))
+}
+
+find_balance(number: string) -> Result[Balance, string] {
+    found: Option[Balance] := db_query_optional("books", """
+        select gross_amount, gross_currency, credited_amount, credited_currency,
+               paid_amount, paid_currency, refunded_amount, refunded_currency,
+               open_amount, open_currency
+        from balances
+        where number = $1
+        """, number)?
+    return found.ok_or("there is no invoice {number}")
+}
+
+find_lines(number: string) -> Result[[Line], string] {
+    return db_query("books", """
+        select position, sku, description, quantity, price_amount, 'EUR' as price_currency,
+               tax_rate, net_amount, 'EUR' as net_currency, tax_amount, 'EUR' as tax_currency
+        from invoice_lines
+        where invoice = $1
+        order by position
+        """, number)
+}
+
+// An invoice as it was written, and what has happened to it since.
+@entry
+account(number: string) -> Result[Account, string] {
+    return db_transaction("books", fn() {
+        balance := find_balance(number)?
+        head: Head := db_query_one("books", "select number, customer_id, issued, due from invoices where number = $1", number)?
+        lines := find_lines(number)?
+        sums := totals(&lines)
+        return Result.Ok(value: Account(invoice: Invoice(head: head, lines: lines, totals: sums), balance: balance))
+    })
+}
+
+// A payment, or a part of one. More than is open is refused.
+@entry
+record_payment(key: string, payment: Payment) -> Result[Balance, string]
+    requires payment.amount > nothing()
+{
+    answer := once(key, "record_payment", to_json(clone(payment)), fn() {
+        before := find_balance(payment.invoice)?
+        if payment.amount > before.open {
+            return Result.Err(error: "{payment.amount} is more than the {before.open} that are open on {payment.invoice}")
+        }
+        db_execute("books", "insert into payments (invoice, received, amount, reference) values ($1, $2, $3, $4)", payment.invoice, payment.received, amount(payment.amount), payment.reference)?
+        return Result.Ok(value: to_json(find_balance(payment.invoice)?))
+    })?
+    return Balance.from_json(answer)
+}
+
+// Take back some of what an invoice charged for. An invoice is never
+// changed: a credit note stands beside it.
+@entry
+credit_invoice(key: string, number: string, issued: date, reason: string, items: [CreditItem]) -> Result[CreditNote, string]
+    requires reason != ""
+    requires len(items) > 0 && all_differ(map(&items, fn(item) { item.position }))
+{
+    arguments := to_json((number, issued, reason, clone(items)))
+    answer := once(key, "credit_invoice", arguments, fn() {
+        return Result.Ok(value: to_json(post_credit(number, issued, reason, &items)?))
+    })?
+    return CreditNote.from_json(answer)
+}
+
+post_credit(number: string, issued: date, reason: string, items: &[CreditItem]) -> Result[CreditNote, string] {
+    find_balance(number)?
+    lines := find_lines(number)?
+    mut parts: [Totals] := []
+    for item in items {
+        wanted := item.position
+        at := position(&lines, fn(l) { l.position == wanted }).ok_or("{number} has no line {wanted}")?
+        earlier: int := db_query_one("books", """
+            select coalesce(sum(quantity), 0)::bigint
+            from credit_lines
+            where invoice = $1 and position = $2
+            """, number, wanted)?
+        left := lines[at].quantity - earlier
+        if item.quantity > left {
+            return Result.Err(error: "of line {wanted} only {left} can still be credited")
+        }
+        parts.push(credited(&lines[at], earlier, item.quantity))
+    }
+    net := sum(map(&parts, fn(p) { p.net }), nothing())
+    tax := sum(map(&parts, fn(p) { p.tax }), nothing())
+    sums := Totals(net: net, tax: tax, gross: net + tax)
+    note := next_number("CN-{year(issued)}")?
+    db_execute("books", """
+        insert into credit_notes (number, invoice, issued, reason, net_amount, tax_amount, gross_amount)
+        values ($1, $2, $3, $4, $5, $6, $7)
+        """, note, number, issued, reason, amount(sums.net), amount(sums.tax), amount(sums.gross))?
+    for i, item in items {
+        db_execute("books", """
+            insert into credit_lines (credit_note, invoice, position, quantity, net_amount, tax_amount)
+            values ($1, $2, $3, $4, $5, $6)
+            """, note, number, item.position, item.quantity, amount(parts[i].net), amount(parts[i].tax))?
+    }
+    return Result.Ok(value: CreditNote(number: note, invoice: number, issued: issued, reason: reason, totals: sums, balance: find_balance(number)?))
+}
+
+// Pay back what a customer has too much on an invoice, to the account on
+// file. Above the limit a person says yes first, to exactly this refund.
+@entry
+refund(key: string, number: string, paid_on: date, back: money[EUR]) -> Result[Balance, string]
+    requires back > nothing()
+{
+    // The account number goes from one table to the other in the
+    // database. The program never needs it.
+    answer := once(key, "refund", to_json((number, paid_on, back)), fn() {
+        before := find_balance(number)?
+        if back > -before.open {
+            return Result.Err(error: "{back} is more than there is to pay back on {number}")
+        }
+        payee: Payee := db_query_one("books", """
+            select c.name, c.iban
+            from invoices as i join customers as c on c.id = i.customer_id
+            where i.number = $1
+            """, number)?
+        name := payee.name
+        iban := payee.iban.ok_or("{name} has no account to pay to")?
+        if back > money(REFUND_LIMIT, "EUR") {
+            shown := mask(iban, 4)
+            require_approval("Pay {back} back to {name}, account {shown}, for {number}?")
+        }
+        db_execute("books", """
+            insert into refunds (invoice, paid_on, amount, iban)
+            select i.number, $2, $3, c.iban
+            from invoices as i join customers as c on c.id = i.customer_id
+            where i.number = $1
+            """, number, paid_on, amount(back))?
+        return Result.Ok(value: to_json(find_balance(number)?))
+    })?
+    return Balance.from_json(answer)
+}
+
+@entry
+overdue(on: date) -> Result[[Overdue], string] {
+    unpaid: [Unpaid] := db_query("books", """
+        select b.number, c.name as customer, c.email, b.due, b.open_amount, b.open_currency
+        from balances as b join customers as c on c.id = b.customer_id
+        where b.due < $1 and b.open_amount > 0
+        order by b.due, b.number
+        """, on)?
+    return Result.Ok(value: map(&unpaid, fn(u) { Overdue(days_late: days_late(u.due, on), invoice: u) }))
+}
+
+// The month that begins on `month`.
+@entry
+monthly_report(month: date) -> Result[Report, string]
+    requires day(month) == 1
+{
+    last := end_of_month(month)
+    return db_transaction("books", fn() {
+        sales: [RateTotal] := db_query("books", """
+            select l.tax_rate as rate, sum(l.net_amount) as net_amount, 'EUR' as net_currency,
+                   sum(l.tax_amount) as tax_amount, 'EUR' as tax_currency
+            from invoice_lines as l join invoices as i on i.number = l.invoice
+            where i.issued between $1 and $2
+            group by l.tax_rate
+            order by l.tax_rate
+            """, month, last)?
+        credits: [RateTotal] := db_query("books", """
+            select l.tax_rate as rate, sum(c.net_amount) as net_amount, 'EUR' as net_currency,
+                   sum(c.tax_amount) as tax_amount, 'EUR' as tax_currency
+            from credit_lines as c
+            join credit_notes as n on n.number = c.credit_note
+            join invoice_lines as l on l.invoice = c.invoice and l.position = c.position
+            where n.issued between $1 and $2
+            group by l.tax_rate
+            order by l.tax_rate
+            """, month, last)?
+        flows: Flows := db_query_one("books", """
+            select (select count(*) from invoices where issued between $1 and $2) as invoices,
+                   (select coalesce(sum(amount), 0) from payments where received between $1 and $2) as received_amount,
+                   'EUR' as received_currency,
+                   (select coalesce(sum(amount), 0) from refunds where paid_on between $1 and $2) as refunded_amount,
+                   'EUR' as refunded_currency
+            """, month, last)?
+        return Result.Ok(value: report(month, flows.invoices, sales, credits, flows.received, flows.refunded))
+    })
+}

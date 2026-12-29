@@ -2474,7 +2474,7 @@ def modes_for(rng, end, limits):
         n = steps - rng.randint(0, 3) if i == 0 else rng.randint(1, steps)
         limited("--max-steps", ["--max-steps", str(max(n, 1))])
     for i in range(limits // 2):
-        n = peak - rng.randint(0, 300) if i == 0 else rng.randint(max(peak // 3, 1), peak)
+        n = peak - rng.choice([1, rng.randint(0, 300)]) if i == 0 else rng.randint(max(peak // 3, 1), peak)
         limited("--max-memory", ["--max-memory", str(max(n, 1)), "--max-steps", str(STEPS)])
     if limits:
         both = ["--max-steps", str(rng.randint(1, steps)), "--max-memory", str(rng.randint(max(peak // 2, 1), 2 * peak))]
@@ -2514,6 +2514,36 @@ class Tester:
             log.unlink()
         return compare_runs.Outcome(done.returncode, done.stdout, done.stderr, written, {})
 
+    def later_stop(self, where, mode):
+        """Whether the memory limit stops the new binary at a later step than the
+        old one. Without an audit log the outcome does not tell the step, so the
+        old one runs again with a log, and the new one with a step limit that
+        ends just after."""
+        if mode.audit:
+            return False
+        told = self.run(self.old, where, Mode(mode.name, "run", mode.options, audit=True, env=mode.env))
+        end = compare_runs.end_record(told.parts["audit log"] or b"")
+        if not end or b"SFR-E0109" not in b"".join(told.parts[part] or b"" for part in ("stdout", "stderr")):
+            return False
+
+        def stops(binary, steps):
+            options = list(mode.options)
+            options[options.index("--max-steps") + 1] = str(max(steps, 1))
+            done = self.run(binary, where, Mode(mode.name, "run", options, env=mode.env))
+            return b"SFR-E0109" in b"".join(done.parts[part] or b"" for part in ("stdout", "stderr"))
+
+        # What the op costs is looked at before the memory: the least limit with
+        # which the old one stops for its memory is a little above its steps.
+        low, high = end["steps"] - 1, end["steps"]
+        while not stops(self.old, high):
+            low, high = high, high + 2 * (high - low)
+            if high > end["steps"] + 100_000:
+                return False
+        while high - low > 1:
+            middle = (low + high) // 2
+            low, high = (low, middle) if stops(self.old, middle) else (middle, high)
+        return not stops(self.new, high)
+
     def pair(self, where, mode, count=True):
         """Run both. The old one's outcome, and what differs or None."""
         old, new = self.run(self.old, where, mode), self.run(self.new, where, mode)
@@ -2528,6 +2558,8 @@ class Tester:
         if old.code != new.code or old.parts != new.parts:
             if "--max-memory" in mode.options and compare_runs.earlier_stop(old, new, mode):
                 note = "earlier stop"
+                if self.later_stop(where, mode):
+                    differs = ["(the new one passed the step at which the memory limit stopped the old one)", *compare_runs.difference(old, new)]
             else:
                 differs = compare_runs.difference(old, new)
         if count:
@@ -2536,6 +2568,22 @@ class Tester:
                 if note:
                     self.allowed[note] += 1
         return old, end, differs
+
+    def least_memory(self, where, peak):
+        """The least memory limit under which the old binary runs the program
+        without an audit log. The new one may need more, and never less."""
+        def fits(limit):
+            mode = Mode("--max-memory", "run", ["--max-memory", str(limit), "--max-steps", str(STEPS)])
+            return self.run(self.old, where, mode).code == 0
+
+        step = max(peak // 20, 64)
+        low, high = 0, peak
+        while not fits(high):
+            low, high = high, high + step
+        while high - low > 1:
+            middle = max((low + high) // 2, high - step)
+            low, high = (low, middle) if fits(middle) else (middle, high)
+        return high
 
     def first(self):
         return Mode("audit, limits out of reach", "run", ["--max-steps", str(STEPS), "--max-memory", str(MEMORY)], audit=True)
@@ -2567,6 +2615,11 @@ class Tester:
             if end is None:
                 return
             modes = [Mode("plain", "run", [])] if end["diagnostic"] != "SFR-E0064" else []
+            if self.args.limits and not end["diagnostic"] and rng.random() < 0.25:
+                least = self.least_memory(where, max(end["memory_peak"], 1))
+                for n in (least - 1, least - rng.randint(2, 60)):
+                    options = ["--max-memory", str(max(n, 1)), "--max-steps", str(STEPS)]
+                    modes.append(Mode("--max-memory", "run", options))
             for mode in modes + modes_for(rng, end, self.args.limits):
                 differs = self.pair(where, mode)[2]
                 if differs:

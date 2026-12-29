@@ -465,7 +465,7 @@ impl<'a> Rewriter<'a> {
     fn children(&self, expr: &Expr) -> Expr {
         let boxed = |e: &Expr| Box::new(self.expr(e));
         match expr {
-            Expr::Str { parts, span } => Expr::Str {
+            Expr::Str { parts, lines, span } => Expr::Str {
                 parts: parts
                     .iter()
                     .map(|part| match part {
@@ -473,6 +473,7 @@ impl<'a> Rewriter<'a> {
                         text => text.clone(),
                     })
                     .collect(),
+                lines: *lines,
                 span: *span,
             },
             Expr::Unary { op, expr, span } => Expr::Unary {

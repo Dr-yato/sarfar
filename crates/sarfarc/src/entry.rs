@@ -225,6 +225,7 @@ pub(crate) fn driver(func: &Function, numbers: bool) -> Driver {
         });
         let null = Expr::Str {
             parts: vec![StrPart::Text("null".into())],
+            lines: false,
             span: spans.next(),
         };
         stmts.push(output(null, &mut spans));

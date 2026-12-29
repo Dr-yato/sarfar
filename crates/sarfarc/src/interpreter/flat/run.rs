@@ -1,14 +1,24 @@
 //! Running the instructions.
 
-use super::super::budget::{extra, least_extra, BLOCK_BYTES, LOOP_BYTES, VALUE_BYTES};
-use super::super::hot::{let_go, push_int};
+use std::rc::Rc;
+
+use super::super::budget::{
+    extra, least_extra, plain, text_held, BLOCK_BYTES, LOOP_BYTES, VALUE_BYTES,
+};
+use super::super::hot::{let_go, most_grown, part_of, push_int};
 use super::super::ops::Loop;
-use super::super::record::places;
+use super::super::reads::FieldAt;
+use super::super::record::{places, text_size};
 use super::super::slots::Slot;
 use super::super::value::{display_value, Fields, MapKey, Steps, Value};
-use super::super::Vm;
-use super::{Called, Flat, Ins, Kind, Reg, Turns, HOT, LOAN_NAME, NESTED, NONE, WINDOW};
+use super::super::{Frame, Loops, Vm};
+use super::{
+    amount, Arg, Calc, CalcRound, Called, Door, Entering, Flat, Ins, Kind, Reg, Source, Unit,
+    VariantOf, HOT, LOAN_NAME, NESTED, NONE, WINDOW,
+};
 use crate::ast::BinOp;
+use crate::date::Date;
+use crate::decimal::Rounding;
 
 /// `a op b` of two floats in registers, for an `op` that compares: `==` as
 /// numbers, the others in the total order, as the ops do.
@@ -40,9 +50,84 @@ fn float(op: BinOp, a: i64, b: i64) -> Option<i64> {
     value.is_finite().then_some(value.to_bits() as i64)
 }
 
+// What takes some work is not in the loop below, which must stay small.
+
+#[inline(never)]
+fn dec_test(op: BinOp, a: i64, b: i64) -> bool {
+    amount::ordered(op, amount::dec_cmp(a, b))
+}
+
+#[inline(never)]
+fn money_mul(m: i64, by: i64, rounding: Rounding) -> Option<i64> {
+    amount::money_mul(m, by, rounding)
+}
+
+#[inline(never)]
+fn money_of(d: i64, currency: u8, rounding: Option<Rounding>) -> Option<i64> {
+    amount::money_of(d, currency, rounding)
+}
+
+#[inline(never)]
+fn dec_round(d: i64, places: u8, rounding: Rounding) -> Option<i64> {
+    amount::dec_round(d, places, rounding)
+}
+
+/// [`Ins::Calc`]. `None` for an error, and for what does not fit.
+#[inline(never)]
+fn calculated(calc: Calc, a: i64, b: i64) -> Option<i64> {
+    let date = |cell: i64| Date::from_ordinal(cell).ok();
+    Some(match calc {
+        Calc::DecDiv => amount::dec_div(a, b)?,
+        Calc::DecRem => amount::dec_rem(a, b)?,
+        Calc::DecNeg => amount::dec_neg(a)?,
+        Calc::MoneyNeg => amount::money_neg(a)?,
+        // The low bits are of no sign.
+        Calc::DecAbs if a < 0 => amount::dec_neg(a)?,
+        Calc::MoneyAbs if a < 0 => amount::money_neg(a)?,
+        Calc::DecAbs | Calc::MoneyAbs => a,
+        // As `<=` says, so that of two equal ones it is the same one.
+        Calc::DecMin if amount::dec_cmp(a, b).is_le() => a,
+        Calc::DecMax if amount::dec_cmp(a, b).is_gt() => a,
+        Calc::MoneyMin if amount::money_cmp(a, b)?.is_le() => a,
+        Calc::MoneyMax if amount::money_cmp(a, b)?.is_gt() => a,
+        Calc::DecMin | Calc::DecMax | Calc::MoneyMin | Calc::MoneyMax => b,
+        Calc::DecSign => amount::dec(a).signum(),
+        Calc::MoneySign => amount::money(a).signum(),
+        Calc::Days => b - a,
+        Calc::AddDays => date(a)?.add_days(b).ok()?.ordinal(),
+        Calc::Year => date(a)?.year(),
+        Calc::Month => date(a)?.month(),
+        Calc::Day => date(a)?.day(),
+        Calc::Weekday => date(a)?.weekday(),
+    })
+}
+
+/// [`Ins::CalcRound`]: `places`, or the register `third`.
+#[inline(never)]
+fn calculated_round(
+    calc: CalcRound,
+    rounding: Rounding,
+    a: i64,
+    b: i64,
+    places: u8,
+    third: i64,
+) -> Option<i64> {
+    match calc {
+        CalcRound::DecMul => amount::dec_mul_round(a, b, places, rounding),
+        CalcRound::DecDiv => amount::dec_div_round(a, b, places, rounding),
+        CalcRound::MoneyDiv => amount::money_div(a, b, rounding),
+        CalcRound::MoneyRound => amount::money_round(a, places, rounding),
+        CalcRound::Prorate => amount::prorate(a, b, third, rounding),
+    }
+}
+
 /// The most that starting a loop adds to the memory estimate, but for the
 /// names of its variables, which are counted twice here.
 const LOOP: u64 = 4 * LOOP_BYTES + 1024;
+
+/// The text of a plain value is shorter: a float's has at most 24 bytes, a
+/// decimal's 42, and an amount's its code besides.
+const LONGEST_TEXT: usize = 64;
 
 /// The calls there is always room for.
 const CALLS: usize = 64;
@@ -69,12 +154,13 @@ const REST: u32 = if cfg!(sarfar_eager) { 2 } else { 1000 };
 
 impl<'a> Vm<'a> {
     /// Run a region whose variables are in registers.
-    pub(super) fn run_region(&mut self, flat: &mut Flat, region: u32, head: u32) {
-        // The state of its own loop is in registers from here on.
-        let entry = &flat.units[region as usize].entry;
-        if matches!(entry.loops.last(), Some(Turns::Range(..))) {
-            self.loops.pop();
-        }
+    pub(super) fn run_region(&mut self, flat: &mut Flat, door: u32) {
+        let Door {
+            unit: region,
+            start,
+            bytes: entry_bytes,
+            ..
+        } = flat.doors[door as usize];
         let counts = self.metered();
         let max_steps = self.max_steps;
         if counts {
@@ -86,14 +172,13 @@ impl<'a> Vm<'a> {
             let unit = &flat.units[region as usize];
             if self.budget.on {
                 self.budget.add(unit.needs.bytes);
-                self.budget.free(unit.entry_bytes);
+                self.budget.free(entry_bytes);
             }
         }
         let mut turns = 0u64;
         let mut returned = NO_RETURN;
         // The registers and the position where it ends.
         let mut base = 0usize;
-        let start = flat.units[region as usize].start;
         let plain = flat.units[region as usize].plain;
         let (base, turns, returned) = (&mut base, &mut turns, &mut returned);
         let end = match (plain, counts) {
@@ -109,9 +194,14 @@ impl<'a> Vm<'a> {
                 // What each frame really takes is added as it is made.
                 let mut bytes = flat.units[region as usize].needs.bytes;
                 for call in &flat.calls {
-                    if let Ins::CallCounted(id) = flat.code[call.pc as usize] {
-                        bytes += flat.crossings[id as usize].needs.bytes;
-                    }
+                    bytes += match flat.code[call.pc as usize] {
+                        Ins::CallCounted(id) => flat.crossings[id as usize].needs.bytes,
+                        Ins::CallFramed(id) => {
+                            let unit = flat.entering[id as usize].unit;
+                            flat.units[unit as usize].needs.bytes
+                        }
+                        _ => 0,
+                    };
                 }
                 self.budget.free(bytes);
             }
@@ -122,14 +212,16 @@ impl<'a> Vm<'a> {
             self.returned = Some(*span);
         }
         match end {
-            End::Left(pc) => self.restore(flat, pc, base),
-            End::Part(group, ip) => {
-                let point = &flat.groups[group].point;
-                if self.budget.on {
-                    self.budget.add(self.state_bytes(&point.state));
+            End::Left(pc) => {
+                let point = &flat.points[flat.at[pc] as usize];
+                self.restore(flat, (point, point.ip as usize), base);
+                if let (Ins::LeaveFor(door), Some(frame)) = (flat.code[pc], self.frames.last_mut())
+                {
+                    frame.again = door + 1;
                 }
-                self.restore_state(point, 0, &flat.regs);
-                self.set_ip(ip);
+            }
+            End::Part(group, ip) => {
+                self.restore(flat, (&flat.groups[group].point, ip), base);
             }
             End::Returned => {}
         }
@@ -137,9 +229,17 @@ impl<'a> Vm<'a> {
         unit.left += 1;
         unit.turns += turns;
         if unit.left >= OFTEN {
-            if unit.turns < u64::from(unit.left) * FEW && self.heat[head as usize] == HOT {
-                self.heat[head as usize] = HOT + (REST << unit.rests.min(16));
-                unit.rests += 1;
+            if unit.turns < u64::from(unit.left) * FEW {
+                let rest = REST << unit.rests.min(16);
+                match self.heat.get_mut(unit.head as usize) {
+                    Some(heat) if *heat == HOT => {
+                        *heat = HOT + rest;
+                        unit.rests += 1;
+                    }
+                    Some(_) => {}
+                    None => unit.rests += 1,
+                }
+                unit.skips = rest;
             }
             unit.left = 0;
             unit.turns = 0;
@@ -179,6 +279,11 @@ impl<'a> Vm<'a> {
             wide,
             texts,
             shown,
+            paths,
+            variants,
+            makes,
+            entering,
+            units,
             loops,
             returns,
             regs,
@@ -188,8 +293,9 @@ impl<'a> Vm<'a> {
         let code: &[Ins] = code;
         // As many as there are instructions, so that one check is enough.
         let costs = &costs[..code.len()];
-        let func = self.frames.last().map_or(0, |frame| frame.func);
         let mut base = 0usize;
+        // The frames when it began: those of calls without one are not there.
+        let frames = self.frames.len();
         // How many calls are running.
         let mut depth = 0usize;
         let mut pc = start as usize;
@@ -203,6 +309,10 @@ impl<'a> Vm<'a> {
             else {
                 more(regs, base);
                 continue;
+            };
+            let func = match PLAIN {
+                true => 0,
+                false => self.frames.last().map_or(0, |frame| frame.func),
             };
             macro_rules! leave {
                 () => {{
@@ -319,6 +429,62 @@ impl<'a> Vm<'a> {
                     Ins::NegFloat(to, a) => {
                         set!(to, (-f64::from_bits(get!(a) as u64)).to_bits() as i64)
                     }
+                    Ins::DecAdd(to, a, b) => {
+                        set!(to, need!(amount::dec_add(get!(a), get!(b))))
+                    }
+                    Ins::DecSub(to, a, b) => {
+                        set!(to, need!(amount::dec_sub(get!(a), get!(b))))
+                    }
+                    Ins::DecMul(to, a, b) => {
+                        set!(to, need!(amount::dec_mul(get!(a), get!(b))))
+                    }
+                    Ins::DecTest(op, to, a, b) => {
+                        set!(to, i64::from(dec_test(op, get!(a), get!(b))))
+                    }
+                    Ins::IfDec(op, a, b, to) => jump!(dec_test(op, get!(a), get!(b)), to),
+                    Ins::MoneyAdd(to, a, b) => {
+                        set!(to, need!(amount::money_add(get!(a), get!(b))))
+                    }
+                    Ins::MoneySub(to, a, b) => {
+                        set!(to, need!(amount::money_sub(get!(a), get!(b))))
+                    }
+                    Ins::MoneyTimes(to, a, b) => {
+                        set!(to, need!(amount::money_times(get!(a), get!(b))))
+                    }
+                    Ins::MoneyTest(op, to, a, b) => {
+                        let order = need!(amount::money_cmp(get!(a), get!(b)));
+                        set!(to, i64::from(amount::ordered(op, order)));
+                    }
+                    Ins::IfMoney(op, a, b, to) => {
+                        let order = need!(amount::money_cmp(get!(a), get!(b)));
+                        jump!(amount::ordered(op, order), to);
+                    }
+                    Ins::MoneyMul(rounding, to, a, b) => {
+                        set!(to, need!(money_mul(get!(a), get!(b), rounding)))
+                    }
+                    Ins::MoneyOf(rounding, to, a, currency) => {
+                        set!(to, need!(money_of(get!(a), currency, rounding)))
+                    }
+                    Ins::Amount(to, a) => set!(to, need!(amount::amount(get!(a)))),
+                    Ins::DecOfInt(to, a) => set!(to, need!(amount::dec_of_int(get!(a)))),
+                    Ins::DecRound(rounding, to, a, places) => {
+                        set!(to, need!(dec_round(get!(a), places, rounding)))
+                    }
+                    Ins::Calc(calc, to, a, b) => {
+                        set!(to, need!(calculated(calc, get!(a), get!(b))))
+                    }
+                    Ins::CalcRound(calc, rounding, to, a, b, c) => {
+                        let third = get!(c);
+                        set!(
+                            to,
+                            need!(calculated_round(calc, rounding, get!(a), get!(b), c, third))
+                        )
+                    }
+                    Ins::Currency(a, currency) => {
+                        if amount::currency_of(get!(a)) != currency {
+                            leave!()
+                        }
+                    }
                     Ins::Jump(to) => jump!(true, to),
                     Ins::Again(to) => {
                         go_on!();
@@ -392,7 +558,7 @@ impl<'a> Vm<'a> {
                         let needs = &crossing.needs;
                         let (there, held) = (scopes + crossing.scopes, stack + crossing.stack);
                         // The lists must not grow here: their room counts.
-                        let frames = self.frames.len() + depth + 1 + needs.frames;
+                        let frames = frames + depth + 1 + needs.frames;
                         let room = !self.budget.on
                             || frames <= self.frames.capacity()
                                 && there + needs.scopes <= self.scopes.capacity()
@@ -473,9 +639,82 @@ impl<'a> Vm<'a> {
                         self.return_out(value);
                         break 'frame End::Returned;
                     }
-                    Ins::Leave | Ins::CallLeaf(..) => leave!(),
+                    Ins::Leave | Ins::LeaveFor(_) | Ins::CallLeaf(..) => leave!(),
                     Ins::Note(id) => last = id,
                     _ if PLAIN => leave!(),
+                    Ins::CallFramed(id) => {
+                        go_on!();
+                        let entering = &entering[id as usize];
+                        let callee = &units[entering.unit as usize];
+                        let (there, held) = (scopes + entering.scopes, stack + entering.stack);
+                        if COUNTS {
+                            // As for a call without a frame.
+                            let needs = &callee.needs;
+                            let room = !self.budget.on
+                                || frames + depth + 1 + needs.frames <= self.frames.capacity()
+                                    && there + needs.scopes <= self.scopes.capacity()
+                                    && held + needs.stack <= self.stack.capacity()
+                                    && !self.budget.due(needs.bytes);
+                            if !room {
+                                leave!()
+                            }
+                        }
+                        if depth >= deepest || !self.enter_framed::<COUNTS>(entering, callee, r) {
+                            leave!()
+                        }
+                        if COUNTS {
+                            (scopes, stack) = (there, held);
+                            self.budget.add(callee.needs.bytes);
+                        }
+                        let call = Called {
+                            pc: pc as u32,
+                            base: base as u32,
+                        };
+                        match calls.get_mut(depth) {
+                            Some(place) => *place = call,
+                            None => calls.push(call),
+                        }
+                        depth += 1;
+                        turns += 1;
+                        base += entering.base as usize;
+                        pc = callee.start as usize;
+                        continue 'frame;
+                    }
+                    Ins::Back(..) | Ins::BackTop(_) => {
+                        go_on!();
+                        let (value, id) = match *ins {
+                            Ins::Back(kind, a, id) if depth == 0 => {
+                                (Some(self.plain_value(kind, get!(a))), id)
+                            }
+                            Ins::Back(_, a, id) => {
+                                set!(0u8, get!(a));
+                                (None, id)
+                            }
+                            Ins::BackTop(id) => (Some(need!(self.stack.pop())), id),
+                            _ => leave!(),
+                        };
+                        note(returns, &mut last, id, self.returned.is_some());
+                        if depth == 0 {
+                            // It was entered by a door of its own.
+                            self.return_out(need!(value));
+                            break 'frame End::Returned;
+                        }
+                        self.leave_framed(value);
+                        depth -= 1;
+                        let call = need!(calls.get(depth));
+                        base = call.base as usize;
+                        pc = call.pc as usize + 1;
+                        if COUNTS {
+                            if let Ins::CallFramed(id) = code[pc - 1] {
+                                let entering = &entering[id as usize];
+                                scopes -= entering.scopes;
+                                stack -= entering.stack;
+                                let needs = &units[entering.unit as usize].needs;
+                                self.budget.free(needs.bytes);
+                            }
+                        }
+                        continue 'frame;
+                    }
                     Ins::Room(count) => {
                         if !self.loop_room(count) {
                             leave!()
@@ -509,7 +748,7 @@ impl<'a> Vm<'a> {
                     Ins::Read(id) => {
                         let group = &groups[id as usize];
                         let read = self.funcs[func].fast.read(group.read);
-                        match self.read_in_place(read, group.from as usize) {
+                        match self.read_in_place::<COUNTS>(read, group.from as usize) {
                             Some(went) if went == group.until as usize => {}
                             Some(went) => {
                                 let mut jumps = group.jumps.iter();
@@ -523,10 +762,52 @@ impl<'a> Vm<'a> {
                     }
                     Ins::Text(id) => {
                         let text = &texts[id as usize];
-                        // Room for a short value costs no more than none.
-                        let mut whole = String::with_capacity(text.len().max(24));
-                        whole.push_str(text);
+                        let mut whole = String::new();
+                        if COUNTS {
+                            // The room that the ops give it.
+                            if self.budget.due(4 * text_size(text.len() as u64)) {
+                                leave!()
+                            }
+                            whole.push_str(text);
+                            self.budget.add(text_held(&whole));
+                        } else {
+                            // Room for a short value costs no more than none.
+                            whole.reserve_exact(text.len().max(24));
+                            whole.push_str(text);
+                        }
                         self.stack.push(Value::Str(whole));
+                    }
+                    Ins::AddText(_) | Ins::AddPlain(..) if COUNTS => {
+                        // No plain value has a longer text.
+                        let len = match *ins {
+                            Ins::AddText(id) => texts[id as usize].len(),
+                            _ => LONGEST_TEXT,
+                        };
+                        let Some(Value::Str(whole)) = self.stack.last() else {
+                            leave!()
+                        };
+                        let held = text_held(whole);
+                        if self
+                            .budget
+                            .due(text_size(len as u64) + most_grown(whole, len))
+                        {
+                            leave!()
+                        }
+                        let value = match *ins {
+                            Ins::AddPlain(kind, a) => self.plain_value(kind, get!(a)),
+                            _ => Value::Bool(false),
+                        };
+                        let Some(Value::Str(whole)) = self.stack.last_mut() else {
+                            leave!()
+                        };
+                        // In one piece each, as the ops do.
+                        match (*ins, value) {
+                            (Ins::AddText(id), _) => whole.push_str(&texts[id as usize]),
+                            (_, Value::Int(n)) => push_int(whole, n),
+                            (_, value) => whole.push_str(&display_value(&value)),
+                        }
+                        let more = text_held(whole).saturating_sub(held);
+                        self.budget.add(more);
                     }
                     Ins::AddText(id) => {
                         let Some(Value::Str(whole)) = self.stack.last_mut() else {
@@ -543,10 +824,40 @@ impl<'a> Vm<'a> {
                             Kind::Bool => {
                                 whole.push_str(if get!(a) != 0 { "true" } else { "false" })
                             }
-                            _ => {
+                            Kind::Float => {
                                 let value = Value::Float(f64::from_bits(get!(a) as u64));
                                 whole.push_str(&display_value(&value));
                             }
+                            kind => {
+                                let value = self.plain_value(kind, get!(a));
+                                let Some(Value::Str(whole)) = self.stack.last_mut() else {
+                                    leave!()
+                                };
+                                whole.push_str(&display_value(&value));
+                            }
+                        }
+                    }
+                    Ins::AddTop if COUNTS => {
+                        let [.., Value::Str(whole), value] = &self.stack[..] else {
+                            leave!()
+                        };
+                        let len = match value {
+                            Value::Str(text) => text.len(),
+                            _ => LONGEST_TEXT,
+                        };
+                        // A longer one costs more steps than its ops.
+                        let bytes = text_size(len as u64) + most_grown(whole, len);
+                        if len >= 1024 || self.budget.due(bytes) {
+                            leave!()
+                        }
+                        let held = text_held(whole) + least_extra(value);
+                        if !self.show_last() {
+                            leave!()
+                        }
+                        if let Some(Value::Str(whole)) = self.stack.last() {
+                            let now = text_held(whole);
+                            self.budget.add(now.saturating_sub(held));
+                            self.budget.free(held.saturating_sub(now));
                         }
                     }
                     Ins::AddTop => {
@@ -569,10 +880,101 @@ impl<'a> Vm<'a> {
                         let value = behind!(var);
                         set!(to, need!(value.and_then(|value| kind.cell(value))));
                     }
+                    Ins::Part(kind, to, var, path) => {
+                        let whole = need!(behind!(var));
+                        let part = part_of(whole, &paths[path as usize]);
+                        set!(to, need!(part.and_then(|part| kind.cell(part))));
+                    }
+                    Ins::PartAt(kind, to, var, index, path) => {
+                        let Some(Value::Array(items)) = behind!(var) else {
+                            leave!()
+                        };
+                        let item = usize::try_from(get!(index)).ok();
+                        let item = need!(item.and_then(|index| items.get(index)));
+                        let part = part_of(item, &paths[path as usize]);
+                        set!(to, need!(part.and_then(|part| kind.cell(part))));
+                    }
+                    Ins::PartWhole(kind, to, var, path) => {
+                        let whole = need!(behind!(var));
+                        let part = part_of(whole, &paths[path as usize]);
+                        let cell = need!(part.and_then(|part| kind.cell(part)));
+                        let steps = need!(self.copy_not_made(whole));
+                        self.steps += steps;
+                        set!(to, cell);
+                    }
+                    Ins::IfNotVariant(var, id, to) => {
+                        let variant = &variants[id as usize];
+                        let whole = need!(behind!(var));
+                        let is = need!(is_variant(whole, variant, paths));
+                        jump!(!is, to);
+                    }
+                    Ins::IfNotVariantWhole(var, id, to) => {
+                        let variant = &variants[id as usize];
+                        let whole = need!(behind!(var));
+                        let is = need!(is_variant(whole, variant, paths));
+                        let steps = need!(self.copy_not_made(whole));
+                        self.steps += steps;
+                        jump!(!is, to);
+                    }
+                    Ins::SetPart(kind, var, a, path) => {
+                        let value = self.plain_value(kind, get!(a));
+                        if !self.set_part(var, None, &paths[path as usize], value) {
+                            leave!()
+                        }
+                    }
+                    Ins::SetPartAt(kind, var, index, a, path) => {
+                        let value = self.plain_value(kind, get!(a));
+                        let index = need!(usize::try_from(get!(index)).ok());
+                        if !self.set_part(var, Some(index), &paths[path as usize], value) {
+                            leave!()
+                        }
+                    }
+                    Ins::Make(id) => {
+                        let made = &makes[id as usize];
+                        let bytes = places(made.sources.len());
+                        if COUNTS && self.budget.due(bytes) {
+                            leave!()
+                        }
+                        let from = need!(self.stack.len().checked_sub(made.stacked));
+                        let mut fields = Vec::with_capacity(made.sources.len());
+                        let mut at = from;
+                        for source in &made.sources {
+                            fields.push(match *source {
+                                Source::Reg(kind, reg) => self.plain_value(kind, get!(reg)),
+                                Source::Cell(kind, cell) => self.plain_value(kind, cell),
+                                Source::Stack => {
+                                    at += 1;
+                                    std::mem::replace(&mut self.stack[at - 1], Value::Bool(false))
+                                }
+                            });
+                        }
+                        self.stack.truncate(from);
+                        if COUNTS {
+                            self.budget.add(bytes);
+                        }
+                        self.stack.push(Value::Struct {
+                            shape: Rc::clone(&made.shape),
+                            fields: Fields(fields),
+                        });
+                    }
+                    Ins::Try => {
+                        let Some(Value::Struct { shape, fields }) = self.stack.last_mut() else {
+                            leave!()
+                        };
+                        if !matches!(shape.name.as_str(), "Option.Some" | "Result.Ok") {
+                            leave!()
+                        }
+                        let bytes = VALUE_BYTES + BLOCK_BYTES;
+                        let value = need!(fields.pop());
+                        if COUNTS {
+                            self.budget.free(bytes);
+                        }
+                        self.replace_top(value);
+                    }
                     Ins::ReadPlain(kind, to, id) => {
                         let group = &groups[id as usize];
                         let read = self.funcs[func].fast.read(group.read);
-                        match self.read_plain(read, kind) {
+                        match self.read_plain::<COUNTS>(read, kind) {
                             Some(cell) => set!(to, cell),
                             None => break 'frame End::Part(id as usize, group.from as usize),
                         }
@@ -653,7 +1055,7 @@ impl<'a> Vm<'a> {
                         self.stack.push(value);
                     }
                     Ins::Lend(var) => {
-                        let loan = self.loan_of(var as usize);
+                        let loan = self.loan_of(var as usize, !COUNTS);
                         if COUNTS && self.budget.on {
                             let held = extra(&loan);
                             if self.budget.due(held) {
@@ -710,6 +1112,11 @@ impl<'a> Vm<'a> {
                         let value = self.plain_value(kind, get!(a));
                         let at = need!(self.stack.len().checked_sub(below as usize));
                         self.stack.insert(at, value);
+                    }
+                    Ins::Owned => {
+                        if matches!(self.stack.last(), None | Some(Value::Ref { .. })) {
+                            leave!()
+                        }
                     }
                     Ins::Drop => {
                         if let Some(value) = self.stack.pop() {
@@ -861,6 +1268,7 @@ impl<'a> Vm<'a> {
                                 var,
                                 index_var,
                                 keys: None,
+                                gone: 0,
                             });
                             pc += 1;
                         }
@@ -872,8 +1280,25 @@ impl<'a> Vm<'a> {
                             set!(index_to, index as i64);
                         }
                     }
-                    Ins::TurnOther(index_to, id) => {
-                        let (value, index) = need!(self.turn_taken(index_to));
+                    Ins::TurnLent(index_to, id) if self.turn_again(shown[id as usize].at) => {
+                        if let (true, Some(Loop::ForLoan { index, .. })) =
+                            (index_to != NONE, self.loops.last())
+                        {
+                            set!(index_to, *index as i64);
+                        }
+                    }
+                    Ins::TurnOther(index_to, id) | Ins::TurnLent(index_to, id) => {
+                        let (value, index) = if COUNTS {
+                            let positions =
+                                matches!(self.loops.last(), Some(Loop::For { keys: None, .. }));
+                            if index_to != NONE && !positions {
+                                leave!()
+                            }
+                            need!(self.turn_item(|_, _, _| true))
+                        } else {
+                            let lends = matches!(*ins, Ins::TurnLent(..));
+                            need!(self.turn_taken(index_to, lends))
+                        };
                         if index_to != NONE {
                             set!(index_to, index as i64);
                         }
@@ -952,6 +1377,62 @@ impl<'a> Vm<'a> {
         end
     }
 
+    /// The steps of a copy of `value` that is not made, but charged: `None` when
+    /// a limit may be met, and the ops must do it.
+    #[inline(always)]
+    fn copy_not_made(&self, value: &Value) -> Option<u64> {
+        let (steps, bytes) = self.copied(value);
+        let near = self.steps + steps >= self.max_steps || self.budget.due(bytes);
+        (!near).then_some(steps)
+    }
+
+    /// Write a plain value to a field of the variable, or of its element at
+    /// `index`. `false` when that is not allowed or not there.
+    fn set_part(&mut self, var: u8, index: Option<usize>, path: &[FieldAt], value: Value) -> bool {
+        let at = self.base + var as usize;
+        let (owner, start) = match self.slots.get(at) {
+            Some(Slot {
+                value: Some(Value::Ref { slot, path, .. }),
+                bound: true,
+                ..
+            }) => {
+                if self.value_of_var(u32::from(var)).is_none() {
+                    return false;
+                }
+                (*slot, path.shared())
+            }
+            Some(slot) if slot.bound && slot.mutable => (at, Steps::default()),
+            _ => return false,
+        };
+        let Some(mut target) = self.value_at_mut(owner, &start) else {
+            return false;
+        };
+        if let Some(index) = index {
+            let Value::Array(items) = target else {
+                return false;
+            };
+            let Some(item) = items.get_mut(index) else {
+                return false;
+            };
+            target = item;
+        }
+        for field in path {
+            let Value::Struct { shape, fields } = target else {
+                return false;
+            };
+            let Some(found) = field.position(shape).and_then(|at| fields.get_mut(at)) else {
+                return false;
+            };
+            target = found;
+        }
+        // A plain value for a plain one.
+        if !plain(target) && !matches!(target, Value::Struct { fields, .. } if fields.is_empty()) {
+            return false;
+        }
+        *target = value;
+        true
+    }
+
     /// Add the text of the value on top of the operand stack to the text below
     /// it.
     fn show_last(&mut self) -> bool {
@@ -970,6 +1451,81 @@ impl<'a> Vm<'a> {
         true
     }
 
+    /// The frame of a function that is called with one, and its arguments that
+    /// are not in registers. `false`, and nothing is done, when one is not
+    /// there.
+    fn enter_framed<const COUNTS: bool>(
+        &mut self,
+        entering: &Entering,
+        callee: &Unit,
+        regs: &[i64; WINDOW],
+    ) -> bool {
+        let base = self.base + entering.slots;
+        let Some(mut from) = self.stack.len().checked_sub(entering.stacked) else {
+            return false;
+        };
+        for &(at, name, arg) in &entering.args {
+            let value = match arg {
+                Arg::Plain(Source::Stack) => {
+                    from += 1;
+                    std::mem::replace(&mut self.stack[from - 1], Value::Bool(false))
+                }
+                Arg::Plain(Source::Reg(kind, reg)) => self.plain_value(kind, regs[reg as usize]),
+                Arg::Plain(Source::Cell(kind, cell)) => self.plain_value(kind, cell),
+                Arg::Loan(var) => {
+                    let loan = self.loan_of(var as usize, !COUNTS);
+                    if COUNTS && self.budget.on {
+                        self.budget.add(extra(&loan));
+                    }
+                    loan
+                }
+            };
+            let slot = Slot {
+                value: Some(value),
+                name,
+                mutable: false,
+                bound: true,
+            };
+            self.put_at(base + at as usize, slot);
+        }
+        while self.slots.len() < base {
+            self.slots.push(Slot::unbound());
+        }
+        self.stack.truncate(self.stack.len() - entering.stacked);
+        self.push_frame(Frame {
+            func: callee.func as usize,
+            ip: 0,
+            scope_base: self.scopes.len(),
+            base,
+            stack_base: self.stack.len(),
+            loops: Loops::at(self.loops.len()),
+            call_span: Some(entering.span),
+            kind: None,
+            again: 0,
+        });
+        true
+    }
+
+    /// Leave the running frame, that of a function that was called with one.
+    /// `value`: what it returns on the operand stack.
+    fn leave_framed(&mut self, value: Option<Value>) {
+        let depth = self.frames.len() - 1;
+        let stack = self.frames[depth].stack_base;
+        if self.budget.on {
+            for at in self.base..self.slots.len() {
+                self.uncount_value(at);
+            }
+        }
+        while self.slots.len() > self.base {
+            if let Some(value) = self.slots.pop().and_then(|slot| slot.value) {
+                let_go(value);
+            }
+        }
+        self.leave_frame(depth);
+        self.stack.truncate(stack);
+        self.stack.extend(value);
+    }
+
     /// Leave the frame of the region, which returns `value`.
     fn return_out(&mut self, value: Value) {
         let depth = self.frames.len() - 1;
@@ -981,7 +1537,8 @@ impl<'a> Vm<'a> {
             }
         }
         self.leave_frame(depth);
-        self.truncate_scopes(scopes);
+        // The rest of them is in what the region needs, which goes as a whole.
+        self.drop_scopes(scopes);
         self.stack.truncate(stack);
         self.stack.push(value);
     }
@@ -1008,7 +1565,11 @@ impl<'a> Vm<'a> {
     /// Put a variable of the running frame at its position.
     #[inline(always)]
     fn put_slot(&mut self, at: Reg, slot: Slot) {
-        let at = self.base + at as usize;
+        self.put_at(self.base + at as usize, slot);
+    }
+
+    #[inline(always)]
+    fn put_at(&mut self, at: usize, slot: Slot) {
         while self.slots.len() < at {
             self.slots.push(Slot::unbound());
         }
@@ -1204,9 +1765,41 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// The next element of an array that is walked where it is, when the
+    /// variable at `at` still holds the loan of the one before: that loan
+    /// becomes one of the next.
+    #[inline(always)]
+    fn turn_again(&mut self, at: Reg) -> bool {
+        let Some(Loop::ForLoan {
+            slot: owner,
+            path: walked,
+            index,
+            keys: None,
+            reads: true,
+            ..
+        }) = self.loops.last()
+        else {
+            return false;
+        };
+        let Some(Slot {
+            value: Some(Value::Ref { slot, path, .. }),
+            ..
+        }) = self.slots.get_mut(self.base + at as usize)
+        else {
+            return false;
+        };
+        // The array is not changed while it is walked.
+        let count = walked.len() + 1;
+        slot == owner
+            && path.len() == count
+            && path[..count - 1] == walked[..]
+            && path.turn_to(count, *index)
+    }
+
     /// The same for a value that is not plain, which is moved, copied, or
     /// lent as [`super::super::hot`] does.
-    fn turn_taken(&mut self, index_to: Reg) -> Option<(Value, usize)> {
+    /// `lends`: also where a copy would be as cheap.
+    fn turn_taken(&mut self, index_to: Reg, lends: bool) -> Option<(Value, usize)> {
         if let Some(Loop::For {
             items, index, keys, ..
         }) = self.loops.last_mut()
@@ -1230,9 +1823,21 @@ impl<'a> Vm<'a> {
         else {
             return None;
         };
-        let value = self.element_of(*slot, owner, path, *index, *reads)?;
+        let plain = lends
+            && matches!(self.value_at(*slot, path)?, Value::Array(items)
+                if items.get(*index).is_some_and(plain));
+        let value = self.element_of(*slot, owner, path, *index, *reads && (!lends || plain))?;
         Some((value, *index))
     }
+}
+
+/// Whether a part of `whole` is that variant.
+#[inline(always)]
+fn is_variant(whole: &Value, variant: &VariantOf, paths: &[Vec<FieldAt>]) -> Option<bool> {
+    let Some(Value::Struct { shape, .. }) = part_of(whole, &paths[variant.path as usize]) else {
+        return None;
+    };
+    Some(Rc::ptr_eq(shape, &variant.shape) || shape.name == variant.shape.name)
 }
 
 /// Make room for the registers of a function that begin at `base`.

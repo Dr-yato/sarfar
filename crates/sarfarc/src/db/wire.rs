@@ -158,6 +158,9 @@ pub struct Connection {
     /// The database keeps its texts in no encoding it knows (`SQL_ASCII`),
     /// so what it counts in one are bytes.
     counts_bytes: bool,
+    /// The session of a test (v0.92): it is inside a transaction that is
+    /// always rolled back, and those of the program are savepoints in it.
+    pub in_test: bool,
 }
 
 /// `4` bytes, high one first.
@@ -270,6 +273,7 @@ impl Connection {
             asides: 0,
             standby: false,
             counts_bytes: false,
+            in_test: false,
         };
         // The start has no kind before its length.
         let mut start = Message::new(0).number(196_608);

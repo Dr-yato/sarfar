@@ -97,6 +97,11 @@ fn what_the_checker_refuses() {
             "written out",
         ),
         (
+            "db_execute(\"shop\", \"delete from t\" + \" where a = 1\" + \"\")",
+            "SFR-E0124",
+            "several with `+`",
+        ),
+        (
             "db_execute(\"shop\", \"delete from t where a = \" + s)",
             "SFR-E0124",
             "written out",
@@ -891,6 +896,12 @@ fn tests_that_reach_no_database_need_no_grant() {
             ("transaction", Some("SFR-E0126"))
         ]
     );
+    // The flag is the one the declaration needs, also for a transaction,
+    // which by itself changes nothing.
+    for test in &report.tests[1..] {
+        let fix = test.diagnostics[0].suggested_fix.as_ref().unwrap();
+        assert!(fix.contains("--allow-db-write shop="), "{fix}");
+    }
     // With one, each test has a session of its own.
     let shop = server(updates());
     let report = test_source_with(
@@ -902,6 +913,91 @@ fn tests_that_reach_no_database_need_no_grant() {
     assert!(report.ok, "{report:?}");
     shop.log_with("closed");
     assert_eq!(shop.log().iter().filter(|l| *l == "connect").count(), 2);
+}
+
+#[test]
+fn a_test_never_commits() {
+    let source = writes(
+        r#"change(fails: bool) -> Result[int, string] {
+    return db_transaction("shop", fn() -> Result[int, string] {
+        n := db_execute("shop", "update items set a = 1")?
+        if fails {
+            return Result.Err(error: "no")
+        }
+        return Result.Ok(value: n)
+    })
+}
+
+test "all" {
+    assert(change(false).is_ok())
+    assert(change(true).is_err())
+    assert(db_execute("shop", "update items set a = 2").is_ok())
+}
+"#,
+    );
+    let shop = server(updates());
+    let report = test_source_with("t.sfr", &source, &options(&shop), None);
+    assert!(report.ok, "{report:?}");
+    shop.log_with("closed");
+    let settings = "set local statement_timeout = 10000; set local extra_float_digits = 3";
+    let keep = "savepoint sarfar_end; set constraints all immediate; rollback to savepoint sarfar_end; release savepoint sarfar";
+    let again = format!("savepoint sarfar; {settings}");
+    let expected = [
+        "connect",
+        &format!("begin isolation level serializable read write; {settings}; savepoint sarfar"),
+        "update items set a = 1",
+        keep,
+        &again,
+        "update items set a = 1",
+        "rollback to savepoint sarfar; release savepoint sarfar",
+        &again,
+        "update items set a = 2",
+        keep,
+        "rollback",
+        "terminate",
+        "closed",
+    ];
+    assert_eq!(shop.log(), expected);
+    // A program that is run, and not tested, commits as it did.
+    let shop = server(updates());
+    let run = format!("{source}\nmain {{\n    echo(change(false))\n}}\n");
+    assert_eq!(printed(&shop, &run), "Result.Ok(value: 1)\n");
+    assert!(shop.log().iter().any(|line| line == "commit"));
+}
+
+#[test]
+fn a_conflict_is_tried_again_as_often_as_was_said_and_nothing_else_is() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Each change is refused with the next of these, and then done.
+    for (refusals, times, sent, says) in [
+        (vec![], 5, 1, "Ok(value: 1)"),
+        (vec!["40001", "40P01"], 5, 3, "Ok(value: 1)"),
+        (vec!["40001", "40001"], 3, 3, "Ok(value: 1)"),
+        (vec!["40001"; 9], 3, 3, "SQLSTATE 40001"),
+        (vec!["40001"; 9], 0, 1, "SQLSTATE 40001"),
+        (vec!["40001", "23505"], 5, 2, "SQLSTATE 23505"),
+    ] {
+        let at = AtomicUsize::new(0);
+        let refused = refusals.clone();
+        let shop = server(move |_, values| {
+            // Asked once without its value, when it is read.
+            if values[0].is_none() {
+                return Reply::Done("UPDATE 1");
+            }
+            match refused.get(at.fetch_add(1, Ordering::SeqCst)) {
+                Some(code) => Reply::Refuse(code, "in the way", "no"),
+                None => Reply::Done("UPDATE 1"),
+            }
+        });
+        let source = writes(&format!(
+            "main {{\n    echo(db_retry({times}, fn() {{\n        db_transaction(\"shop\", fn() {{\n            db_execute(\"shop\", \"update t set a = $1\", 1)\n        }})\n    }}))\n}}\n"
+        ));
+        let out = printed(&shop, &source);
+        assert!(out.contains(says), "{refusals:?}: {out}");
+        let begun = |word: &str| shop.log().iter().filter(|l| l.starts_with(word)).count();
+        assert_eq!(begun("update"), sent, "{refusals:?}");
+        assert_eq!(begun("begin"), sent, "{refusals:?}");
+    }
 }
 
 #[test]

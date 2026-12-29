@@ -3876,23 +3876,23 @@ Tests in an imported file do not make the importing file a test file. Since v0.6
 
 ### Test directories, `--skip`, `--list`, and a step limit
 
-Since v0.40, `sarfar test` also takes a directory. It runs every `.sfr` file under it that declares a `test` block, in order of path, and reports them together:
+Since v0.40, `sarfar test` also takes a directory. It runs every `.sfr` file under it that declares a `test` block, in order of path, and reports them together. Here are three of the examples in a directory of their own; [`examples/billing`](../examples/billing) has tests that need a database:
 
 ```console
-$ sarfar test examples
+$ mkdir checks; cp examples/{approval,testing,warehouse}.sfr checks; sarfar test checks
 running 7 tests in 3 files
 
-examples/approval.sfr
+checks/approval.sfr
 test a small payment asks nobody ... ok
 test a large one is made after a yes to exactly this payment ... ok
 test and not after a no ... ok
 
-examples/testing.sfr
+checks/testing.sfr
 test a stack pops what was pushed last ... ok
 test rpn adds and multiplies ... ok
 test rpn rejects words that are not numbers ... ok
 
-examples/warehouse.sfr
+checks/warehouse.sfr
 test ten of a product cost five percent less ... ok
 
 test result: ok. 7 passed; 0 failed; 0 filtered out
@@ -3901,24 +3901,24 @@ test result: ok. 7 passed; 0 failed; 0 filtered out
 `--skip TEXT` leaves out the tests whose name contains `TEXT`. It may be given more than once and applies after `--filter`. `--list` prints the tests that would run, without checking or running anything:
 
 ```console
-$ sarfar test examples --list --skip rpn
-examples/approval.sfr: a small payment asks nobody
-examples/approval.sfr: a large one is made after a yes to exactly this payment
-examples/approval.sfr: and not after a no
-examples/testing.sfr: a stack pops what was pushed last
-examples/warehouse.sfr: ten of a product cost five percent less
-$ sarfar test examples --skip rpn
+$ mkdir checks; cp examples/{approval,testing,warehouse}.sfr checks; sarfar test checks --list --skip rpn
+checks/approval.sfr: a small payment asks nobody
+checks/approval.sfr: a large one is made after a yes to exactly this payment
+checks/approval.sfr: and not after a no
+checks/testing.sfr: a stack pops what was pushed last
+checks/warehouse.sfr: ten of a product cost five percent less
+$ mkdir checks; cp examples/{approval,testing,warehouse}.sfr checks; sarfar test checks --skip rpn
 running 5 tests in 3 files
 
-examples/approval.sfr
+checks/approval.sfr
 test a small payment asks nobody ... ok
 test a large one is made after a yes to exactly this payment ... ok
 test and not after a no ... ok
 
-examples/testing.sfr
+checks/testing.sfr
 test a stack pops what was pushed last ... ok
 
-examples/warehouse.sfr
+checks/warehouse.sfr
 test ten of a product cost five percent less ... ok
 
 test result: ok. 5 passed; 0 failed; 0 filtered out; 2 skipped
@@ -5946,6 +5946,8 @@ test ten of a product cost five percent less ... ok
 
 test result: ok. 1 passed; 0 failed; 0 filtered out
 ```
+
+A test that does reach the database is rolled back when it ends (v0.92), and a statement longer than a line goes between `"""`. [`examples/billing`](../examples/billing) is a whole service, and [docs/service.md](service.md) goes through it.
 
 The server is on this machine or behind a tunnel, as there is no TLS. The types, the errors, what a transaction promises, the limits, and what is left out are in [docs/databases.md](databases.md).
 

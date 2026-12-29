@@ -24,8 +24,10 @@ fn branch(block: &Block) -> Branch {
         }
         let mut lines = String::new();
         for line in text.lines() {
-            lines.push_str("    ");
-            lines.push_str(line);
+            if !line.is_empty() {
+                lines.push_str("    ");
+                lines.push_str(line);
+            }
             lines.push('\n');
         }
         return Branch::Lines(lines);

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Run the tests of databases against a real PostgreSQL
-# (crates/sarfarc/tests/databases_real.rs): start a server of their own, with
+# (crates/sarfarc/tests/databases_real.rs), those of the billing service
+# (crates/sarfar/tests/billing.rs), and every command of docs/service.md
+# (scripts/check_service.py): start a server of their own, with
 # a standby, in a new directory under /tmp, run them, and stop it and remove
 # the directory, however they end.
 #
 #   scripts/test_databases.sh                 the tests, with the programs on PATH
 #   PG_BIN=/usr/lib/postgresql/16/bin scripts/test_databases.sh
-#   scripts/test_databases.sh -- standby      more arguments go to cargo test
+#   scripts/test_databases.sh -- standby      more arguments go to cargo test,
+#                                             and nothing else is run
+#   scripts/test_databases.sh --service       the billing service alone
 #
 # PostgreSQL does not run as root: run by root, this starts the server as the
 # user `postgres`, or as $PG_USER.
@@ -86,6 +90,15 @@ start standby "$((PORT + 1))"
 
 "$PG_BIN/postgres" --version >&2
 export SARFAR_TEST_POSTGRES="$DIR:$PORT"
-cargo test -p sarfarc --test databases_real --locked "$@"
-# And from inside the sandbox of the command line.
-cargo test -p sarfar --test sandbox --locked a_real_database
+if [ "${1:-}" != --service ]; then
+    cargo test -p sarfarc --test databases_real --locked "$@"
+    # Some of its tests and no more, where any were named.
+    if [ "$#" -gt 0 ]; then
+        exit 0
+    fi
+    # And from inside the sandbox of the command line.
+    cargo test -p sarfar --test sandbox --locked a_real_database
+fi
+cargo test -p sarfar --test billing --locked
+export PATH="$PG_BIN:$PATH"
+python3 scripts/check_service.py "${CARGO_TARGET_DIR:-target}/debug/sarfar" "$SARFAR_TEST_POSTGRES"

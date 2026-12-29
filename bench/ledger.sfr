@@ -1,0 +1,70 @@
+// Benchmark: a ledger. Books n entries, each a struct with a debit and a
+// credit account, sums them by account in a `Map[string, money]` and counts
+// them in a `Map[string, int]`, then writes the trial balance, account by
+// account, and checks that it is zero.
+//
+//     sarfar run bench/ledger.sfr -- 60000
+
+struct Entry {
+    day: int,
+    debit: string,
+    credit: string,
+    amount: money[USD]
+}
+
+struct Balance {
+    debit: money[USD],
+    credit: money[USD]
+}
+
+account(seed: int) -> string {
+    return "{1000 + seed % 90 * 10}"
+}
+
+main {
+    argv := args()
+    mut n := 60000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    zero := money(0d, "USD")
+    mut entries: [Entry] := []
+    mut seed := 3
+    for i in 0..n {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        entry := Entry(day: i % 365, debit: account(seed), credit: account(seed / 97), amount: money(to_decimal(seed % 900000) / 100d, "USD"))
+        push(&mut entries, entry)
+    }
+    mut balances: Map[string, money[USD]] := {}
+    mut counts: Map[string, int] := {}
+    mut quarters: Map[int, Balance] := {}
+    for entry in &entries {
+        balances.insert(entry.debit, balances.get(entry.debit).unwrap_or(zero) + entry.amount)
+        balances.insert(entry.credit, balances.get(entry.credit).unwrap_or(zero) - entry.amount)
+        counts.insert(entry.debit, counts.get(entry.debit).unwrap_or(0) + 1)
+        quarter := entry.day / 92
+        before := quarters.get(quarter).unwrap_or(Balance(debit: zero, credit: zero))
+        if entry.amount > money(4500d, "USD") {
+            quarters.insert(quarter, Balance(debit: before.debit + entry.amount, credit: before.credit))
+        } else {
+            quarters.insert(quarter, Balance(debit: before.debit, credit: before.credit + entry.amount))
+        }
+    }
+    mut total := zero
+    mut highest := zero
+    mut busiest := 0
+    for name, balance in &balances {
+        total = total + balance
+        if balance > highest {
+            highest = balance
+        }
+        busiest = max(busiest, counts.get(name).unwrap_or(0))
+    }
+    mut large := zero
+    mut small := zero
+    for quarter, balance in &quarters {
+        large = large + balance.debit
+        small = small + balance.credit
+    }
+    echo("{balances.len()} {total} {highest} {busiest} {large} {small}")
+}

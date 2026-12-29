@@ -7,6 +7,7 @@ pub(super) fn useful(ins: &Ins) -> bool {
     !matches!(
         ins,
         Leave
+            | LeaveFor(_)
             | Ops(_)
             | Read(_)
             | ReadPlain(..)
@@ -20,9 +21,11 @@ pub(super) fn useful(ins: &Ins) -> bool {
             | Take(..)
             | Put(..)
             | Drop
+            | Owned
             | Bind(_)
             | Clear(_)
             | Jump(_)
+            | BackTop(_)
     )
 }
 
@@ -53,6 +56,7 @@ pub(super) fn plain(ins: &Ins) -> bool {
             | Take(..)
             | Put(..)
             | Drop
+            | Owned
             | Bind(_)
             | Assign(_)
             | AssignPlain(..)
@@ -68,18 +72,31 @@ pub(super) fn plain(ins: &Ins) -> bool {
             | Over(_)
             | Turn(..)
             | TurnOther(..)
+            | TurnLent(..)
             | NextTurn(_)
             | Step(..)
             | EndLoop
             | ReturnTop(_)
             | Room(_)
             | Lendable(_)
+            | CallFramed(_)
+            | Back(..)
+            | BackTop(_)
+            | Part(..)
+            | PartAt(..)
+            | PartWhole(..)
+            | SetPart(..)
+            | SetPartAt(..)
+            | IfNotVariant(..)
+            | IfNotVariantWhole(..)
+            | Make(_)
+            | Try
     )
 }
 
 /// How many operands an op uses, and how many it leaves: for the ops that a
 /// region runs as they are.
-pub(super) fn effect(op: &Op) -> Option<(usize, usize)> {
+pub(in crate::interpreter) fn effect(op: &Op) -> Option<(usize, usize)> {
     let indexes = |path: &[PathOp]| {
         path.iter()
             .filter(|step| matches!(step, PathOp::Index))
@@ -143,6 +160,10 @@ pub(super) fn target(ins: &mut Ins) -> Option<&mut u32> {
         | IfLe(_, _, to)
         | IfEq(_, _, to)
         | IfNe(_, _, to)
+        | IfDec(_, _, _, to)
+        | IfNotVariant(_, _, to)
+        | IfNotVariantWhole(_, _, to)
+        | IfMoney(_, _, _, to)
         | IfLtInt(_, _, to)
         | IfLeInt(_, _, to)
         | IfGtInt(_, _, to)
@@ -176,12 +197,37 @@ pub(super) fn each_reg(ins: &mut Ins, see: &mut dyn FnMut(&mut Reg)) {
         | Le(a, b, c)
         | Eq(a, b, c)
         | Ne(a, b, c)
-        | Float(_, a, b, c) => {
+        | Float(_, a, b, c)
+        | DecAdd(a, b, c)
+        | DecSub(a, b, c)
+        | DecMul(a, b, c)
+        | DecTest(_, a, b, c)
+        | MoneyAdd(a, b, c)
+        | MoneySub(a, b, c)
+        | MoneyTimes(a, b, c)
+        | MoneyTest(_, a, b, c)
+        | MoneyMul(_, a, b, c)
+        | Calc(_, a, b, c) => {
             see(a);
             see(b);
             see(c);
         }
-        Mov(a, b)
+        // The last one is a register of only one of them.
+        CalcRound(what, _, a, b, c, d) => {
+            see(a);
+            see(b);
+            see(c);
+            if *what == super::super::CalcRound::Prorate {
+                see(d);
+            }
+        }
+        IfDec(_, a, b, _)
+        | IfMoney(_, a, b, _)
+        | MoneyOf(_, a, b, _)
+        | DecRound(_, a, b, _)
+        | Amount(a, b)
+        | DecOfInt(a, b)
+        | Mov(a, b)
         | AddInt(a, b, _)
         | MulInt(a, b, _)
         | DivInt(a, b, _)
@@ -218,6 +264,7 @@ pub(super) fn each_reg(ins: &mut Ins, see: &mut dyn FnMut(&mut Reg)) {
         | CallLeaf(a, _)
         | Call(a, _)
         | Return(a, _)
+        | Currency(a, _)
         | ReturnOn(a, _)
         | ReturnOut(_, a, _) => see(a),
         // No leaf has one of the others.
@@ -256,6 +303,21 @@ pub(super) fn result_of(ins: &mut Ins) -> Option<&mut Reg> {
         | TestInt(_, to, _, _)
         | Float(_, to, _, _)
         | NegFloat(to, _)
+        | DecAdd(to, _, _)
+        | DecSub(to, _, _)
+        | DecMul(to, _, _)
+        | DecTest(_, to, _, _)
+        | MoneyAdd(to, _, _)
+        | MoneySub(to, _, _)
+        | MoneyTimes(to, _, _)
+        | MoneyTest(_, to, _, _)
+        | MoneyMul(_, to, _, _)
+        | MoneyOf(_, to, _, _)
+        | Amount(to, _)
+        | DecOfInt(to, _)
+        | DecRound(_, to, _, _)
+        | Calc(_, to, _, _)
+        | CalcRound(_, _, to, _, _, _)
         | Get(_, to, _)
         | Take(_, to)
         | ReadPlain(_, to, _)
@@ -264,6 +326,9 @@ pub(super) fn result_of(ins: &mut Ins) -> Option<&mut Reg> {
         | InsertItem(to, _, _)
         | GetOrText(_, to, _, _, _)
         | Len(to, _)
+        | Part(_, to, _, _)
+        | PartAt(_, to, _, _, _)
+        | PartWhole(_, to, _, _)
         | Element(_, to, _, _) => Some(to),
         _ => None,
     }

@@ -19,20 +19,36 @@ use crate::decimal::{rounded_quotient, Dec, DecError, Rounding, U256};
 
 /// A currency of the table: its ISO 4217 code and its number of minor-unit
 /// places (`2` for cents).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Currency {
     pub code: &'static str,
     pub places: u32,
+    /// Its place in the table (v0.93).
+    at: u8,
 }
 
 const fn cur(code: &'static str, places: u32) -> Currency {
-    Currency { code, places }
+    Currency {
+        code,
+        places,
+        at: 0,
+    }
+}
+
+/// `table` with the place of each currency in it.
+const fn numbered<const N: usize>(mut table: [Currency; N]) -> [Currency; N] {
+    let mut at = 0;
+    while at < N {
+        table[at].at = at as u8;
+        at += 1;
+    }
+    table
 }
 
 /// The currencies `money` knows, sorted by code. A fixed table written from
 /// ISO 4217, not live ISO data: a currency that is missing or that changes
 /// needs a new release. `docs/grammar.md` lists the same table.
-pub const CURRENCIES: &[Currency] = &[
+pub const CURRENCIES: &[Currency] = &numbered([
     cur("AED", 2),
     cur("AUD", 2),
     cur("BHD", 3),
@@ -66,13 +82,13 @@ pub const CURRENCIES: &[Currency] = &[
     cur("TRY", 2),
     cur("USD", 2),
     cur("ZAR", 2),
-];
+]);
 
 /// Most parts `split` makes, so one call cannot exhaust memory.
 pub const MAX_PARTS: i64 = 1_000_000;
 
-/// The currency with this exact code.
-pub fn find_currency(code: &str) -> Option<&'static Currency> {
+/// The place in [`CURRENCIES`] of the currency with this exact code.
+pub(crate) fn currency_at(code: &str) -> Option<u8> {
     // Three letters are one number, in the same order (v0.89).
     let number = |code: &str| match *code.as_bytes() {
         [a, b, c] => u32::from_be_bytes([0, a, b, c]),
@@ -85,7 +101,12 @@ pub fn find_currency(code: &str) -> Option<&'static Currency> {
     CURRENCIES
         .binary_search_by_key(&wanted, |c| number(c.code))
         .ok()
-        .map(|i| &CURRENCIES[i])
+        .map(|i| i as u8)
+}
+
+/// The currency with this exact code.
+pub fn find_currency(code: &str) -> Option<&'static Currency> {
+    currency_at(code).map(|at| &CURRENCIES[at as usize])
 }
 
 /// Why an operation has no `money` result.
@@ -282,6 +303,21 @@ impl Money {
 
     pub fn places(self) -> u32 {
         self.currency.places
+    }
+
+    /// The minor units, and the place of the currency in [`CURRENCIES`]
+    /// (v0.93).
+    #[inline(always)]
+    pub(crate) fn parts(self) -> (i128, u8) {
+        (self.units, self.currency.at)
+    }
+
+    /// [`Money::parts`] back in one. A place that the table does not have is
+    /// the first.
+    #[inline(always)]
+    pub(crate) fn from_parts(units: i128, at: u8) -> Money {
+        let currency = CURRENCIES.get(at as usize).unwrap_or(&CURRENCIES[0]);
+        Money { units, currency }
     }
 
     /// The amount with exactly the currency's places: `19.99`, `5.00`, `500`.

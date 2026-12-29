@@ -369,9 +369,12 @@ impl Checker {
         }
 
         let Some(sig) = self.functions.get(name).cloned() else {
-            self.undefined(name, *name_span);
+            self.undefined_function(name, *name_span);
             for arg in args {
+                // Whether it may be lent is for the function to say.
+                self.allow_borrow = true;
                 let _ = self.check_loose(arg);
+                self.allow_borrow = false;
             }
             return Type::Error;
         };

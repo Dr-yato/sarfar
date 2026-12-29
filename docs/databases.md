@@ -43,6 +43,8 @@ Result.Err(error: "there is no product 7")
 2 desks left
 ```
 
+[service.md](service.md) goes through a whole service, `examples/billing`, from an empty database to calls over HTTP and from an AI agent.
+
 ## The grant
 
 Without a grant a program that uses a database does not start:
@@ -120,6 +122,17 @@ return db_query("shop", "select ...")          // in a function that returns Res
 ```
 
 **The SQL is one literal.** Not a variable, not a sum of texts, and not a text with `{...}` in it: that is `SFR-E0124`, before the program runs. So no value a program gets from anywhere can become a part of a statement, and a reviewer reads every statement a program can send (`sarfar check --strict` lists them). A choice between two statements is an `if` with both written out. A `{` that belongs to the SQL is written `\{`, as in every text.
+
+A statement that is longer than a line goes over several, between `"""` (v0.92). The indentation is not part of it, and `sarfar db check` shows a mistake at its line:
+
+```sfr
+overdue: [Unpaid] := db_query("books", """
+    select b.number, c.name as customer, b.due, b.open_amount, b.open_currency
+    from balances as b join customers as c on c.id = b.customer_id
+    where b.due < $1 and b.open_amount > 0
+    order by b.due, b.number
+    """, on)?
+```
 
 **The values follow it**, one for each of `$1`, `$2`, and so on, and are sent beside the statement. The checker compares their number. `where id = any($1)` and other lists have no parameter of their own yet: send `to_json(ids)` and write `where id in (select value::bigint from json_array_elements_text($1::json))`.
 
@@ -285,7 +298,8 @@ A transaction cannot be left open or forgotten, since only the prelude can begin
 
 - **A statement alone is a transaction of its own.** It is committed when its rows were read into the program's type, invariants included. So an `update ... returning` whose rows do not fit keeps nothing.
 - **Every transaction is `SERIALIZABLE`.** Transactions that run at the same time have the result they would have had one after the other, so the check `if product.stock < quantity` holds when the update runs. The price is that the database refuses one of two that got in each other's way, with `SQLSTATE 40001`, at any statement or at the commit. This protects against other serializable transactions: a program that writes with a weaker level next to it is not held to it. On a standby, which has no serializable transactions, it is `REPEATABLE READ`; a standby older than PostgreSQL 14 does not say that it is one, and refuses every transaction.
-- **Nothing is tried again by itself**, also not after `40001`. Only the caller knows whether what the function did besides (a file, an output) may happen twice. A caller that knows it may calls the function again.
+- **Nothing is tried again by itself**, also not after `40001`. Only the caller knows whether what the function did besides (a file, an output) may happen twice. A caller that knows it may says so with `db_retry` (v0.92): `db_retry(20, fn() { db_transaction("shop", fn() { ... }) })` calls the function again after `SQLSTATE 40001` and `40P01`, up to 20 times in all, and gives any other `Err` back at once. There is no pause between two tries: a transaction that waits for a row another one holds waits at the server. An entry that many clients call at once needs it (`examples/billing`, whose invoice numbers have no gaps). A yes of `require_approval` that was used in a try that was refused is used up, and the next try asks again.
+- **An `Err` that nobody looks at does not compile** (`SFR-E0139`, v0.92): `db_execute(...)` as a statement needs its `?`.
 - **After a statement failed, the transaction can only be rolled back**, as in PostgreSQL. A function that goes on and returns `Ok` gets an `Err` from `db_transaction` that says so. Pass a failure on with `?`.
 - **No transaction inside another** (`SFR-E0127`), also of another database. Functions that change something take part in the transaction of whoever calls them. A statement on another database than the open transaction's is a transaction of its own, and is not taken back with it.
 - **A rollback takes back what the database did.** It does not take back an output, a file, or a change to a variable outside of the function.
@@ -308,7 +322,7 @@ With `--audit` every statement has a record, and so has every begin, also one th
 
 ## Tests, calls, servers, and agents
 
-- **`sarfar test`** runs a file that declares a database also without a grant. The tests of rules that take their data as arguments run, and one that reaches the database fails with `SFR-E0126`. So write the rule as a function of its own, `order_total` in the example, and test that. With a grant, of a database made for tests, each test has a session of its own, and what it commits stays. There is no fake database.
+- **`sarfar test`** runs a file that declares a database also without a grant. The tests of rules that take their data as arguments run, and one that reaches the database fails with `SFR-E0126`. So write the rule as a function of its own, `order_total` in the example, and test that. With a grant the test does what it says, on the database that is there, and since v0.92 **all of it is rolled back when the test ends**: see below. There is no fake database.
 
 ```console
 $ sarfar test examples/warehouse.sfr
@@ -317,6 +331,26 @@ test ten of a product cost five percent less ... ok
 
 test result: ok. 1 passed; 0 failed; 0 filtered out
 ```
+
+**What a test does is rolled back (v0.92).** A test calls the functions of the program, inserts, commits as far as it can tell, and reads what it wrote. When it ends, well or not, nothing of it is in the database, so tests can run again, in any order, on tables that already have rows, and none has to clean up:
+
+```sfr
+test "a refused invoice takes no number" {
+    first := invoiced()                              // a customer, two products, an invoice
+    refused := create_invoice("order-0002", first.head.customer_id, date(2026, 1, 11), [Order(sku: "DESC", quantity: 1)])
+    assert_eq(refused, Result.Err(error: "there is no product DESC"))
+    next := create_invoice("order-0003", first.head.customer_id, date(2026, 1, 11), [Order(sku: "BOOK", quantity: 1)]).expect("an invoice")
+    assert_eq(next.head.number, "INV-2026-00002")
+}
+```
+
+Each test has a session of its own, and in it one transaction, which begins at the first use of the database and ends with `ROLLBACK`. The transactions of the program are savepoints inside it. So:
+
+- A `db_transaction` that returns `Err`, and a statement that fails, are taken back as in a run, and what comes after them in the test goes on.
+- Where a run would commit, the constraints that wait for a commit (`deferrable initially deferred`) are asked, and one that does not hold is the `Err` of the commit, as in a run.
+- **Nothing is ever committed by `sarfar test`**, with any flag. To put rows into a database, run a program.
+
+What is different from a run: the whole test is one transaction, so `now()` stands still, it sees nothing that others commit meanwhile, and a conflict (`40001`) stays one however often it is tried again. What PostgreSQL does not roll back stays: the numbers a test takes from a sequence or an `identity` column are gone, so do not compare an `id` with a number. And the rows and keys that a test writes are locked until it ends, so use a database that nobody else is working with.
 
 - **`sarfar call` and `sarfar serve`** take the grants as `run` does. A client of a server can call its entries, and grants nothing.
 - **`sarfar mcp`** grants no database: `sarfar_run` and `sarfar_call` refuse a program that declares one, `SFR-E0076`, and the fix names the command for a person to run. An address in a tool call would let an agent choose what this machine connects to. `sarfar_check` checks such a program, and `sarfar_test` tests it as above.
@@ -363,11 +397,13 @@ This is the text a model writing SARFAR is given, in the style of the language c
 - The database's name and the SQL are string literals. No variable, no `+`, no `{...}` in them. Values are `$1`, `$2`, ... in the SQL and follow it as arguments, in order. To choose between two statements write both, in an `if`.
 - Fields and columns match one to one by name; use `as` to rename. Cast what is no int, decimal, string, date, bool, or float: `id::text`, `made_at::date`. A `money` field `p` reads `p_amount` and `p_currency`; send one as `amount(m), currency(m)`.
 - An error of the server begins with its code: `starts_with(error, "SQLSTATE 23505")` is a duplicate key, `40001` a conflict with another transaction, where the caller may call again. Pass errors on with `?`; after one, the transaction only rolls back.
+- A statement longer than a line goes between `"""`, beginning on the next line. Not `+`.
+- Many clients at once: `db_retry(20, fn() { db_transaction("shop", fn() { ... }) })`. An `Err` that nothing looks at does not compile: write `?`.
 - No transaction inside another. Only select, insert, update, delete, merge, values, table, and with: no `begin`, no `create table`.
-- Keep rules in functions that take their data as arguments, and test those: `sarfar test` needs no database for them.
+- Keep rules in functions that take their data as arguments, and test those: `sarfar test` needs no database for them. Test what sends statements too, `sarfar test FILE --allow-db-write 'shop=...'`: each test is rolled back, so write rows and commit freely, and compare no `id` from a sequence.
 - Before the first run, and after every change of a statement or a table: `sarfar db check FILE --allow-db-read 'shop=...' --output json`. It runs nothing and lists every statement that does not fit the database, with a fix, and for each query the struct that takes its rows (`statements[].row`).
 ```
 
 ## What is left out
 
-TLS, and MD5 or plain-text passwords. Every database but PostgreSQL. Migrations and any other change of tables. Arrays as parameters and as columns, and `timestamp`, `uuid`, and `json` as types of their own. Savepoints. Reading a result row by row instead of whole. A pool of connections. A cancel request to a server that does not keep its own timeout. A fake database for tests, and a test that is rolled back at its end. A grant for `sarfar mcp`. A SQL text over several lines, since no text of the language has several.
+TLS, and MD5 or plain-text passwords. Every database but PostgreSQL. Migrations and any other change of tables. Arrays as parameters and as columns, and `timestamp`, `uuid`, and `json` as types of their own. Savepoints. Reading a result row by row instead of whole. A pool of connections. A cancel request to a server that does not keep its own timeout. A fake database for tests. A grant for `sarfar mcp`.

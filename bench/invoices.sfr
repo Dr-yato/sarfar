@@ -1,0 +1,85 @@
+// Benchmark: an invoice run. Bills n orders: each becomes an `Invoice`, a
+// struct with an array of `Line` structs, whose totals are computed by
+// functions that are lent the invoice: line totals, a discount by quantity,
+// VAT by rate, and the sum. Then goes over all invoices for the open amounts.
+//
+//     sarfar run bench/invoices.sfr -- 12000
+
+struct Line {
+    item: string,
+    price: money[EUR],
+    quantity: int,
+    vat: decimal
+}
+
+struct Invoice {
+    number: int,
+    customer: int,
+    lines: [Line],
+    paid: bool
+}
+
+struct Totals {
+    net: money[EUR],
+    vat: money[EUR],
+    gross: money[EUR]
+}
+
+line_net(line: &Line) -> money[EUR] {
+    full := line.price * line.quantity
+    if line.quantity >= 10 {
+        return full - mul(full, 0.05d, Rounding.HalfUp)
+    }
+    return full
+}
+
+totals_of(invoice: &Invoice) -> Totals {
+    mut net := money(0d, "EUR")
+    mut vat := money(0d, "EUR")
+    for line in &invoice.lines {
+        amount := line_net(line)
+        net = net + amount
+        vat = vat + mul(amount, line.vat, Rounding.HalfEven)
+    }
+    return Totals(net: net, vat: vat, gross: net + vat)
+}
+
+main {
+    argv := args()
+    mut n := 12000
+    if len(argv) > 0 {
+        n = parse_int(argv[0])?
+    }
+    rates := [0.19d, 0.07d, 0d]
+    mut invoices: [Invoice] := []
+    mut seed := 5
+    for number in 0..n {
+        mut lines: [Line] := []
+        for position in 0..number % 5 + 2 {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            price := money(to_decimal(seed % 50000) * 0.01d, "EUR")
+            push(&mut lines, Line(item: "article {seed % 400}", price: price, quantity: seed / 50000 % 12 + 1, vat: rates[seed / 7 % 3]))
+        }
+        push(&mut invoices, Invoice(number: number, customer: seed % 300, lines: lines, paid: seed % 4 == 0))
+    }
+    mut net := money(0d, "EUR")
+    mut vat := money(0d, "EUR")
+    mut open := money(0d, "EUR")
+    mut largest := money(0d, "EUR")
+    mut reminders := 0
+    for invoice in &invoices {
+        totals := totals_of(invoice)
+        net = net + totals.net
+        vat = vat + totals.vat
+        if !invoice.paid {
+            open = open + totals.gross
+            if totals.gross > money(2500d, "EUR") {
+                reminders = reminders + 1
+            }
+        }
+        if totals.gross > largest {
+            largest = totals.gross
+        }
+    }
+    echo("{len(invoices)} {net} {vat} {open} {largest} {reminders}")
+}

@@ -138,7 +138,7 @@ impl Rounding {
 
     /// [`Rounding::away`] with the remainder already compared with half
     /// the divisor.
-    fn away_by(self, negative: bool, half: Ordering, odd: bool) -> bool {
+    pub(crate) fn away_by(self, negative: bool, half: Ordering, odd: bool) -> bool {
         match self {
             Rounding::Up => true,
             Rounding::Down => false,
