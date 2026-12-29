@@ -482,6 +482,40 @@ main {
     prints(src, "fn0fn3fn6fn9fn12fn15fn18fn21fn24fn27fn30fn33fn36fn39fn42fn45fn48fn51fn54fn57fn60fn63fn66fn69fn72fn75fn78fn81fn84fn87 30 Rule.Flat(amount: EUR 2.00)\n", (3841, 4232));
 }
 
+/// The arms after it look at the value from before.
+#[test]
+fn a_guard_that_changes_what_is_matched() {
+    let src = r#"enum Rule {
+    Flat(amount: int),
+    Named(code: string),
+    Free
+}
+free(r: &mut Rule) -> bool {
+    r = Rule.Free
+    return false
+}
+main {
+    mut n := 0
+    mut k := 0
+    mut s := ""
+    for i in 0..100 {
+        mut r := if i % 2 == 0 { Rule.Flat(amount: i) } else { Rule.Named(code: "a{i}") }
+        match r {
+            Flat(amount) if free(&mut r) { n = n + 1 }
+            Named(code) if (if i > 3 {
+                r = Rule.Flat(amount: 5)
+                false } else { true }) { s = s + "x" }
+            Flat(amount) { n = n + amount }
+            Named(code) { s = s + code }
+            Free { k = k + 1 }
+        }
+    }
+    echo("{n} {k} {s}")
+}
+"#;
+    prints(src, "2450 0 xxa5a7a9a11a13a15a17a19a21a23a25a27a29a31a33a35a37a39a41a43a45a47a49a51a53a55a57a59a61a63a65a67a69a71a73a75a77a79a81a83a85a87a89a91a93a95a97a99\n", (6096, 6740));
+}
+
 #[test]
 fn calls_that_return_early_with_a_question_mark() {
     let src = r#"struct Row {
@@ -739,6 +773,27 @@ main {
 "#;
     prints(src, "xxx 864\n", (2421, 2421));
     under_memory_limits(src, 3369, &[(1179, 6), (2021, 11), (2695, 14), (3267, 14)]);
+}
+
+/// What they read of it costs steps, though nothing is copied.
+#[test]
+fn built_ins_that_read_a_loan() {
+    let src = r#"all_of(words: &[string], n: int) -> int {
+    return len(join(words, ",")) + n
+}
+main {
+    words := ["a", "bc", repeated("x", 3000)]
+    mut n := 0
+    for i in 0..50 {
+        if contains(&words, "bc") && !contains(&words, "{i}") {
+            n = n + len(join(&words, "-")) + all_of(&words, i) + len(&words)
+        }
+    }
+    echo(n)
+}
+"#;
+    prints(src, "301875\n", (2522, 5074));
+    at_each_step(src, 500..=640, 0x34f1cf3b53e2d548);
 }
 
 #[test]
