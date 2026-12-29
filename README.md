@@ -4,7 +4,7 @@
 
 **SARFAR is a programming language for business software that AI agents write and people have to trust: SaaS back ends, ERP and finance, automation, and agent tools. A wrong program stops, with an error an agent can fix, instead of quietly returning a wrong answer.**
 
-> **Status: v0.88 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend. A worker process bounds a program's memory and time, and under `--strict` on 64-bit Linux the kernel keeps it to the files and databases it was granted; on macOS and Windows only the interpreter's capability checks do. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
+> **Status: v0.89 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend. A worker process bounds a program's memory and time, and under `--strict` on 64-bit Linux the kernel keeps it to the files and databases it was granted; on macOS and Windows only the interpreter's capability checks do. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
 
 `.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2825 tests passing
 
