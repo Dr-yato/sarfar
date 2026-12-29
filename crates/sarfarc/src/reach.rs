@@ -17,7 +17,7 @@
 //! is known, counts as reaching all that the program does anywhere.
 //!
 //! **And it is held to it.** A call of an entry gets the grants of the run
-//! cut down to what was found ([`Reach::narrow`]): a mistake here is a
+//! cut down to what was found (`Reach::narrow`): a mistake here is a
 //! refused call and not a broken word. For a database that is part of the
 //! proof: what a `select` changes, through a function or a view of the
 //! database, no reader of the program can see, so an entry of which it is
@@ -881,7 +881,7 @@ fn only_reads(sql: &str) -> bool {
         let before = lower[..at].trim_end();
         let name = before
             .rfind(|c| !word(c))
-            .map_or(before, |i| &before[i..].trim_start_matches(|c| !word(c)));
+            .map_or(before, |i| before[i..].trim_start_matches(|c| !word(c)));
         let head = &before[..before.len() - name.len()];
         match name {
             // After an operator, a comma, or another bracket. After a quote

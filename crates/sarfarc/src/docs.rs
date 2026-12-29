@@ -96,7 +96,7 @@ fn unseen(c: char) -> bool {
             && !matches!(code, 0x0300..=0x1CFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20F0 | 0x302A..=0x302F | 0x3099 | 0x309A | 0xA66F..=0xABFF | 0xFE20..=0xFE2F))
 }
 
-/// `text` with every [`unseen`] character but the line break as its number,
+/// `text` with every `unseen` character but the line break as its number,
 /// `\u{200b}`, and a tab as a space. Also for what else of a program is
 /// shown to somebody who did not open it: a rule, the name of a file.
 pub fn visible(text: &str) -> String {
@@ -464,7 +464,7 @@ impl Docs {
     }
 }
 
-/// See [`Docs::types`].
+/// See `Docs::types`.
 #[derive(Debug, Clone, Default)]
 pub struct TypeDocs {
     found: HashMap<String, Doc>,
