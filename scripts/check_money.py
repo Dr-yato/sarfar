@@ -583,6 +583,9 @@ class Maker:
         self.jumps = []  # what may be written: "continue", "break"
         self.made = []  # closures from before the loop
         self.between = False  # in a statement inside of an expression
+        # Mostly about variables whose value fits in a register in one turn and
+        # not in the next.
+        self.crossing = self.rng.random() < 0.25
         self.mixed = self.rng.choice([0.005, 0.005, 0.1, 0.4])  # how many amounts are in another currency
         # Mostly about plain amounts that go to places for one currency.
         self.entering = self.rng.random() < 0.15
@@ -731,6 +734,10 @@ class Maker:
         amount whose currency is looked at then."""
         if type == "eur" and self.code == "EUR" and self.chance(0.3):
             value = self.expr("any", self.pick([0, depth]))
+            if ".unwrap_or(" in value.text:
+                # The place says what the map's type does not: euros, and then
+                # the other value has to be in euros too, needed or not.
+                return self.expr(type, depth)
             return Expr(value.text, lambda env: in_euros(value.get(env)))
         return self.expr(type, depth)
 
@@ -1096,6 +1103,8 @@ class Maker:
             kinds.append("jump")
         if self.made and self.chance(0.15):
             return self.do_made(room)
+        if self.crossing and self.chance(0.45):
+            return self.do_cross(room) or self.do_let(room)
         if self.entering and self.chance(0.75):
             kinds = ["swap"] * 6 + ["enter"] * 3 + ["currency"] * 5 + (["if", "loop"] if room > 0 else [])
         return getattr(self, "do_" + self.pick(kinds))(room) or self.do_let(room)
@@ -1140,6 +1149,48 @@ class Maker:
             env[name] = checked.get(env)
 
         return [f"{name}: money[EUR] := {value.text}"], act
+
+    def do_cross(self, room):
+        """A variable gets a number that does not fit in a register, or one that
+        does again; or it is read at the end of a block, or lent."""
+        type = self.pick(["dec", "dec", "eur", "any"])
+        places = self.found(type, change=True)
+        if not places:
+            return None
+        place, way = self.pick(places), self.rng.randrange(6)
+        if way < 2:
+            value = self.edge(type) if self.chance(0.6) else self.expr(type, 0)
+            if self.chance(0.5):
+                test = self.expr("bool", 1)
+                return [f"if {test.text} {{", f"{place.text} = {value.text}", "}"], lambda env: place.put(env, value.get(env)) if test.get(env) else None
+            return [f"{place.text} = {value.text}"], lambda env: place.put(env, value.get(env))
+        if way == 2 and type == "dec":
+            return [f"larger(&mut {place.text})"], lambda env: place.put(env, near(dec_add(place.get(env), Dec((125, 2)))))
+        test, other, name = self.expr("bool", 1), self.pick(self.found(type)), self.fresh("v")
+        a, b = (place, other) if self.chance(0.5) else (other, place)
+        if way == 3:
+            inner = self.expr(type, 1)
+            value = Expr(f"if {test.text} {{\n{name} := {inner.text}\nmin({name}, {a.text})\n}} else {{ {b.text} }}", lambda env: (
+                (lambda one, two: two if compare(two, one) < 0 else one)(inner.get(env), a.get(env)) if test.get(env) else b.get(env)))
+            name = self.fresh("v")
+        else:
+            value = Expr(f"if {test.text} {{ {a.text} }} else {{ {b.text} }}", lambda env: a.get(env) if test.get(env) else b.get(env))
+        self.declare(name, type, False)
+
+        def act(env):
+            env[name] = value.get(env)
+
+        return [f"{name}: {TYPES[type]} := {value.text}"], act
+
+    def edge(self, type):
+        """Beside the largest number of a register, or with places that make the
+        next sum too long for one."""
+        near_ = self.rng.randint(-2, 2)
+        if type == "dec":
+            value = self.pick([Dec((self.rng.randint(-9, 9), 18)), Dec((self.pick([1, -1]) * (1 << 58) + near_, self.pick([0, 2, 9, 18])))])
+        else:
+            value = Amount((self.pick([1, -1]) * (1 << 57) + near_, "EUR" if type == "eur" else self.code))
+        return constant(literal(value), value)
 
     def do_made(self, room):
         """A closure that was made before the loop is called, mostly for its turn."""
