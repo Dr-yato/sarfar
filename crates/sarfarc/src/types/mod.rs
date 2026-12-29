@@ -595,6 +595,30 @@ struct Checker {
     entries: Vec<crate::entry::EntrySig>,
 }
 
+/// How many letters lie between two names, when they are few enough for
+/// one to be a slip of the other (v0.92).
+fn near(name: &str, known: &str) -> Option<usize> {
+    let most = match name.len() {
+        0..=2 => return None,
+        3..=5 => 1,
+        _ => 2,
+    };
+    if name.len().abs_diff(known.len()) > most || name.len() > 64 {
+        return None;
+    }
+    let known: Vec<char> = known.chars().collect();
+    let mut row: Vec<usize> = (0..=known.len()).collect();
+    for (at, ch) in name.chars().enumerate() {
+        let mut before = std::mem::replace(&mut row[0], at + 1);
+        for (to, other) in known.iter().enumerate() {
+            let changed = before + usize::from(ch != *other);
+            before = row[to + 1];
+            row[to + 1] = changed.min(before + 1).min(row[to] + 1);
+        }
+    }
+    row.last().copied().filter(|apart| *apart <= most)
+}
+
 impl Checker {
     fn register(&mut self, program: &Program) {
         self.register_user_types(program);
@@ -771,6 +795,8 @@ impl Checker {
                 format!("This file has `@entry` functions and no `main`: call one with {how}, or add {entry}")
             } else if test_file {
                 format!("This file has `test` blocks and no `main`: run its tests with {how_to_test}, or add {entry}")
+            } else if declares_items(program) {
+                format!("Add {entry}\nor, if other files import this one, check it with them, `sarfar check` in its package, or mark what it gives them `pub`.")
             } else {
                 format!("Add {entry}")
             };
@@ -2005,6 +2031,53 @@ impl Checker {
             }
         }
         None
+    }
+
+    /// A call of a function that nobody declares (v0.92): what to call in
+    /// its place, where that is known.
+    fn undefined_function(&mut self, name: &str, span: Span) {
+        if contracts::hidden_name(name).is_some() {
+            return self.undefined(name, span);
+        }
+        // The names are not compared for an error that is not told.
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+            return;
+        }
+        let fix = match name {
+            "println" | "printf" | "puts" => "Write `echo(value)`, which ends the line, or `print(text)`, which does not.".to_string(),
+            "format" | "sprintf" | "fmt" => "Write the values into the text, `\"{name}: {amount}\"`; `pad_start`, `to_fixed`, and `group_digits` give them a form.".to_string(),
+            "str" | "String" | "repr" => "Write `to_string(value)`, or the value into a text, `\"{value}\"`.".to_string(),
+            "append" | "add" | "push_back" => "Write `push(&mut items, value)`, or `items.push(value)`.".to_string(),
+            "find_by" | "find_first" | "first" | "find_index" | "index_of" => "Write `position(&items, fn(item) { ... })`, the place of the first item for which the closure is true, as an `Option[int]`; in a text, `find(text, part)`.".to_string(),
+            "today" | "now" | "current_date" | "time" => "A program has no clock, so that a run can be repeated: take the day as a parameter, `on: date`, or ask a database for it, `select current_date`.".to_string(),
+            "sleep" | "random" | "rand" | "uuid" => format!("A program has no `{name}`, so that a run can be repeated: take the value as a parameter."),
+            _ => {
+                let theirs = self.functions.keys().cloned();
+                let near = theirs
+                    .chain(Builtin::all().map(|which| which.name().to_string()))
+                    // Not a method, nor what has no name in a program.
+                    .filter(|known| known.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                    .filter_map(|known| {
+                        // Of two that are as near, the program's own.
+                        let own = self.functions.contains_key(&known)
+                            && !self.prelude_fns.contains(&known);
+                        Some(((near(name, &known)?, !own), known))
+                    })
+                    .min();
+                match near {
+                    Some((_, near)) => format!("Did you mean `{near}`? If not, declare a function `{name}`, or import the file that does."),
+                    None => format!("Declare a function `{name}`, or import the file that does. docs/grammar.md lists the built-in functions."),
+                }
+            }
+        };
+        self.emit(
+            ErrorId::UndefinedName,
+            span,
+            format!("undefined name `{name}`: no function of that name is declared or built in"),
+            Some(fix),
+            None,
+            None,
+        );
     }
 
     fn undefined(&mut self, name: &str, span: Span) {

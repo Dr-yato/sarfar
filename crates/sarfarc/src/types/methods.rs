@@ -792,9 +792,14 @@ impl Checker {
             ErrorId::NoSuchField,
             span,
             format!("type `{type_name}` has no method or associated function `{field}`"),
-            Some(format!(
-                "Declare it in `impl {type_name} {{ ... }}`, or check the spelling."
-            )),
+            Some(match (type_name.split('[').next(), field) {
+                // v0.92: what an `Option` or a `Result` has in its place.
+                (Some("Option"), "unwrap" | "get" | "value" | "unwrap_or_default") => "Say what happens when there is none: `x.ok_or(\"why\")?` passes an error on, `x.unwrap_or(other)` gives another value, `x.expect(\"why\")` stops the program, and `match x { Some(value) { ... } None { ... } }` does either.".to_string(),
+                (Some("Result"), "unwrap" | "get" | "value" | "unwrap_or_default" | "unwrap_err") => "Say what happens after an error: `x?` passes it on, `x.unwrap_or(other)` gives another value, `x.expect(\"why\")` stops the program, and `match x { Ok(value) { ... } Err(error) { ... } }` does either.".to_string(),
+                _ => format!(
+                    "Declare it in `impl {type_name} {{ ... }}`, or check the spelling."
+                ),
+            }),
             None,
             Some(field.to_string()),
         );

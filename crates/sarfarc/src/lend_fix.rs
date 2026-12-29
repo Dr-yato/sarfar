@@ -378,6 +378,7 @@ fn left_out(block: &Block) -> Block {
         }),
         args: vec![Expr::Str {
             parts: Vec::new(),
+            lines: false,
             span: at(2),
         }],
         span: at(3),

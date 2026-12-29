@@ -1284,6 +1284,9 @@ pub enum Expr {
     },
     Str {
         parts: Vec<StrPart>,
+        /// Written between `"""` over several lines (v0.92), which only
+        /// the formatter asks: the text is in `parts` as any other.
+        lines: bool,
         span: Span,
     },
     Name {

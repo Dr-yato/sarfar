@@ -1398,6 +1398,9 @@ fn row_struct(columns: &[Column], facts: &Facts, row: Option<(&Codec, usize)>) -
 /// nothing is claimed.
 fn place(text: &str, literal: Span, sql: &str, position: u32) -> Option<Span> {
     let start = LineIndex::new(text).offset(literal.start)?;
+    if text[start..].starts_with("\"\"\"") {
+        return place_in_lines(text, literal, sql, position);
+    }
     let mut source = text[start..].chars().peekable();
     let mut at = literal.start;
     if source.next()? != '"' {
@@ -1447,6 +1450,34 @@ fn place(text: &str, literal: Span, sql: &str, position: u32) -> Option<Span> {
         return Some(Span::new(at, Pos::new(at.line, at.column + 1)));
     }
     Some(Span::new(starts[first], starts[word_end(&wanted, first)]))
+}
+
+/// [`place`] in a text over several lines (v0.92).
+fn place_in_lines(text: &str, literal: Span, sql: &str, position: u32) -> Option<Span> {
+    let (places, end) = crate::lexer::text_places(text, literal.start)?;
+    let wanted: Vec<char> = sql.chars().collect();
+    if !places.iter().map(|(ch, _)| ch).eq(&wanted) {
+        return None;
+    }
+    let first = (position as usize).checked_sub(1)?;
+    if first > wanted.len() {
+        return None;
+    }
+    let Some((_, start)) = places.get(first) else {
+        return Some(Span::new(end, Pos::new(end.line, end.column + 3)));
+    };
+    let last = word_end(&wanted, first) - 1;
+    // A word ends in its line, but a text in it may go on in the next.
+    let to = places[first..=last]
+        .iter()
+        .rfind(|(ch, at)| at.line == start.line && *ch != '\n')
+        .map_or(*start, |(_, at)| *at);
+    let wide = 1 + u32::from(text_at(text, to) == Some('\\'));
+    Some(Span::new(*start, Pos::new(to.line, to.column + wide)))
+}
+
+fn text_at(text: &str, at: Pos) -> Option<char> {
+    text[LineIndex::new(text).offset(at)?..].chars().next()
 }
 
 /// The end of the word at `first`: a name, whole with its table (`t."Name"`),
@@ -1519,6 +1550,23 @@ mod tests {
             let sql = sql.replace('\\', "");
             assert_eq!(under(&text, &sql, 1).unwrap().1, word);
         }
+        // In a text over several lines, whose indentation is not in the SQL.
+        let text = "x := f(\"\"\"\r\n    select \"ü\", 'ö\\\\'\n\n      from t\n    where prize\n    \"\"\", 1)";
+        let sql = "select \"ü\", 'ö\\'\n\n  from t\nwhere prize";
+        let start = Pos::new(1, 8);
+        let at = |what: &str| {
+            let position = sql[..sql.find(what).unwrap()].chars().count() as u32 + 1;
+            let found = place(text, Span::new(start, start), sql, position).unwrap();
+            assert_eq!(found.start.line, found.end.line);
+            (found.start.line, found.start.column, found.end.column)
+        };
+        assert_eq!(at("select"), (2, 5, 11));
+        assert_eq!(at("'ö"), (2, 17, 22));
+        assert_eq!(at("from"), (4, 7, 11));
+        assert_eq!(at("prize"), (5, 11, 16));
+        let end = sql.chars().count() as u32 + 1;
+        let end = place(text, Span::new(start, start), sql, end).unwrap();
+        assert_eq!((end.start, end.end), (Pos::new(6, 5), Pos::new(6, 8)));
         // Not the literal it is said to be.
         assert_eq!(under(text, "select 1", 1), None);
         assert_eq!(under("\"select 1", "select 1", 1), None);

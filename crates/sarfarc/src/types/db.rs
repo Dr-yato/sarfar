@@ -141,6 +141,27 @@ impl Checker {
             _ => None,
         };
         let Some(text) = text else {
+            // `"select ..." + " from ..."`: for the sake of short lines (v0.92).
+            fn pieces(expr: &Expr) -> bool {
+                match expr {
+                    Expr::Str { parts, .. } => literal_text(parts).is_some(),
+                    Expr::Binary {
+                        op: BinOp::Add,
+                        left,
+                        right,
+                        ..
+                    } => pieces(left) && pieces(right),
+                    _ => false,
+                }
+            }
+            if pieces(&args[1]) {
+                return refuse(
+                    self,
+                    args[1].span(),
+                    format!("the SQL of `{name}` must be one text, and this is several with `+` between them"),
+                    format!("Write it over several lines between `\"\"\"`, beginning on the line after the first: `{name}(\"shop\", \"\"\"`, then the lines of the statement, then `\"\"\", values...)`. The indentation is not part of it."),
+                );
+            }
             return refuse(
                 self,
                 args[1].span(),

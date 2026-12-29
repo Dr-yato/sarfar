@@ -356,8 +356,9 @@ COMMANDS:
         --allow-write[=DIR]              As for run
         --allow-env[=NAME,...]           As for run
         --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host
-                                         As for run; without a grant, only the tests that reach the
-                                         database fail
+                                         As for run; what a test does to a database is rolled back
+                                         when it ends. Without a grant, only the tests that reach
+                                         one fail
         --output human|json              Report format
     db check <file> [options]            Have the database read and describe every statement the
                                          program can send, before it runs: names, the types of its
@@ -2093,7 +2094,12 @@ fn check_whole_package(here: &Here, output: Output) -> Result<Report, Report> {
                 diagnostics.push(diagnostic);
             }
         }
-        capabilities.extend(report.capabilities);
+        // One that several files import is listed once (v0.92).
+        for capability in report.capabilities {
+            if !capabilities.contains(&capability) {
+                capabilities.push(capability);
+            }
+        }
     }
     // After the check (v0.63): the lock is written only when it passed.
     let lock = here.lock(&graph, diagnostics.is_empty(), CHECK_PASSES, false);

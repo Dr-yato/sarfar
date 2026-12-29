@@ -274,6 +274,17 @@ fn session(
                             Commit::Gone => return Some(()),
                         }
                     }
+                    // The transactions of a test, inside one that is open.
+                    "SAVEPOINT" | "RELEASE" => {
+                        say(text.to_lowercase());
+                        state = b'T';
+                        out.extend(message(b'C', b"RELEASE\0"));
+                    }
+                    "ROLLBACK" if text.starts_with("ROLLBACK TO") => {
+                        say(text.to_lowercase());
+                        state = b'T';
+                        out.extend(message(b'C', b"RELEASE\0"));
+                    }
                     "ROLLBACK" => {
                         say("rollback".to_string());
                         state = b'I';

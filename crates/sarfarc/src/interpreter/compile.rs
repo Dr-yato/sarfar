@@ -602,7 +602,7 @@ impl<'a> Compiler<'a> {
             Stmt::Echo { value, .. } => {
                 match value {
                     // The text goes straight out (v0.79).
-                    Expr::Str { parts, span } => self.interpolation(parts, *span, true),
+                    Expr::Str { parts, span, .. } => self.interpolation(parts, *span, true),
                     _ => self.expr(value, Use::Read),
                 }
                 self.code.push(Op::Echo { span: value.span() });
@@ -1232,7 +1232,7 @@ impl<'a> Compiler<'a> {
                 });
             }
             Expr::Bool { value, .. } => self.code.push(Op::Bool(*value)),
-            Expr::Str { parts, span } => self.interpolation(parts, *span, false),
+            Expr::Str { parts, span, .. } => self.interpolation(parts, *span, false),
             Expr::Name { name, span } => {
                 let take = matches!(mode, Use::Move) && self.non_copy(*span);
                 self.code.push(Op::Load {
@@ -1485,7 +1485,7 @@ impl<'a> Compiler<'a> {
                 for arg in args {
                     match arg {
                         // `print("{x}")` writes the text out (v0.79).
-                        Expr::Str { parts, span } if which == Builtin::Print => {
+                        Expr::Str { parts, span, .. } if which == Builtin::Print => {
                             self.interpolation(parts, *span, true)
                         }
                         _ => self.operand(arg, mode, whole),

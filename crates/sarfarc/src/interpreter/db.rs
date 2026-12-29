@@ -12,6 +12,13 @@
 //! nothing: what does not send `COMMIT` is rolled back by the server when the
 //! connection closes.
 //!
+//! **A test keeps nothing (v0.92).** In a `test` block every transaction of
+//! the program is a savepoint inside one that is opened at the first use of
+//! the database and always rolled back ([`Connection::in_test`]). A commit asks
+//! for the deferred constraints as a real one would, and gives the savepoint
+//! back; the test's next statement sees what it wrote, and nobody else ever
+//! does.
+//!
 //! **Nothing is done twice.** A statement or a transaction that failed is an
 //! `Err` for the program. It is never sent again from here.
 
@@ -131,14 +138,37 @@ impl Sessions {
     }
 }
 
+/// The end of a transaction of a test that is kept: the constraints that
+/// wait for a commit are held against it now. The inner savepoint puts them
+/// back to waiting, as they do at the start of the next transaction.
+const KEEP: &str = "SAVEPOINT sarfar_end; SET CONSTRAINTS ALL IMMEDIATE; ROLLBACK TO SAVEPOINT sarfar_end; RELEASE SAVEPOINT sarfar";
+/// The same for a transaction that may only read.
+const KEEP_READ: &str = "RELEASE SAVEPOINT sarfar";
+/// The end of a transaction of a test that is taken back.
+const TAKE_BACK: &str = "ROLLBACK TO SAVEPOINT sarfar; RELEASE SAVEPOINT sarfar";
+
 /// How a transaction begins. `SET LOCAL` ends with it, so a server between
 /// this process and the database (a pooler) sees whole transactions only.
 /// With `extra_float_digits` a `float` comes with every digit it needs to be
 /// the same again: a user, a database, or a PostgreSQL before 12 may have it
-/// at a value that rounds to 15 of them.
-fn begin(database: &Database, connection: &Connection, milliseconds: u128) -> String {
+/// at a value that rounds to 15 of them. In a test it is a savepoint, after
+/// the first time only that.
+fn begin(
+    database: &Database,
+    connection: &mut Connection,
+    milliseconds: u128,
+    in_test: bool,
+) -> String {
+    let settings =
+        format!("SET LOCAL statement_timeout = {milliseconds}; SET LOCAL extra_float_digits = 3");
+    if connection.in_test {
+        return format!("SAVEPOINT sarfar; {settings}");
+    }
+    // Also when the server refuses it: what is then sent to roll it back is
+    // refused too, and the session is closed.
+    connection.in_test = in_test;
     format!(
-        "BEGIN ISOLATION LEVEL {} {}; SET LOCAL statement_timeout = {milliseconds}; SET LOCAL extra_float_digits = 3",
+        "BEGIN ISOLATION LEVEL {} {}; {settings}{}",
         // A standby has no serializable transactions; its snapshot is
         // consistent, and nothing can be written there.
         if connection.standby {
@@ -151,6 +181,7 @@ fn begin(database: &Database, connection: &Connection, milliseconds: u128) -> St
         } else {
             "READ ONLY"
         },
+        if in_test { "; SAVEPOINT sarfar" } else { "" },
     )
 }
 
@@ -163,14 +194,14 @@ impl<'a> Vm<'a> {
         if let Some(database) = options.databases.named(name) {
             return Ok(database);
         }
-        let kind = if writes {
+        let kind = if writes || options.databases.wanted.iter().any(|wanted| wanted == name) {
             AllowKind::DbWrite
         } else {
             AllowKind::DbRead
         };
         let flag = crate::capabilities::database_flag(kind, name);
         let fix = match options.interface {
-            Interface::Cli => format!("Test against a database that is there for tests: `sarfar test {flag}`. Each test that writes to it commits what it writes. A rule that takes its data as arguments is tested without a database."),
+            Interface::Cli => format!("Test against a database that is there for tests: `sarfar test {flag}`. What a test writes is rolled back when it ends. A rule that takes its data as arguments is tested without a database."),
             Interface::Mcp => format!("No tool of `sarfar mcp` gives a program a database. Test the rules that take their data as arguments here, and the rest with `sarfar test {flag}`."),
         };
         Err(self.diag(
@@ -308,7 +339,7 @@ impl<'a> Vm<'a> {
         let time = all.time();
         session.allow(time);
         let ids: Vec<u32> = call.kinds.iter().map(|kind| kind.id()).collect();
-        let begin = own.then(|| begin(database, &session, time.as_millis()));
+        let begin = own.then(|| begin(database, &mut session, time.as_millis(), self.in_test));
         let columns = match session.prepare(begin.as_deref(), &call.sql, &ids) {
             Ok(columns) => columns,
             Err(failure) => return Ok(self.refused(call, session, failure)),
@@ -500,6 +531,26 @@ impl<'a> Vm<'a> {
         let lost = "the connection to the database was lost before the commit";
         let (action, word, message) = match self.db.take(database) {
             None => ("commit_failed", "connection".to_string(), lost.to_string()),
+            Some(mut session) if session.in_test => {
+                session.allow(self.io.options().databases.time());
+                let granted = self.io.options().databases.named(database);
+                let writes = granted.is_some_and(|d| d.writes);
+                match session.simple(if writes { KEEP } else { KEEP_READ }) {
+                    Ok((_, Session::InTransaction)) => {
+                        self.db.put(database, session);
+                        return Ok(Ok(()));
+                    }
+                    Ok(_) => ("commit_failed", "connection".to_string(), lost.to_string()),
+                    Err(failure) => {
+                        if matches!(failure, Failure::Refused { .. }) {
+                            self.db.put(database, session);
+                            self.roll_back(database);
+                        }
+                        let trouble = failed(database, failure);
+                        ("commit_failed", trouble.word, trouble.message)
+                    }
+                }
+            }
             Some(mut session) => {
                 session.allow(self.io.options().databases.time());
                 match session.simple("COMMIT") {
@@ -538,7 +589,12 @@ impl<'a> Vm<'a> {
             return;
         };
         session.allow(self.io.options().databases.time());
-        if matches!(session.simple("ROLLBACK"), Ok((_, Session::Idle))) {
+        let done = if session.in_test {
+            matches!(session.simple(TAKE_BACK), Ok((_, Session::InTransaction)))
+        } else {
+            matches!(session.simple("ROLLBACK"), Ok((_, Session::Idle)))
+        };
+        if done {
             self.db.put(database, session);
         }
     }
@@ -610,7 +666,7 @@ impl<'a> Vm<'a> {
             Err(failure) => return self.not_begun(name, failure, span),
         };
         session.allow(all.time());
-        let begin = begin(database, &session, all.time().as_millis());
+        let begin = begin(database, &mut session, all.time().as_millis(), self.in_test);
         match session.simple(&begin) {
             Ok((_, Session::InTransaction)) => {}
             Ok(_) => {
@@ -645,7 +701,14 @@ impl<'a> Vm<'a> {
         if let Some(open) = self.db.transaction.take() {
             let _ = self.note(open.span, &open.database, "rollback", None);
         }
-        for (_, session) in std::mem::take(&mut self.db.open) {
+        let time = self.io.options().databases.time();
+        for (_, mut session) in std::mem::take(&mut self.db.open) {
+            if session.in_test {
+                // Waited for, so that the next test finds no lock of this
+                // one. Closing the session does the same a little later.
+                session.allow(time);
+                let _ = session.simple("ROLLBACK");
+            }
             session.close();
         }
     }

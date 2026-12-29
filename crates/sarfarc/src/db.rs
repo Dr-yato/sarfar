@@ -57,6 +57,10 @@ pub struct Databases {
     /// database: of every grant of the command, also of one that a program
     /// does not declare and so is not given (`capabilities::grant`).
     variables: Vec<(String, String)>,
+    /// The databases that a program under test declares with `db_write` and
+    /// was not given (v0.92), for the flag that a stopped test names.
+    #[serde(skip)]
+    pub(crate) wanted: Vec<String>,
     /// How a server on a Unix socket is reached inside the sandbox.
     #[cfg(unix)]
     #[serde(skip)]

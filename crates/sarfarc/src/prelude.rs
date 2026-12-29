@@ -3,8 +3,8 @@
 //! `position`, and `sort_by`, since v0.35 combinator methods on
 //! `Option` and `Result`, since v0.61 `hex`, `oct`, and `bin`, since
 //! v0.70 the `Rounding` and `Leftover` enums of money arithmetic, since
-//! v0.73 the `MonthEnd` and `DayCount` enums of date arithmetic, and since
-//! v0.86 `db_transaction`, written
+//! v0.73 the `MonthEnd` and `DayCount` enums of date arithmetic, since
+//! v0.86 `db_transaction`, and since v0.92 `db_retry`, written
 //! in SARFAR (`prelude.sfr`) and declared before every program.
 //!
 //! The prelude is lexed starting at [`PRELUDE_FIRST_LINE`], so none of its
