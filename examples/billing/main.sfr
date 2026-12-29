@@ -19,6 +19,7 @@ struct Customer {
     id: int,
     name: string,
     email: string,
+    /// How long the customer has to pay, from the day of an invoice.
     payment_days: int
 }
 
@@ -47,14 +48,18 @@ struct Account {
 }
 
 struct Payment {
+    /// The number of the invoice it is for, such as `INV-2026-00001`.
     invoice: string,
+    /// The day the money came in.
     received: date,
     amount: money[EUR],
+    /// What the customer wrote on the transfer.
     reference: string
 }
 
-// So many of the line at `position` of an invoice are taken back.
+/// So many of one line of an invoice are taken back.
 struct CreditItem {
+    /// The `position` of the line, which `account` shows.
     position: int,
     quantity: int
     invariant quantity > 0
@@ -94,6 +99,8 @@ struct Flows {
     refunded: money[EUR]
 }
 
+/// Adds a customer and gives their `id`, which the other functions ask for. An
+/// `email` that is there already is an `Err`.
 @entry
 add_customer(name: string, email: string, payment_days: int) -> Result[Customer, string]
     requires name != "" && contains(email, "@")
@@ -105,7 +112,9 @@ add_customer(name: string, email: string, payment_days: int) -> Result[Customer,
         """, name, email, payment_days)
 }
 
-// The answer shows the end of the account number and nothing else does.
+/// Stores the account that refunds to a customer are paid to, in place of the
+/// one before. The answer shows its last four characters, and nothing else of
+/// this service shows more.
 @entry
 set_account(customer_id: int, iban: secret[string]) -> Result[string, string] {
     if store_account(customer_id, iban)? == 0 {
@@ -114,6 +123,8 @@ set_account(customer_id: int, iban: secret[string]) -> Result[string, string] {
     return Result.Ok(value: mask(iban, 4))
 }
 
+/// Adds something to sell. A `sku` that is there already is an `Err`: a price
+/// is never changed here.
 @entry
 add_product(product: Product) -> Result[Product, string]
     requires product.price > nothing()
@@ -125,6 +136,10 @@ add_product(product: Product) -> Result[Product, string]
         """, product.sku, product.name, amount(product.price), currency(product.price), product.tax_rate)
 }
 
+/// Writes an invoice, which nobody can change or delete afterwards; use
+/// `credit_invoice` to take some of it back. Prices and tax are those of the
+/// products now. `key` is your name for this request: with the same one again
+/// you get the same invoice, and never a second.
 @entry
 create_invoice(key: string, customer_id: int, issued: date, order: [Order]) -> Result[Invoice, string]
     requires len(order) > 0 && len(order) <= 1000
@@ -188,7 +203,8 @@ find_lines(number: string) -> Result[[Line], string] {
         """, number)
 }
 
-// An invoice as it was written, and what has happened to it since.
+/// An invoice as it was written, and what was credited, paid, and refunded
+/// since. `open` is what the customer owes, and below zero what they get back.
 @entry
 account(number: string) -> Result[Account, string] {
     return db_transaction("books", fn() {
@@ -200,7 +216,9 @@ account(number: string) -> Result[Account, string] {
     })
 }
 
-// A payment, or a part of one. More than is open is refused.
+/// Notes money that has come in for an invoice, all of it or a part. It moves
+/// none. More than is open is an `Err`. Use a new `key` for each payment, and
+/// the same one to send this request again.
 @entry
 record_payment(key: string, payment: Payment) -> Result[Balance, string]
     requires payment.amount > nothing()
@@ -216,8 +234,8 @@ record_payment(key: string, payment: Payment) -> Result[Balance, string]
     return Balance.from_json(answer)
 }
 
-// Take back some of what an invoice charged for. An invoice is never
-// changed: a credit note stands beside it.
+/// Takes back some of what an invoice charged for, with a credit note beside
+/// it. No money is paid back: that is `refund`. `key` as for `create_invoice`.
 @entry
 credit_invoice(key: string, number: string, issued: date, reason: string, items: [CreditItem]) -> Result[CreditNote, string]
     requires reason != ""
@@ -265,8 +283,10 @@ post_credit(number: string, issued: date, reason: string, items: &[CreditItem]) 
     return Result.Ok(value: CreditNote(number: note, invoice: number, issued: issued, reason: reason, totals: sums, balance: find_balance(number)?))
 }
 
-// Pay back what a customer has too much on an invoice, to the account on
-// file. Above the limit a person says yes first, to exactly this refund.
+/// Pays back what a customer has too much on an invoice, to the account on
+/// file, and not more than that. Above EUR 500 a person has to say yes first:
+/// show them the question, and send the same request again when they have.
+/// `key` as for `create_invoice`.
 @entry
 refund(key: string, number: string, paid_on: date, back: money[EUR]) -> Result[Balance, string]
     requires back > nothing()
@@ -300,6 +320,9 @@ refund(key: string, number: string, paid_on: date, back: money[EUR]) -> Result[B
     return Balance.from_json(answer)
 }
 
+/// The invoices that are not paid in full and were due before `on`, the
+/// oldest first. There is no clock here: `on` is today, or the day you ask
+/// about.
 @entry
 overdue(on: date) -> Result[[Overdue], string] {
     unpaid: [Unpaid] := db_query("books", """
@@ -311,7 +334,8 @@ overdue(on: date) -> Result[[Overdue], string] {
     return Result.Ok(value: map(&unpaid, fn(u) { Overdue(days_late: days_late(u.due, on), invoice: u) }))
 }
 
-// The month that begins on `month`.
+/// What was sold, credited, received, and refunded in the month that begins
+/// on `month`, with the tax for each rate.
 @entry
 monthly_report(month: date) -> Result[Report, string]
     requires day(month) == 1

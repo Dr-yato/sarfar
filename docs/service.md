@@ -280,8 +280,8 @@ $ sarfar approve asked/*.request.json --key-file approval.key --by ann --yes | s
     01?"
 
   digest:
-    680202a2a32ff0e90adf43351bd90be471ec8946c596b79a29c7a915d8d378ec
-approved by "ann" until 2026-12-29T02:24:39.812Z, for one time: asked/680202a2a32ff0e90adf43351bd90be471ec8946c596b79a29c7a915d8d378ec.answer.json
+    a5513996093ad79d44c7e6c4b3eb87d7d95d10156218812681385e8d3aa97340
+approved by "ann" until 2026-12-29T15:20:26.337Z, for one time: asked/a5513996093ad79d44c7e6c4b3eb87d7d95d10156218812681385e8d3aa97340.answer.json
 $ result refund "$REFUND"
 {"Ok":{"value":{"gross":{"amount":"1226.65","currency":"EUR"},"credited":{"amount":"592.62","currency":"EUR"},"paid":{"amount":"1226.65","currency":"EUR"},"refunded":{"amount":"592.62","currency":"EUR"},"open":{"amount":"0.00","currency":"EUR"}}}}
 $ result refund "$REFUND" | grep -o '"open":{[^}]*}'
@@ -296,7 +296,7 @@ The third call has the key of a request that was done, so it answers and pays no
 $ result monthly_report '{"month": "2026-02-01"}'
 {"Ok":{"value":{"month":"2026-02-01","invoices":20,"sales":[{"rate":"0.070","net":{"amount":"258.00","currency":"EUR"},"tax":{"amount":"18.00","currency":"EUR"}}],"credits":[{"rate":"0.190","net":{"amount":"498.00","currency":"EUR"},"tax":{"amount":"94.62","currency":"EUR"}}],"net":{"amount":"-240.00","currency":"EUR"},"tax":{"amount":"-76.62","currency":"EUR"},"received":{"amount":"0.00","currency":"EUR"},"refunded":{"amount":"592.62","currency":"EUR"}}}}
 $ call monthly_report '{"month": "2026-02-02"}' | grep '"message"'
-      "message": "the arguments of `monthly_report` do not meet `requires day(month) == 1` (line 317): month = 2026-02-02",
+      "message": "the arguments of `monthly_report` do not meet `requires day(month) == 1` (line 341): month = 2026-02-02",
 ```
 
 The report is checked against its own parts before it is given: `ensures result.net + net_of(&result.credits) == net_of(&result.sales)`, and the same for the tax.
@@ -331,6 +331,47 @@ $ python3 agent.py $SERVE -- tools/list | grep '"name": "[a-z_]*",$'
 $ python3 agent.py $SERVE -- overdue '{"on": "2026-01-27"}' --first
 {"ok":true,"status":"returned","function":"overdue","result":{"Ok":{"value":[{"days_late":2,"invoice":{"number":"INV-2026-00002","customer":"Nordlicht GmbH","email":"books@nordlicht.example","due":"2026-01-25","open":{"amount":"13.80","currency":"EUR"}}}]}},"stdout":"","diagnostics":[],"capabilities":[{"kind":"db_write","dir":null,"path":null,"name":"books","file":"main.sfr","span":{"start":{"line":8,"column":1},"end":{"line":8,"column":26}}},{"kind":"reveal","dir":null,"path":null,"file":"main.sfr","span":{"start":{"line":9,"column":1},"end":{"line":9,"column":15}}},{"kind":"reveal","dir":null,"path":null,"file":"accounts.sfr","span":{"start":{"line":4,"column":1},"end":{"line":4,"column":15}}}]}
 ```
+
+What it reads of each tool before it calls one (v0.94) comes from three sides, and the description keeps them apart: the declaration and its rules, which are checked; what a call can do, which SARFAR found by following the code; and the `///` lines of the author, as a quote. Of the tool that pays money, and of one that only looks:
+
+```console
+$ tell() { python3 agent.py $SERVE -- tools/list | python3 -c 'import json, sys; [print(t["description"], t.get("annotations", "no annotations"), sep="\n") for t in json.load(sys.stdin) if t["name"] == sys.argv[1]]' $1; }
+$ tell refund
+`refund(key: string, number: string, paid_on: date, back: money[EUR]) -> Result[Balance, string]`
+
+`requires back > nothing()`
+
+What a call can do: writes the database `books`, asks a person.
+
+Author's note, not checked by SARFAR:
+> Pays back what a customer has too much on an invoice, to the account on
+> file, and not more than that. Above EUR 500 a person has to say yes first:
+> show them the question, and send the same request again when they have.
+> `key` as for `create_invoice`.
+no annotations
+$ tell overdue
+`overdue(on: date) -> Result[[Overdue], string]`
+
+What a call can do: reads the database `books`.
+
+Author's note, not checked by SARFAR:
+> The invoices that are not paid in full and were due before `on`, the
+> oldest first. There is no clock here: `on` is today, or the day you ask
+> about.
+{'readOnlyHint': True}
+```
+
+`refund` has no hint, so a host takes it for a tool that changes something, and most ask their user first. `overdue` has one, and the database holds it to that: its transactions are `READ ONLY`, though the service as a whole may write. The fields say what their names leave open:
+
+```console
+$ curl -s http://127.0.0.1:7370/openapi.json | python3 -c 'import json, sys; types = json.load(sys.stdin)["components"]["schemas"]; print(types["Product"]["properties"]["tax_rate"]["description"])'
+an exact decimal, at most 18 places: a JSON number or a string of one, "19.99"
+
+Author's note, not checked by SARFAR:
+> A part of one: `0.19` is 19 percent.
+```
+
+The words behind `///` are for whoever calls, and say what the types cannot: that an invoice is final, that `key` makes it safe to send a request again, what to do when a person has to answer. Nobody checks them, so a rule that has to hold is not among them but in `requires`, in the table, or in the rights of `clerk`. Whoever approves the program reads the same words, beside what was found, with `sarfar check main.sfr --strict` ([audit.md](audit.md)).
 
 Asked to pay back more than the limit, it is told whom to ask, and cannot answer itself:
 

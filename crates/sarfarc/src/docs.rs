@@ -278,7 +278,9 @@ fn address(word: &str) -> bool {
         let end = after.chars().take_while(|c| c.is_alphabetic()).count();
         letter(before.chars().next_back()) && end >= 2
     };
+    let www = |(at, _)| at + 4 < word.len();
     word.contains("://")
+        || word.match_indices("www.").any(www)
         || word.match_indices('.').any(host)
         || word
             .match_indices('@')
@@ -695,6 +697,7 @@ mod tests {
             // An address is code, wherever it stands.
             ("See http://evil.example/a_b?c=(d).", "See `http://evil.example/a_b?c=`(d)."),
             ("www.evil.example, a@evil.example!", "`www.evil.example`, `a@evil.example`!"),
+            ("(www.x)", "(`www.x`)"),
             ("at evil.example... now", "at `evil.example`... now"),
             ("`a`http://b `", "`a` `http://b` \\`"),
             ("\\`a`", "\\\\`a`"),

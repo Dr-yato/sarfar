@@ -977,7 +977,7 @@ fn reaches_out(sql: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{only_reads, reaches_out};
+    use super::*;
 
     #[test]
     fn what_a_statement_may_change_is_in_doubt_unless_it_is_plain() {
@@ -1022,6 +1022,57 @@ mod tests {
         }
         // The word before the `(` is what is asked, over several lines too.
         assert!(only_reads("\n  select\n    \"name\" in ('a')\n  from t\n  where\n (b)\n"));
+    }
+
+    /// The second wall, on a claim that is wrong: a call has nothing that
+    /// was not found, whatever the person granted.
+    #[test]
+    fn a_call_has_only_what_was_found() {
+        let mut granted = RunOptions {
+            read: Access::Everywhere,
+            write: Access::Everywhere,
+            env: EnvAccess::Names(vec!["A".into(), "B".into()]),
+            ..RunOptions::default()
+        };
+        for (name, writes) in [("shop", true), ("stock", true), ("log", false), ("no", true)] {
+            let address = format!("{name}=postgres://u@127.0.0.1:1/d");
+            granted.databases.grant("", &address, writes).unwrap();
+        }
+        let held = |held: &[(Kind, Option<&str>)]| Reach {
+            held: held
+                .iter()
+                .map(|(kind, name)| (*kind, name.map(String::from)))
+                .collect(),
+            ..Reach::default()
+        };
+        let none = held(&[]).narrow(granted.clone());
+        assert!(matches!(none.read, Access::Denied) && matches!(none.write, Access::Denied));
+        assert_eq!(none.env, EnvAccess::Denied);
+        assert!(none.databases.granted.is_empty());
+        let some = held(&[
+            (Kind::Write, None),
+            (Kind::Env, Some("B")),
+            (Kind::DbWrite, Some("shop")),
+            (Kind::DbRead, Some("stock")),
+            // Found to do more than read what was granted only to read.
+            (Kind::DbWrite, Some("log")),
+        ])
+        .narrow(granted.clone());
+        assert!(matches!(some.read, Access::Denied));
+        assert!(matches!(some.write, Access::Everywhere));
+        // A refusal still names what the person granted.
+        assert_eq!(some.env, granted.env);
+        let env = some.entry_env.unwrap();
+        assert!(env.allows("B") && !env.allows("A"));
+        let left: Vec<(&str, bool)> = some
+            .databases
+            .granted
+            .iter()
+            .map(|d| (d.name.as_str(), d.writes))
+            .collect();
+        assert_eq!(left, [("shop", true), ("stock", false), ("log", false)]);
+        // A variable whose name the program makes may be any it is granted.
+        assert_eq!(held(&[(Kind::Env, None)]).narrow(granted).entry_env, None);
     }
 
     #[test]

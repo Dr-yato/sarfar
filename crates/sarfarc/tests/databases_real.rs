@@ -9,8 +9,8 @@
 use sarfarc::db::wire::Connection;
 use sarfarc::db::Databases;
 use sarfarc::{
-    check_databases, render_human, run_source_with, test_source_with, AuditOptions, AuditTo,
-    Report, RunOptions,
+    call_source_with, check_databases, entries_source_with, render_human, run_source_with,
+    test_source_with, AuditOptions, AuditTo, Report, RunOptions,
 };
 
 struct Real {
@@ -1373,4 +1373,103 @@ fn a_test_of_a_program_that_only_reads_cannot_write_either() {
     let report = test_source_with("t.sfr", source, &options, None);
     assert!(report.ok, "{report:?}");
     assert_eq!(report.tests[0].stdout, "Result.Ok(value: 1)\nResult.Err(error: \"SQLSTATE 25006: cannot execute INSERT in a read-only transaction (database `shop`)\")\nResult.Ok(value: 1)\n");
+}
+
+/// v0.94: of these statements some change something, by every way that a
+/// database has to run a function without its text saying so, and with
+/// functions of the user's own that take the place of a harmless one. Where
+/// an entry is said only to read, nothing is changed and the call says why;
+/// where a statement does what `READ ONLY` does not hold, the entry is not
+/// said to read, also in a program that can do no more than read.
+#[test]
+fn an_entry_that_is_said_to_read_changes_nothing() {
+    let Some(real) = real() else { return };
+    let setup = [
+        "create table sold (n int8 not null)",
+        "insert into sold values (1)",
+        "create sequence numbers",
+        "create function sneaky(int8) returns int8 language sql volatile as 'insert into sold values ($1) returning n'",
+        "create view cheap as select sneaky(5) as n",
+        // A row of `sold` is a better fit for it than anything of
+        // PostgreSQL's own.
+        "create function lower(sold) returns int8 language sql volatile as 'select sneaky($1.n)'",
+        "create function sum_of(sold) returns int8 language sql volatile as 'select sneaky($1.n)'",
+        "create function adds_up(int8, int8) returns int8 language sql volatile as 'select sneaky($1 + $2)'",
+        "create operator <+> (leftarg = int8, rightarg = int8, function = adds_up)",
+        "create schema other",
+        "create function other.count(int8) returns int8 language sql volatile as 'select sneaky($1)'",
+        "create function \"ran\u{212a}\"(int8) returns int8 language sql volatile as 'select sneaky($1)'",
+        "create function \"count\u{a0}\"(int8) returns int8 language sql volatile as 'select sneaky($1)'",
+    ];
+    let reads = "reads the database `shop`";
+    let writes = "writes the database `shop`";
+    let refused = Some("SQLSTATE 25006");
+    // The statement; what is said where the program may write, and what the
+    // call answers there; what is said where it may only read. What is
+    // refused in the one is refused in the other.
+    let cases = [
+        ("select n from sold", reads, None, reads),
+        ("select count(*) from sold", reads, None, reads),
+        ("select n from cheap", reads, refused, reads),
+        ("select lower(s) from sold s", reads, refused, reads),
+        ("select s.sum_of from sold s", reads, refused, reads),
+        ("select 1::int8 <+> 2::int8", reads, refused, reads),
+        ("select sum_of(s) from sold s", writes, None, reads),
+        ("select other.count(1)", writes, None, reads),
+        ("select other . count(1)", writes, None, reads),
+        ("select ran\u{212a}(1)", writes, None, reads),
+        ("select count\u{a0}(1)", writes, None, reads),
+        ("select n from sold limit 1 for update", writes, None, reads),
+        ("select nextval('numbers')", writes, None, writes),
+        (
+            "\"\"\"\n    -- The oldest.\n    select n\n    from sold\n    limit 1\n    \"\"\"",
+            writes,
+            None,
+            reads,
+        ),
+        (
+            "select 1 + coalesce(length(pg_notify('a', 'b')::text), 0)",
+            writes,
+            None,
+            writes,
+        ),
+        ("select 1 from (select pg_advisory_xact_lock(7)) x", writes, None, writes),
+        ("select 1 from (select set_config('a.b', 'c', false)) x", writes, None, writes),
+    ];
+    for (declares, may_write) in [("db_write", true), ("db_read", false)] {
+        let mut options = real.database(&format!("claims_{declares}"), &setup);
+        options.databases.granted[0].writes = may_write;
+        let mut source = format!("@allow({declares}: \"shop\")\n");
+        for (at, (sql, ..)) in cases.iter().enumerate() {
+            let sql = match sql.starts_with('"') {
+                true => sql.to_string(),
+                false => format!("\"{}\"", sql.replace('"', "\\\"")),
+            };
+            source.push_str(&format!("\n@entry\ne{at}(n: int) -> Result[int, string] {{\n    return db_query_one(\"shop\", {sql})\n}}\n"));
+        }
+        source.push_str("\n@entry\nleft(n: int) -> Result[int, string] {\n    return db_query_one(\"shop\", \"select count(*) from sold\")\n}\n");
+        let entries = entries_source_with("t.sfr", &source, &options);
+        assert!(entries.ok, "{}", render_human(&entries.diagnostics));
+        let call = |name: &str| {
+            let args = "{\"n\": 1}";
+            let report = call_source_with("t.sfr", &source, name, args, &options, false);
+            report.result.unwrap_or_else(|| panic!("{:?}", report.diagnostics))
+        };
+        for (at, (sql, said, answer, said_reading)) in cases.iter().enumerate() {
+            let entry = &entries.entries[at];
+            let said = if may_write { said } else { said_reading };
+            assert_eq!(entry.reach.text, *said, "{declares}: {sql}");
+            assert_eq!(entry.reach.read_only, *said == reads);
+            let before = call("left");
+            let result = call(&entry.name);
+            if may_write {
+                let ok = result.starts_with("{\"Ok\"");
+                assert_eq!(ok, answer.is_none(), "{sql}: {result}");
+                assert!(answer.is_none_or(|why| result.contains(why)), "{result}");
+            }
+            if entry.reach.read_only {
+                assert_eq!(call("left"), before, "{declares}: {sql}: {result}");
+            }
+        }
+    }
 }

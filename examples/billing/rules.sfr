@@ -4,7 +4,9 @@
 struct Product {
     sku: string,
     name: string,
+    /// For one, without tax.
     price: money[EUR],
+    /// A part of one: `0.19` is 19 percent.
     tax_rate: decimal
     invariant tax_rate >= 0d && tax_rate < 1d
 }
@@ -29,12 +31,13 @@ struct Totals {
     invariant net + tax == gross
 }
 
-// What happened to an invoice, in money.
+/// What happened to an invoice, in money.
 struct Balance {
     gross: money[EUR],
     credited: money[EUR],
     paid: money[EUR],
     refunded: money[EUR],
+    /// Still to be paid. Below zero: to be paid back.
     open: money[EUR]
     invariant open == gross - credited - paid + refunded
 }
