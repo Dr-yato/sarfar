@@ -154,7 +154,7 @@ const REST: u32 = if cfg!(sarfar_eager) { 2 } else { 1000 };
 
 impl<'a> Vm<'a> {
     /// Run a region whose variables are in registers.
-    pub(super) fn run_region(&mut self, flat: &mut Flat, door: u32, head: u32) {
+    pub(super) fn run_region(&mut self, flat: &mut Flat, door: u32) {
         let Door {
             unit: region,
             start,
@@ -217,9 +217,7 @@ impl<'a> Vm<'a> {
                 self.restore(flat, (point, point.ip as usize), base);
                 if let (Ins::LeaveFor(door), Some(frame)) = (flat.code[pc], self.frames.last_mut())
                 {
-                    // That it left there says nothing against it.
                     frame.again = door + 1;
-                    return;
                 }
             }
             End::Part(group, ip) => {
@@ -231,12 +229,17 @@ impl<'a> Vm<'a> {
         unit.left += 1;
         unit.turns += turns;
         if unit.left >= OFTEN {
-            let heat = self.heat.get_mut(head as usize);
-            if let (true, Some(heat)) = (unit.turns < u64::from(unit.left) * FEW, heat) {
-                if *heat == HOT {
-                    *heat = HOT + (REST << unit.rests.min(16));
-                    unit.rests += 1;
+            if unit.turns < u64::from(unit.left) * FEW {
+                let rest = REST << unit.rests.min(16);
+                match self.heat.get_mut(unit.head as usize) {
+                    Some(heat) if *heat == HOT => {
+                        *heat = HOT + rest;
+                        unit.rests += 1;
+                    }
+                    Some(_) => {}
+                    None => unit.rests += 1,
                 }
+                unit.skips = rest;
             }
             unit.left = 0;
             unit.turns = 0;

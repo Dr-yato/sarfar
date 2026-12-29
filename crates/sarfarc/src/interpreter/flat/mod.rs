@@ -610,8 +610,12 @@ struct Unit {
     /// it ran.
     left: u32,
     turns: u64,
-    /// How often it was given a rest.
+    /// How often it was given a rest, and how many more times it is not entered
+    /// after an op that it left for.
     rests: u32,
+    skips: u32,
+    /// The head of a region, or [`NO_HEAD`].
+    head: u32,
 }
 
 /// Where a region is entered: at its head, or after an op that it left for
@@ -721,7 +725,7 @@ const COLD: u32 = if cfg!(sarfar_eager) { 2 } else { 40 };
 /// will not be.
 const HOT: u32 = 1;
 const NEVER: u32 = 0;
-/// No head: the region was entered again.
+/// No head: a leaf, which was entered after an op that it left for.
 const NO_HEAD: u32 = u32::MAX;
 /// The regions a head may have: one for each kind of its variables that it
 /// met.
@@ -792,7 +796,8 @@ impl<'a> Vm<'a> {
             let door = flat.units[unit as usize].door;
             match self.load_region(flat, door) {
                 Fit::Now => {
-                    self.run_region(flat, door, head);
+                    flat.units[unit as usize].skips = 0;
+                    self.run_region(flat, door);
                     return true;
                 }
                 Fit::Later => later = true,
@@ -810,11 +815,12 @@ impl<'a> Vm<'a> {
             self.heat[head as usize] = NEVER;
             return false;
         };
+        flat.units[unit as usize].head = head;
         flat.regions.entry(head).or_default().push(unit);
         let door = flat.units[unit as usize].door;
         match self.load_region(flat, door) {
             Fit::Now => {
-                self.run_region(flat, door, head);
+                self.run_region(flat, door);
                 true
             }
             Fit::Later => false,
@@ -839,6 +845,15 @@ impl<'a> Vm<'a> {
         };
         let mut went = false;
         if let Some(door) = flat.doors.get(id as usize - 1) {
+            let skips = &mut flat.units[door.unit as usize].skips;
+            if *skips > 0 {
+                *skips -= 1;
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.again = 0;
+                }
+                self.flat = Some(flat);
+                return false;
+            }
             let next = door.ip as usize;
             let mut at = ip;
             if ip + 1 == next {
@@ -856,7 +871,7 @@ impl<'a> Vm<'a> {
                     frame.again = 0;
                 }
                 if at == next && matches!(self.load_region(&mut flat, id - 1), Fit::Now) {
-                    self.run_region(&mut flat, id - 1, NO_HEAD);
+                    self.run_region(&mut flat, id - 1);
                     went = true;
                 }
             } else if ip + 1 != next {

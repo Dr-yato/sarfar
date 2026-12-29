@@ -26,7 +26,7 @@ use super::super::value::Value;
 use super::super::{CompiledFn, Vm};
 use super::{
     kinds_of, Captured, Cost, Crossing, Door, Entry, Flat, Group, Head, Ins, Kind, Local, Needs,
-    Operand, Point, Reg, Shown, State, Test, Turns, Unit, NESTED, NONE, WINDOW,
+    Operand, Point, Reg, Shown, State, Test, Turns, Unit, NESTED, NONE, NO_HEAD, WINDOW,
 };
 use crate::ast::{BinOp, Builtin};
 use crate::span::Span;
@@ -215,6 +215,7 @@ fn leaf(vm: &Vm, flat: &mut Flat, func: u32, kinds: &[Option<Kind>]) -> Option<u
         needs,
         func,
         params,
+        head: NO_HEAD,
         ..Unit::default()
     });
     flat.code.push(Ins::Leave);
@@ -806,6 +807,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             nested: self.nested,
             needs,
             gives: self.gives,
+            head: NO_HEAD,
             ..Unit::default()
         })
     }
