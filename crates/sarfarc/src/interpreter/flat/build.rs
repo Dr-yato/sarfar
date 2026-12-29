@@ -909,6 +909,7 @@ impl<'b, 'a> Builder<'b, 'a> {
             if let Some((from, mark)) = lazy.pop() {
                 self.undo(mark);
                 self.eager = self.eager.max(ip + 1);
+                alone = alone.min(from);
                 ip = from;
                 continue;
             }
@@ -1036,8 +1037,8 @@ impl<'b, 'a> Builder<'b, 'a> {
         }
         // A path may do what `unwrap_or` does without its frame, where that
         // frame would find its place.
-        let calls = |op: &Op| matches!(op, Op::Call { .. });
-        let (frames, scopes) = match self.code[ip..next].iter().any(calls) {
+        let calls = |hot: &Hot| matches!(hot, Hot::Unwrap(_));
+        let (frames, scopes) = match self.hot[ip..next].iter().any(calls) {
             true => (1, reads::UNWRAP_SCOPES),
             false => (0, 0),
         };

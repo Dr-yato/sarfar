@@ -348,12 +348,9 @@ impl<'a> Builder<'_, 'a> {
             }
             Op::Builtin { which, argc, .. } => return self.builtin(*which, *argc, ip),
             Op::Str(_) if self.known(0) == Some(Kind::Decimal) => return self.money_of(ip),
-            Op::Str(text) if !self.leaf && !self.counts => return self.text(text, ip),
+            Op::Str(text) if !self.leaf => return self.text(text, ip),
             Op::Stringify { .. } => {
-                if !matches!(self.code.get(next), Some(Op::Concat { .. }))
-                    || self.leaf
-                    || self.counts
-                {
+                if !matches!(self.code.get(next), Some(Op::Concat { .. })) || self.leaf {
                     return None;
                 }
                 match *self.state.stack.last()? {
@@ -365,7 +362,8 @@ impl<'a> Builder<'_, 'a> {
                     _ => {
                         let kind = self.known(0)?;
                         // The op looks at the cap on the output first.
-                        let capped = kind == Kind::Float && self.vm.max_output != u64::MAX;
+                        let capped = kind == Kind::Float
+                            && (self.vm.max_output != u64::MAX || self.vm.audited());
                         if kind == Kind::Nothing || capped {
                             return None;
                         }
@@ -509,8 +507,20 @@ impl<'a> Builder<'_, 'a> {
         let part = adds(ip).is_some() && self.state.stack.last() == Some(&Entry::Real);
         let (mut whole, mut next) = (text.to_string(), if part { ip + 2 } else { ip + 1 });
         while let Some(more) = adds(next) {
+            // Where memory counts, the room depends on the pieces.
+            if self.counts && (part || !whole.is_empty()) {
+                break;
+            }
             whole.push_str(more);
             next += 2;
+        }
+        // A longer one costs more steps than its ops.
+        if self.counts && whole.len() >= 1024 {
+            return None;
+        }
+        // One that is alone is a copy with no more room than it needs.
+        if self.counts && next == ip + 1 && !whole.is_empty() {
+            return None;
         }
         self.flat.room = self.flat.room.checked_sub(whole.len())?;
         self.flat.texts.push(whole);
@@ -1273,9 +1283,14 @@ impl<'a> Builder<'_, 'a> {
                             self.turns.insert(ip - 1, (bound, turn));
                         }
                     }
-                    None if self.counts => return None,
+                    // A run that counts copies the element, or moves it. An
+                    // audited one leaves that to the ops, so that the memory is
+                    // counted when it always was.
+                    None if self.counts && (lends || self.vm.audited()) => return None,
                     None => {
-                        self.turning.insert((at, var.name));
+                        if !self.counts {
+                            self.turning.insert((at, var.name));
+                        }
                         self.flat.shown.push(Shown {
                             at,
                             kind: Kind::Nothing,
@@ -1288,7 +1303,8 @@ impl<'a> Builder<'_, 'a> {
                             },
                         });
                         let shown = self.flat.shown.len() as u32 - 1;
-                        self.emit(if self.facts.taken.contains(&(var.at, var.name)) {
+                        let taken = self.facts.taken.contains(&(var.at, var.name));
+                        self.emit(if taken || self.counts {
                             Ins::TurnOther(index_at, shown)
                         } else {
                             Ins::TurnLent(index_at, shown)

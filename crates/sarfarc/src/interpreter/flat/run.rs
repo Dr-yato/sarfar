@@ -2,11 +2,13 @@
 
 use std::rc::Rc;
 
-use super::super::budget::{extra, least_extra, plain, BLOCK_BYTES, LOOP_BYTES, VALUE_BYTES};
-use super::super::hot::{let_go, part_of, push_int};
+use super::super::budget::{
+    extra, least_extra, plain, text_held, BLOCK_BYTES, LOOP_BYTES, VALUE_BYTES,
+};
+use super::super::hot::{let_go, most_grown, part_of, push_int};
 use super::super::ops::Loop;
 use super::super::reads::FieldAt;
-use super::super::record::places;
+use super::super::record::{places, text_size};
 use super::super::slots::Slot;
 use super::super::value::{display_value, Fields, MapKey, Steps, Value};
 use super::super::{Frame, Loops, Vm};
@@ -122,6 +124,10 @@ fn calculated_round(
 /// The most that starting a loop adds to the memory estimate, but for the
 /// names of its variables, which are counted twice here.
 const LOOP: u64 = 4 * LOOP_BYTES + 1024;
+
+/// The text of a plain value is shorter: a float's has at most 24 bytes, a
+/// decimal's 42, and an amount's its code besides.
+const LONGEST_TEXT: usize = 64;
 
 /// The calls there is always room for.
 const CALLS: usize = 64;
@@ -753,10 +759,52 @@ impl<'a> Vm<'a> {
                     }
                     Ins::Text(id) => {
                         let text = &texts[id as usize];
-                        // Room for a short value costs no more than none.
-                        let mut whole = String::with_capacity(text.len().max(24));
-                        whole.push_str(text);
+                        let mut whole = String::new();
+                        if COUNTS {
+                            // The room that the ops give it.
+                            if self.budget.due(4 * text_size(text.len() as u64)) {
+                                leave!()
+                            }
+                            whole.push_str(text);
+                            self.budget.add(text_held(&whole));
+                        } else {
+                            // Room for a short value costs no more than none.
+                            whole.reserve_exact(text.len().max(24));
+                            whole.push_str(text);
+                        }
                         self.stack.push(Value::Str(whole));
+                    }
+                    Ins::AddText(_) | Ins::AddPlain(..) if COUNTS => {
+                        // No plain value has a longer text.
+                        let len = match *ins {
+                            Ins::AddText(id) => texts[id as usize].len(),
+                            _ => LONGEST_TEXT,
+                        };
+                        let Some(Value::Str(whole)) = self.stack.last() else {
+                            leave!()
+                        };
+                        let held = text_held(whole);
+                        if self
+                            .budget
+                            .due(text_size(len as u64) + most_grown(whole, len))
+                        {
+                            leave!()
+                        }
+                        let value = match *ins {
+                            Ins::AddPlain(kind, a) => self.plain_value(kind, get!(a)),
+                            _ => Value::Bool(false),
+                        };
+                        let Some(Value::Str(whole)) = self.stack.last_mut() else {
+                            leave!()
+                        };
+                        // In one piece each, as the ops do.
+                        match (*ins, value) {
+                            (Ins::AddText(id), _) => whole.push_str(&texts[id as usize]),
+                            (_, Value::Int(n)) => push_int(whole, n),
+                            (_, value) => whole.push_str(&display_value(&value)),
+                        }
+                        let more = text_held(whole).saturating_sub(held);
+                        self.budget.add(more);
                     }
                     Ins::AddText(id) => {
                         let Some(Value::Str(whole)) = self.stack.last_mut() else {
@@ -784,6 +832,29 @@ impl<'a> Vm<'a> {
                                 };
                                 whole.push_str(&display_value(&value));
                             }
+                        }
+                    }
+                    Ins::AddTop if COUNTS => {
+                        let [.., Value::Str(whole), value] = &self.stack[..] else {
+                            leave!()
+                        };
+                        let len = match value {
+                            Value::Str(text) => text.len(),
+                            _ => LONGEST_TEXT,
+                        };
+                        // A longer one costs more steps than its ops.
+                        let bytes = text_size(len as u64) + most_grown(whole, len);
+                        if len >= 1024 || self.budget.due(bytes) {
+                            leave!()
+                        }
+                        let held = text_held(whole) + least_extra(value);
+                        if !self.show_last() {
+                            leave!()
+                        }
+                        if let Some(Value::Str(whole)) = self.stack.last() {
+                            let now = text_held(whole);
+                            self.budget.add(now.saturating_sub(held));
+                            self.budget.free(held.saturating_sub(now));
                         }
                     }
                     Ins::AddTop => {
@@ -1194,6 +1265,7 @@ impl<'a> Vm<'a> {
                                 var,
                                 index_var,
                                 keys: None,
+                                gone: 0,
                             });
                             pc += 1;
                         }
@@ -1213,8 +1285,17 @@ impl<'a> Vm<'a> {
                         }
                     }
                     Ins::TurnOther(index_to, id) | Ins::TurnLent(index_to, id) => {
-                        let lends = matches!(*ins, Ins::TurnLent(..));
-                        let (value, index) = need!(self.turn_taken(index_to, lends));
+                        let (value, index) = if COUNTS {
+                            let positions =
+                                matches!(self.loops.last(), Some(Loop::For { keys: None, .. }));
+                            if index_to != NONE && !positions {
+                                leave!()
+                            }
+                            need!(self.turn_item(|_, _, _| true))
+                        } else {
+                            let lends = matches!(*ins, Ins::TurnLent(..));
+                            need!(self.turn_taken(index_to, lends))
+                        };
                         if index_to != NONE {
                             set!(index_to, index as i64);
                         }

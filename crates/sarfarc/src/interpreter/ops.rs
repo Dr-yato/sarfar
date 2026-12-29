@@ -447,6 +447,9 @@ pub(super) enum Loop {
         /// For a map (v0.33): the keys, which the first variable gets instead
         /// of a position.
         keys: Option<Vec<Value>>,
+        /// What the items held that were moved to the variable, where memory
+        /// counts and the ops keep them in the list (v0.93).
+        gone: u64,
     },
     /// `for i in a..b` (v0.28): `current` up to and including `last`, by
     /// `step` (v0.58), which is negative when the range counts down.

@@ -470,7 +470,10 @@ impl Vm<'_> {
         for state in &self.loops {
             add(loop_names(state, self.var_names));
             match state {
-                Loop::For { items, keys, .. } => {
+                Loop::For {
+                    items, keys, gone, ..
+                } => {
+                    add(*gone);
                     for item in items.iter().chain(keys.iter().flatten()) {
                         add(size(item));
                     }

@@ -543,7 +543,7 @@ impl<'a> Vm<'a> {
     /// Whether another scope, and another frame, finds room, or may make
     /// some because no memory is counted.
     #[inline(always)]
-    fn scope_room<const COUNTS: bool>(&self) -> bool {
+    pub(super) fn scope_room<const COUNTS: bool>(&self) -> bool {
         !COUNTS || !self.budget.on || self.scopes.len() < self.scopes.capacity()
     }
 
@@ -1001,6 +1001,14 @@ impl<'a> Vm<'a> {
                         self.spend::<COUNTS>(1, 0);
                         ip += 1;
                     }
+                    Hot::Turn
+                        if COUNTS
+                            && !self.audited()
+                            && matches!(self.loops.last(), Some(Loop::For { .. })) =>
+                    {
+                        check!(self.turn_charged());
+                        ip += 2;
+                    }
                     Hot::Turn => {
                         let mut position = None;
                         let (next, base) = (self.slots.len(), self.base);
@@ -1012,14 +1020,15 @@ impl<'a> Vm<'a> {
                                 var,
                                 index_var,
                                 keys,
+                                ..
                             }) => {
                                 // Each takes the next place.
                                 let first = next + usize::from(index_var.is_some());
                                 check!(var.slot(base) == first);
                                 check!(index_var.is_none_or(|var| var.slot(base) == next));
                                 let item = need!(items.get_mut(*index));
-                                // No turn after this one looks at it. Counted,
-                                // it stays: the list holds it until it ends.
+                                // No turn after this one looks at it. In an
+                                // audited run it stays: the list holds it.
                                 let give = |item: &mut Value| match item {
                                     item if COUNTS || plain(item) => item.clone(),
                                     item => std::mem::replace(item, Value::Bool(false)),
@@ -1629,13 +1638,14 @@ impl<'a> Vm<'a> {
     /// What a copy of `value` costs besides the op that makes it, in steps
     /// and in bytes, without making it.
     pub(super) fn copied(&self, value: &Value) -> (u64, u64) {
-        let steps = if self.limited() { weight(value) } else { 0 };
-        let bytes = if self.budget.on {
-            budget::copy_extra(value)
-        } else {
-            0
-        };
-        (steps, bytes)
+        let (mut steps, mut bytes) = (0, 0);
+        copy_costs(value, 4, &mut steps, &mut bytes);
+        debug_assert_eq!(steps, weight(value), "the steps of a copy");
+        debug_assert_eq!(bytes, budget::copy_extra(value), "the bytes of a copy");
+        (
+            if self.limited() { steps } else { 0 },
+            if self.budget.on { bytes } else { 0 },
+        )
     }
 
     /// [`Vm::copy_cost`] of a copy of `value` that need not be made. The
@@ -1683,7 +1693,7 @@ impl<'a> Vm<'a> {
 
     /// Bind the next variable of the innermost scope.
     #[inline(always)]
-    fn push_slot(&mut self, var: Var, value: Value, mutable: bool) {
+    pub(super) fn push_slot(&mut self, var: Var, value: Value, mutable: bool) {
         self.slots.push(Slot {
             value: Some(value),
             name: var.name,
@@ -1747,6 +1757,37 @@ impl<'a> Vm<'a> {
     #[inline(never)]
     fn load_other<const COUNTS: bool>(&mut self, at: At) -> bool {
         self.load::<COUNTS>(at)
+    }
+}
+
+/// Add the steps ([`weight`]) and the bytes ([`budget::copy_extra`]) of a copy of
+/// `value`, found at once. Lists are followed `depth` deep, further by those two,
+/// which need no room on the host's stack.
+fn copy_costs(value: &Value, depth: u32, steps: &mut u64, bytes: &mut u64) {
+    match value {
+        Value::Str(text) => {
+            *steps += text.len() as u64 / 1024;
+            *bytes += budget::text_bytes(text);
+        }
+        Value::Array(items)
+        | Value::Struct {
+            fields: Fields(items),
+            ..
+        } if depth > 0 => {
+            let count = items.len() as u64;
+            *steps += count;
+            *bytes += budget::room_bytes(items.len(), items.len()) + count * VALUE_BYTES;
+            for item in items {
+                if !plain(item) {
+                    copy_costs(item, depth - 1, steps, bytes);
+                }
+            }
+        }
+        value if plain(value) => {}
+        value => {
+            *steps += weight(value);
+            *bytes += budget::copy_extra(value);
+        }
     }
 }
 

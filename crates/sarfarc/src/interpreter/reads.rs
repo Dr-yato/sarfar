@@ -1513,6 +1513,7 @@ impl<'a> Vm<'a> {
                     var: walk.var,
                     index_var: walk.index,
                     keys,
+                    gone: 0,
                 };
                 (map.is_empty(), state)
             }
@@ -1523,6 +1524,7 @@ impl<'a> Vm<'a> {
                     var: walk.var,
                     index_var: walk.index,
                     keys: None,
+                    gone: 0,
                 };
                 (set.is_empty(), state)
             }

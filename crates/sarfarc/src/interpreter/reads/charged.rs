@@ -17,11 +17,15 @@
 //!   room counts.
 
 use super::super::append::{grown, More};
-use super::super::budget::{self, extra, least_extra, plain, BLOCK_BYTES, VALUE_BYTES};
+use super::super::budget::{
+    self, extra, least_extra, plain, BINDING_BYTES, BLOCK_BYTES, SLOT_BYTES, VALUE_BYTES,
+};
 use super::super::flat::Kind;
 use super::super::hot::{most_grown, short};
+use super::super::ops::Loop;
 use super::super::record::{loans_weight, places, result_size, text_weight};
-use super::super::value::{weight, MapKey, RefStep, Value};
+use super::super::slots::{table_room, Var};
+use super::super::value::{weight, Fields, MapKey, RefStep, Value};
 use super::super::Vm;
 use super::{literal_copy, Act, Arg, From, Index, Place, Read, Step, Then, Unwrap};
 use crate::ast::{BinOp, Builtin};
@@ -166,18 +170,37 @@ impl<'a> Vm<'a> {
                     return None;
                 }
                 let arg = |i: usize| self.argument(read, i);
+                // Those that look at one entry, or at numbers, cost no more.
+                use Builtin::*;
+                if matches!(
+                    which,
+                    MapGet
+                        | MapHas
+                        | MapLen
+                        | SetHas
+                        | SetLen
+                        | Abs
+                        | Min
+                        | Max
+                        | Amount
+                        | ToDecimal
+                ) {
+                    return Some(());
+                }
                 if self.limited() {
                     bill.steps += loans_weight(*which, argc, arg, |i| self.is_lent(read, i))
                         + text_weight(*which, argc, arg);
                 }
-                if let Some((bytes, steps)) = result_size(*which, argc, arg) {
+                if !matches!(which, Split | Join | Replace) {
+                    if let (ToString, Some(Value::Str(text))) = (which, arg(0)) {
+                        bill.steps += self.text_steps(text);
+                    }
+                } else if let Some((bytes, steps)) = result_size(*which, argc, arg) {
                     if self.limited() {
                         bill.steps += steps;
                     }
                     // The list of the parts grows by doubling.
                     bill.bytes += 2 * bytes + 4 * VALUE_BYTES;
-                } else if let (Builtin::ToString, Some(Value::Str(text))) = (which, arg(0)) {
-                    bill.steps += self.text_steps(text);
                 }
             }
         }
@@ -403,6 +426,115 @@ impl<'a> Vm<'a> {
         true
     }
 
+    /// Whether `item` of a list may be moved out of it, and what the copy that
+    /// the ops make costs then, in steps and in bytes; or what it costs anyway.
+    fn item_bill(&self, item: &Value) -> (bool, Bill) {
+        if plain(item) {
+            return (false, Bill::default());
+        }
+        match exact(item, 3) {
+            Some((steps, bytes)) => {
+                let steps = if self.limited() { steps } else { 0 };
+                (true, Bill { steps, bytes })
+            }
+            None => {
+                let mut bill = Bill::default();
+                self.copy_bill(item, &mut bill);
+                (false, bill)
+            }
+        }
+    }
+
+    /// The item of this turn of a `for` loop over a list, moved out of it when it
+    /// is as the ops would copy it, and its position. The answer has what the
+    /// copy costs, which is charged by whoever asks once `may` says that nothing
+    /// else can go wrong.
+    pub(in super::super) fn turn_item(
+        &mut self,
+        may: impl FnOnce(&Self, u64, u64) -> bool,
+    ) -> Option<(Value, usize)> {
+        let Some(Loop::For { items, index, .. }) = self.loops.last() else {
+            return None;
+        };
+        let (index, item) = (*index, items.get(*index)?);
+        let (moves, bill) = self.item_bill(item);
+        if !self.may(bill) || !may(self, bill.steps, bill.bytes) {
+            return None;
+        }
+        self.steps += bill.steps;
+        self.budget.add(bill.bytes);
+        let Some(Loop::For { items, gone, .. }) = self.loops.last_mut() else {
+            return None;
+        };
+        let item = items.get_mut(index)?;
+        let value = if moves {
+            *gone += bill.bytes;
+            std::mem::replace(item, Value::Bool(false))
+        } else {
+            item.clone()
+        };
+        Some((value, index))
+    }
+
+    /// The start of a turn of a `for` loop over a list, with its scope: two ops,
+    /// charged as they are.
+    pub(in super::super) fn turn_charged(&mut self) -> bool {
+        let Some(Loop::For {
+            index,
+            var,
+            index_var,
+            keys,
+            ..
+        }) = self.loops.last()
+        else {
+            return false;
+        };
+        let (next, base) = (self.slots.len(), self.base);
+        let (var, index_var) = (*var, *index_var);
+        let first = next + usize::from(index_var.is_some());
+        if var.slot(base) != first
+            || index_var.is_some_and(|var| var.slot(base) != next)
+            || !self.scope_room::<true>()
+        {
+            return false;
+        }
+        // The position, or a map's key.
+        let position = match (keys, index_var) {
+            (_, None) => None,
+            (Some(keys), Some(_)) => match keys.get(*index) {
+                Some(key) => Some(key.clone()),
+                None => return false,
+            },
+            (None, Some(_)) => Some(Value::Int(*index as i64)),
+        };
+        let mut bill = Bill { steps: 2, bytes: 0 };
+        // The table has room for both from the first on.
+        let bound =
+            |var: Var| VALUE_BYTES + BINDING_BYTES + self.var_names[var.name as usize].len() as u64;
+        bill.bytes += table_room(1) as u64 * SLOT_BYTES + bound(var);
+        if let (Some(key), Some(var)) = (&position, index_var) {
+            self.copy_bill(key, &mut bill);
+            bill.bytes += bound(var);
+        }
+        let may = |vm: &Self, steps: u64, bytes: u64| {
+            vm.may(Bill {
+                steps: bill.steps + steps,
+                bytes: bill.bytes + bytes,
+            })
+        };
+        let Some((value, _)) = self.turn_item(may) else {
+            return false;
+        };
+        self.push_scope();
+        if let (Some(var), Some(at)) = (index_var, position) {
+            self.push_slot(var, at, false);
+        }
+        self.push_slot(var, value, false);
+        self.steps += bill.steps;
+        self.budget.add(bill.bytes);
+        true
+    }
+
     /// Push a literal text, or another literal that `ops` ops make.
     pub(in super::super) fn literal_charged(&mut self, value: &Value, ops: u32) -> bool {
         let steps = u64::from(ops) + if self.limited() { weight(value) } else { 0 };
@@ -456,6 +588,32 @@ impl<'a> Vm<'a> {
             self.budget.free(gone);
         }
         true
+    }
+}
+
+/// The steps and the bytes of a copy of `value`, when the value has no more room
+/// than the copy would have, and holds only texts and lists.
+fn exact(value: &Value, depth: u32) -> Option<(u64, u64)> {
+    match value {
+        Value::Str(text) if text.capacity() == text.len() => {
+            Some((text.len() as u64 / 1024, budget::text_bytes(text)))
+        }
+        Value::Array(items)
+        | Value::Struct {
+            fields: Fields(items),
+            ..
+        } if depth > 0 && items.capacity() == items.len() => {
+            let count = items.len() as u64;
+            let mut bytes = budget::room_bytes(items.len(), items.len()) + count * VALUE_BYTES;
+            let mut steps = count;
+            for item in items.iter().filter(|item| !plain(item)) {
+                let (more, held) = exact(item, depth - 1)?;
+                steps += more;
+                bytes += held;
+            }
+            Some((steps, bytes))
+        }
+        _ => None,
     }
 }
 

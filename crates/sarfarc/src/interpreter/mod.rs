@@ -1565,6 +1565,7 @@ impl<'a> Vm<'a> {
                             var,
                             index_var,
                             keys: None,
+                            gone: 0,
                         });
                     }
                 }
@@ -1595,6 +1596,7 @@ impl<'a> Vm<'a> {
                             var,
                             index_var,
                             keys,
+                            gone: 0,
                         });
                     }
                 }
@@ -1610,6 +1612,7 @@ impl<'a> Vm<'a> {
                             var,
                             index_var,
                             keys: None,
+                            gone: 0,
                         });
                     }
                 }
@@ -1669,6 +1672,7 @@ impl<'a> Vm<'a> {
                         var,
                         index_var,
                         keys,
+                        ..
                     }) => (
                         *var,
                         items[*index].clone(),
