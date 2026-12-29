@@ -462,13 +462,16 @@ impl<'a> Builder<'_, 'a> {
             .covers(self.code, ip, self.counts)
     }
 
-    /// Show the ops from `ip` to `end` the plain variables that they read.
+    /// Show the ops from `ip` to `end` the plain variables that they read, and
+    /// those that they assign: what lies there may be another variable's, which
+    /// has gone, with its name.
     pub(super) fn show(&mut self, ip: usize, end: usize) -> Option<()> {
         let mut shown = Vec::new();
         for op in &self.code[ip..end] {
             let (Op::Load { var, .. }
             | Op::ReadPlace { var, .. }
             | Op::Borrow { var, .. }
+            | Op::Assign { var, .. }
             | Op::PlaceAssign { var, .. }) = op
             else {
                 continue;

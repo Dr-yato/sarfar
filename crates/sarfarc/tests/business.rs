@@ -1318,3 +1318,40 @@ main {
 "#;
     stops(src, "", ("SFR-E0108", 17, 25), (5369, 5369));
 }
+
+/// An amount too large for a register goes to a variable at the place of one that
+/// is gone, whose long name is no longer there to be counted.
+#[test]
+fn a_variable_at_the_place_of_another_near_the_memory_limit() {
+    let long = "a_very_long_name_of_a_variable_".repeat(8);
+    let src = r#"touch(m: &money) -> int { return 1 }
+trait T { v(self: &Self) -> int }
+struct S { n: int }
+impl T for S { v(self: &S) -> int { return self.n } }
+main {
+    mut p: money := money(5000000000000000d, "EUR")
+    mut q: money := money(1d, "EUR")
+    d: dyn T := S(n: 1)
+    mut n := touch(&p) + touch(&q)
+    mut text := ""
+    for i in 0..400 {
+        if i % 2 == 0 {
+            mut LONG := i
+            n = n + LONG + d.v()
+            LONG = n
+        }
+        if i % 2 == 1 {
+            mut z: money := q
+            z = p + q
+            text = text + "ab"
+            n = n + len(text)
+            if z < p { n = 0 }
+        }
+    }
+    echo("{n} {len(text)}")
+}
+"#
+    .replace("LONG", &long);
+    prints(&src, "80202 400\n", (14_847, 14_921));
+    under_memory_limits(&src, 6007, &[(5220, 1604), (5267, 2492), (5282, 2714)]);
+}
