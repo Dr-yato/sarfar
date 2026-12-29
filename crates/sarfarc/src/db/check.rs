@@ -1470,8 +1470,7 @@ fn place_in_lines(text: &str, literal: Span, sql: &str, position: u32) -> Option
     // A word ends in its line, but a text in it may go on in the next.
     let to = places[first..=last]
         .iter()
-        .filter(|(ch, at)| at.line == start.line && *ch != '\n')
-        .last()
+        .rfind(|(ch, at)| at.line == start.line && *ch != '\n')
         .map_or(*start, |(_, at)| *at);
     let wide = 1 + u32::from(text_at(text, to) == Some('\\'));
     Some(Span::new(*start, Pos::new(to.line, to.column + wide)))

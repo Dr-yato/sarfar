@@ -5931,6 +5931,8 @@ test ten of a product cost five percent less ... ok
 test result: ok. 1 passed; 0 failed; 0 filtered out
 ```
 
+A test that does reach the database is rolled back when it ends (v0.92), and a statement longer than a line goes between `"""`. [`examples/billing`](../examples/billing) is a whole service, and [docs/service.md](service.md) goes through it.
+
 The server is on this machine or behind a tunnel, as there is no TLS. The types, the errors, what a transaction promises, the limits, and what is left out are in [docs/databases.md](databases.md).
 
 ### Approval by a person

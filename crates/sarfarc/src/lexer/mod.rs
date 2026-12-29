@@ -869,6 +869,15 @@ fn without_indentation(mut lines: Vec<TextLine>, last: TextLine) -> Vec<StringPi
     out
 }
 
+/// A line of [`text_places`]: a [`TextLine`] whose characters know where
+/// they are written.
+#[derive(Default)]
+struct PlacedLine {
+    chars: Vec<(char, Pos)>,
+    indentation: usize,
+    written: bool,
+}
+
 /// The characters of the text between `"""` that begins at `start` in
 /// `source`, each with where it is written, and the place of the closing
 /// `"""` (v0.92). `None` for what is no such text, and for one with an
@@ -886,8 +895,7 @@ pub(crate) fn text_places(source: &str, start: Pos) -> Option<(Vec<(char, Pos)>,
     } else {
         rest = after;
     }
-    // Each line with its indentation and whether anything else is in it.
-    let mut lines: Vec<(Vec<(char, Pos)>, usize, bool)> = vec![Default::default()];
+    let mut lines = vec![PlacedLine::default()];
     let mut chars = rest.char_indices().peekable();
     let end = loop {
         let (offset, ch) = chars.next()?;
@@ -900,17 +908,17 @@ pub(crate) fn text_places(source: &str, start: Pos) -> Option<(Vec<(char, Pos)>,
                     chars.next_if(|(_, next)| *next == '\n');
                 }
                 at = Pos::new(at.line + 1, 1);
-                line.0.push(('\n', here));
-                lines.push(Default::default());
+                line.chars.push(('\n', here));
+                lines.push(PlacedLine::default());
             }
             '"' if rest[offset..].starts_with("\"\"\"") => break here,
-            ' ' | '\t' if !line.2 => {
-                line.1 += 1;
-                line.0.push((ch, here));
+            ' ' | '\t' if !line.written => {
+                line.indentation += 1;
+                line.chars.push((ch, here));
             }
             '{' => return None,
             _ => {
-                line.2 = true;
+                line.written = true;
                 let mut read = ch;
                 if ch == '\\' {
                     at.column += 1;
@@ -921,7 +929,7 @@ pub(crate) fn text_places(source: &str, start: Pos) -> Option<(Vec<(char, Pos)>,
                         other => other,
                     };
                 }
-                line.0.push((read, here));
+                line.chars.push((read, here));
             }
         }
     };
@@ -929,18 +937,22 @@ pub(crate) fn text_places(source: &str, start: Pos) -> Option<(Vec<(char, Pos)>,
     let shared = lines
         .iter()
         .enumerate()
-        .filter(|(at, line)| line.2 || *at == last)
-        .map(|(_, line)| line.1)
+        .filter(|(at, line)| line.written || *at == last)
+        .map(|(_, line)| line.indentation)
         .min()?;
-    let alone = !lines[last].2;
+    let alone = !lines[last].written;
     if alone {
         lines.pop();
     }
     let mut out = Vec::new();
-    for (line, indentation, written) in lines {
+    for line in lines {
         // Of a line of spaces alone, its end.
-        let cut = if written { shared } else { indentation };
-        out.extend_from_slice(&line[cut..]);
+        let cut = if line.written {
+            shared
+        } else {
+            line.indentation
+        };
+        out.extend_from_slice(&line.chars[cut..]);
     }
     if alone {
         // The line break before it.

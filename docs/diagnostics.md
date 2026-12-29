@@ -920,7 +920,7 @@ A `secret` after the SQL is `SFR-E0117`. A result whose type nothing names is `S
 <a id="sfr-e0126"></a>
 ### SFR-E0126 — a test reached a database that is not granted
 
-Category `capability`, v0.86. `sarfar test` (and `sarfar_test`) runs the tests of a file that declares a database also without a grant of it, so the rules that take their data as arguments are tested anywhere. The test that reaches a call of the database stops at it with this error, and the others run. Grant a database that is there for tests, `sarfar test shop.sfr --allow-db-write shop=postgres://USER@localhost/shop_test`: each test has a session of its own, and what it commits stays. `run`, `call`, and `serve` do not start without the grant (`SFR-E0076`).
+Category `capability`, v0.86. `sarfar test` (and `sarfar_test`) runs the tests of a file that declares a database also without a grant of it, so the rules that take their data as arguments are tested anywhere. The test that reaches a call of the database stops at it with this error, and the others run. Grant a database that is there for tests, `sarfar test shop.sfr --allow-db-write shop=postgres://USER@localhost/shop_test`: each test has a session of its own, and since v0.92 all it does there is rolled back when it ends. `run`, `call`, and `serve` do not start without the grant (`SFR-E0076`).
 
 <a id="sfr-e0127"></a>
 ### SFR-E0127 — a transaction inside a transaction
