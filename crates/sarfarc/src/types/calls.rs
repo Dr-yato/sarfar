@@ -440,9 +440,13 @@ impl Checker {
             let arg = reborrowed[idx].as_ref().unwrap_or(arg);
             self.allow_borrow = true;
             // A place goes as a loan to a parameter that is lent (v0.91.1).
-            // Anything else is a value nobody has, which goes as it is.
+            // Anything else is a value nobody has, which goes as it is, and
+            // so does an argument that the compiler hands on for a bound
+            // method (v0.65): these share one span, and a loan is known by
+            // its span.
             let lent = sig.params.get(idx).filter(|_| {
                 self.lent.at_call(name, idx, arg.span())
+                    && arg.span().start != arg.span().end
                     && place_parts(arg).is_some_and(|(root, _, _)| self.lookup(root).is_some())
             });
             let lent = lent.map(|param| Type::Ref(Box::new(param.clone())));

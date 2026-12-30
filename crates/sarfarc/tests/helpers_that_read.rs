@@ -157,6 +157,45 @@ xs_of(n: int) -> [int] {
     assert_run(src, "2\nb\na\nb\n13\n22\n22\n8\n3\n4\n2\n2\n[1, 3]\n");
 }
 
+/// One value read by many functions, as a report does.
+#[test]
+fn any_number_of_functions_may_read_one_value() {
+    let mut src = String::new();
+    for i in 0..40 {
+        src += &format!("r{i}(xs: [int]) -> int {{\n    return len(xs) + {i}\n}}\n\n");
+    }
+    src += "main {\n    a := [1]\n    mut n := 0\n";
+    for i in 0..40 {
+        src += &format!("    n = n + r{i}(a)\n");
+    }
+    src += "    echo(\"{n} {a}\")\n}\n";
+    assert_run(&src, "820 [1]\n");
+}
+
+/// The function itself uses its parameter after a loop over it, which
+/// takes a list that is owned: called once or twice, it only reads.
+#[test]
+fn a_loop_over_a_parameter_leaves_it() {
+    let average = "average(xs: [decimal]) -> decimal {\n    mut total := 0d\n    for x in xs {\n        total = total + x\n    }\n    return total / to_decimal(len(xs))\n}\n\nmain {\n    a := [1d, 2d]\n    echo(average(a))\n";
+    let average = average.replace("total / to_decimal(len(xs))", "total * to_decimal(len(xs))");
+    assert_run(&format!("{average}}}\n"), "6\n");
+    assert_run(&format!("{average}    echo(average(a))\n}}\n"), "6\n6\n");
+    // One that hands the elements out has used the list up.
+    assert_refused(
+        "out(rows: [[int]]) -> int {\n    mut kept: [[int]] := []\n    for row in rows {\n        kept.push(row)\n    }\n    return len(kept) + len(rows)\n}\n\nmain {\n    echo(out([[1]]))\n}\n",
+        &["SFR-E0028"],
+    );
+}
+
+/// `unwrap_or` takes the option it is called on, and reads a borrowed one.
+#[test]
+fn an_option_that_is_only_read_stays() {
+    assert_run(
+        "net(price: decimal, discount: Option[decimal]) -> decimal {\n    return price * (1d - discount.unwrap_or(0d))\n}\n\nmain {\n    discount := Option.Some(value: 0.1d)\n    for price in [1d, 2d] {\n        echo(net(price, discount))\n    }\n}\n",
+        "0.9\n1.8\n",
+    );
+}
+
 /// The caller may change the value between two calls, and each call sees
 /// it as it is then.
 #[test]
@@ -292,17 +331,66 @@ fn a_keeper_is_not_told_of_a_loan() {
     }
 }
 
+/// Two parameters of one function, where what the body does with one says
+/// nothing of the other, and the error names neither.
+#[test]
+fn a_keeper_of_one_does_not_keep_the_other() {
+    let f = "f(read: [int], kept: [int], rows: [[int]]) -> int {\n    g := fn(i: int) -> int { kept[0] + i }\n    mut out: [[int]] := []\n    for row in rows {\n        out.push(row)\n    }\n    return g(1) + len(read) + len(out)\n}\n\n";
+    assert_run(
+        &format!("{f}main {{\n    a := [1]\n    echo(f(a, [2], [[3]]))\n    echo(f(a, [3], [[4]]))\n}}\n"),
+        "5\n6\n",
+    );
+    let src = format!("{f}main {{\n    a := [1]\n    b := [2]\n    c := [[3]]\n    echo(f(a, b, c))\n    echo(f(a, b, c))\n}}\n");
+    let report = check_source("test.sfr", &src);
+    let told: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(told, ["use of moved value `b`", "use of moved value `c`"]);
+}
+
+/// Lent by one parameter and kept by the other, in one call: the error is
+/// the one of a value that is handed over twice, and the rest stays lent.
+#[test]
+fn one_value_for_a_reader_and_a_keeper_in_one_call() {
+    let src = "f(xs: [int], ys: [int]) -> [int] {\n    echo(xs)\n    return ys\n}\n\nsize(xs: [int]) -> int {\n    return len(xs)\n}\n\nmain {\n    a := [1]\n    b := [2]\n    echo(size(b) + size(b))\n    echo(f(a, a))\n}\n";
+    assert_refused(src, &["SFR-E0028"]);
+    let report = check_source("test.sfr", src);
+    assert_eq!(report.diagnostics[0].span.start.line, 14);
+}
+
+/// Checking again is bounded: a program that would take many rounds is
+/// refused as it was, and costs no more than a fixed number of checks.
+#[test]
+fn a_search_that_does_not_end_soon_is_given_up() {
+    // Each loop hands a part to the next function, which shows only when
+    // the one before is lent to.
+    let mut src = String::from("n0(x: [int]) -> int {\n    return len(x)\n}\n\n");
+    let mut ty = "[int]".to_string();
+    for i in 1..30 {
+        ty = format!("[{ty}]");
+        src += &format!(
+            "n{i}(x: {ty}) -> int {{\n    mut n := 0\n    for y in x {{\n        n = n + n{}(y)\n    }}\n    return n\n}}\n\n",
+            i - 1
+        );
+    }
+    let value = "[".repeat(30) + "1" + &"]".repeat(30);
+    src += &format!("main {{\n    a := {value}\n    echo(n29(a))\n    echo(n29(a))\n}}\n");
+    assert_refused(&src, &["SFR-E0028"]);
+}
+
 /// While a function reads a value, nothing may change it.
 #[test]
 fn a_loan_keeps_its_rules() {
     // The other argument changes what this one lends.
     assert_refused(
         "f(xs: [int], ys: &mut [int]) -> int {\n    ys.push(9)\n    return len(xs)\n}\n\nmain {\n    mut a := [1]\n    echo(f(a, &mut a))\n}\n",
-        &["SFR-E0035"],
+        &["SFR-E0028"],
     );
     assert_refused(
         "f(xs: [int], g: fn(int) -> int) -> int {\n    return g(1) + len(xs)\n}\n\nmain {\n    mut a := [1]\n    echo(f(a, fn(i: int) -> int {\n        a.push(i)\n        i\n    }))\n}\n",
-        &["SFR-E0035"],
+        &["SFR-E0028"],
     );
 }
 

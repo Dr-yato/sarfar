@@ -57,7 +57,7 @@ sum is 150
 6
 ```
 
-All of the output shown in this tour comes from actually running `sarfar` 0.91.0.
+All of the output shown in this tour comes from actually running `sarfar` 0.91.1.
 
 ## Language tour
 
@@ -5712,23 +5712,23 @@ R-3: EUR 5.00 open
 EUR 10.00
 ```
 
-**The fix names the edit.** A list handed to a function by value moves, as always. When the function only reads it, the repair is its declaration, not a copy, and the error says so. The checker has tried that declaration, with every call of the function, before it names it:
+**A list that a function only reads stays.** Since v0.91.1 a list handed to a function by value is used up only when the function really keeps it: returns it, stores it, or hands it to something that does. `Split` keeps the weights here, so the second call has none, and the error names the line that took them:
 
 ```console
 $ sarfar check examples/errors/moved-into-a-helper.sfr
 error[SFR-E0028]: use of moved value `weights`
-  --> examples/errors/moved-into-a-helper.sfr:8:38
-  |
-8 |     echo(spread(money(9.00d, "EUR"), weights))
-  |                                      ^^^^^^^
-  |
-  = expected type: [decimal]
-  = actual type: moved
-  = suggested fix: `spread` only reads `weights`, so let it be borrowed: on line 1 write `spread(total: money[EUR], weights: &[decimal]) -> [money[EUR]]`. The calls stay as they are: each lends `weights`.
-  = docs: docs/diagnostics.md#sfr-e0028
+  --> examples/errors/moved-into-a-helper.sfr:14:38
+   |
+14 |     echo(spread(money(9.00d, "EUR"), weights))
+   |                                      ^^^^^^^
+   |
+   = expected type: [decimal]
+   = actual type: moved
+   = suggested fix: `weights` is moved on line 13. Write `clone(weights)` there in place of `weights`: a copy is moved, and `weights` stays.
+   = docs: docs/diagnostics.md#sfr-e0028
 ```
 
-Where a borrow would not compile, the fix is the `clone` and the line it goes on. An assignment to a binding without `mut`, and `mut x = x`, name the declaration to write.
+The fix is the `clone` and the line it goes on. An assignment to a binding without `mut`, and `mut x = x`, name the declaration to write.
 
 **`Some(d)` binds, it does not compare.** A name alone stands for the one field of a variant that has exactly one. A name that is taken already is refused, because the pattern would accept any value and read as a test for one, as in [`approved.sfr`](../scripts/readme-files/approved.sfr):
 

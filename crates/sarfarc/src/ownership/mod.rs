@@ -201,6 +201,14 @@ pub(crate) struct Moves {
     /// For the diagnostics that would not be there if functions only
     /// borrowed what they take: these functions.
     pub(crate) wants: Vec<Want>,
+    /// Parameters that may as well be lent then: the ones that a value
+    /// which was moved already goes to, and the ones that a body uses again
+    /// after it took them itself.
+    pub(crate) hints: Vec<Want>,
+    /// For a `SFR-E0035` between two arguments, the parameters they go to.
+    pub(crate) blocked: Vec<Want>,
+    /// Where each diagnostic is, also those past the cap.
+    pub(crate) spans: HashSet<Span>,
     /// Every parameter that a function hands on, whole, to another one.
     pub(crate) hands: Vec<Hand>,
     /// The borrow that a `SFR-E0034` is about, by the span of the
@@ -259,6 +267,9 @@ pub(crate) fn check_moves(
 ) -> Moves {
     let mut cx = Checker {
         wants: Vec::new(),
+        hints: Vec::new(),
+        blocked: Vec::new(),
+        spans: HashSet::new(),
         hands: Vec::new(),
         func: None,
         borrowed: HashMap::new(),
@@ -323,7 +334,7 @@ pub(crate) fn check_moves(
                 // them (v0.74), so they are checked before the body moves
                 // anything; a clause itself moves nothing.
                 cx.contracts(&func.contracts, Some(&func.ret));
-                cx.func = Some(&func.name);
+                cx.func = Some(func);
                 cx.block(&func.body);
                 cx.func = None;
                 cx.scopes.pop();
@@ -367,6 +378,9 @@ pub(crate) fn check_moves(
             .map(|(_, d, blame)| (d, blame))
             .collect(),
         wants: cx.wants,
+        hints: cx.hints,
+        blocked: cx.blocked,
+        spans: cx.spans,
         hands: cx.hands,
         borrowed: cx.borrowed,
     }
@@ -379,11 +393,14 @@ const MAX_LOOKAHEAD: u64 = 50_000_000;
 struct Checker<'a> {
     /// See [`Moves`] (v0.91.1).
     wants: Vec<Want>,
+    hints: Vec<Want>,
+    blocked: Vec<Want>,
+    spans: HashSet<Span>,
     hands: Vec<Hand>,
     borrowed: HashMap<Span, String>,
     /// The function whose body is checked, while its parameters are the
     /// outermost scope: not in `main`, a test, or a closure (v0.91.1).
-    func: Option<&'a str>,
+    func: Option<&'a Function>,
     /// Statements looked at so far for the last use of loans (limits).
     looked_ahead: u64,
     file: String,
@@ -1129,7 +1146,7 @@ impl Checker<'_> {
                 // built-in working on the value as it was: the arguments
                 // are checked against each other as any call's are.
                 if let Some(cx) = self.calls.pop() {
-                    self.call_conflicts(&cx.mentions, args);
+                    self.call_conflicts(&cx.mentions, args, None);
                 }
             }
             Expr::Call { callee, args, span } => {
@@ -1230,7 +1247,7 @@ impl Checker<'_> {
             }
         }
         if let Some(cx) = self.calls.pop() {
-            self.call_conflicts(&cx.mentions, args);
+            self.call_conflicts(&cx.mentions, args, callee);
         }
     }
 
@@ -1437,17 +1454,40 @@ impl Checker<'_> {
         self.wants.extend(asked.into_iter().flatten());
     }
 
+    /// The diagnostic at `at` is about `name`. When that is a parameter of
+    /// the function being checked, it may be the function's own use of it
+    /// that a loan would not mind: a loop over a list takes the list, and
+    /// one over a borrowed list does not.
+    fn hint_own(&mut self, at: Span, name: &str) {
+        let Some(func) = self.func else {
+            return;
+        };
+        if self.resolve(name) != Some(0) {
+            return;
+        }
+        if let Some(index) = func.params.iter().position(|param| param.name == name) {
+            self.hints.push(Want {
+                at,
+                call: at,
+                func: func.name.clone(),
+                index,
+            });
+        }
+    }
+
     /// `part`, just checked, may have been refused as moved out of a stored
     /// value (`SFR-E0029`) where it goes `into` a function.
     fn want_part(&mut self, part: &Expr, to: Taker) {
         let span = part.span();
-        let refused = to != Taker::Other
-            && self
-                .diagnostics
-                .last()
-                .is_some_and(|(_, d, _)| d.span == span && d.id == ErrorId::MoveOutOfIndex.code());
+        let refused = self
+            .diagnostics
+            .last()
+            .is_some_and(|(_, d, _)| d.span == span && d.id == ErrorId::MoveOutOfIndex.code());
         if refused {
             self.want(span, &[Taken { span, to }]);
+            if let Some(name) = root_name(part) {
+                self.hint_own(span, name);
+            }
         }
     }
 
@@ -1471,6 +1511,17 @@ impl Checker<'_> {
             );
             self.blame(name, moves.to_vec());
             self.want(span, &moves);
+            // Where it would go now takes it no more than the first did,
+            // perhaps: it is asked at once, not after the first is lent to.
+            if let (Taker::Param { callee, index }, Mode::Move) = (&self.into, mode) {
+                self.hints.push(Want {
+                    at: span,
+                    call: span,
+                    func: callee.clone(),
+                    index: *index,
+                });
+            }
+            self.hint_own(span, name);
             return;
         }
         if let Some(holder) = self.loan_on(name, true) {
@@ -1609,7 +1660,7 @@ impl Checker<'_> {
         if let (Taker::Param { callee, index }, Some(func)) = (&to, self.func) {
             if self.resolve(name) == Some(0) {
                 self.hands.push(Hand {
-                    func: func.to_string(),
+                    func: func.name.clone(),
                     param: name.to_string(),
                     to: Want {
                         at: span,
@@ -1832,6 +1883,7 @@ impl Checker<'_> {
                 to: pending.to.clone(),
             }];
             self.want(pending.span, &moves);
+            self.hint_own(pending.span, name);
             self.blame(name, moves);
         }
     }
@@ -1865,6 +1917,7 @@ impl Checker<'_> {
         expected: Option<String>,
         actual: Option<String>,
     ) {
+        self.spans.insert(span);
         // A diagnostic that waited may sort ahead of others, so keep a
         // few more than the cap until they are sorted.
         if self.diagnostics.len() >= 2 * MAX_DIAGNOSTICS {

@@ -41,6 +41,7 @@ The table lists every area of SARFAR, with the version that added it and what it
 | Static type checking with local inference | ✅ Implemented and tested |
 | Checked arithmetic, division-by-zero and bounds checks | ✅ Implemented and tested |
 | Ownership: moves, `clone`, use-after-move errors | ✅ Implemented and tested |
+| A by-value parameter that its function only reads leaves the value to the caller, in the file that declares the function (v0.91.1) | ✅ Implemented and tested |
 | Strings as plain values, copied like `int` when passed, bound, returned, captured, or read out of a stored or borrowed container (v0.68) | ✅ Implemented and tested (containers of strings still move as a whole) |
 | Moves checked per path: a move on a path that ends in `return` or `panic` does not count on the others, nor as `SFR-E0030` in a loop; `break` leaves the value moved after the loop; a loop may run zero times (v0.69) | ✅ Implemented and tested (a loop's loan still holds on a returning path, `SFR-E0035`) |
 | Borrowing: `&x` / `&mut x` arguments, `&T` / `&mut T` parameters, `for x in &xs`, exclusivity checks | ✅ Implemented and tested (second-class references) |

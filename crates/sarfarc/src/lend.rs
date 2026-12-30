@@ -27,16 +27,17 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, ErrorId};
 use crate::ownership::{Hand, Moves, Want};
 use crate::sources::file_index;
 use crate::span::{Pos, Span};
 use crate::types::TypeCheck;
 
-/// How often a program is checked again, at most. One round is what most
-/// programs take, since what a function hands on is followed first; another
-/// one is for what only shows once a parameter is a loan.
-const MAX_ROUNDS: usize = 8;
+/// How often a program is checked again, at most. Once is what most
+/// programs take, since what a function hands on is followed first; the
+/// others are for what only shows once a parameter is a loan. A program
+/// that would take more is refused as it was.
+const MAX_CHECKS: usize = 16;
 
 /// The parameters that are lent, by the name the checkers have for their
 /// function, with the file it is declared in.
@@ -124,54 +125,111 @@ pub(crate) fn infer(
     first: &Moves,
     check: &dyn Fn(&Lent) -> (TypeCheck, Moves),
 ) -> Option<Lending> {
-    if first.wants.is_empty() {
+    if first.wants.is_empty() && first.hints.is_empty() {
         return None;
     }
     let mut search = Search::new(program, &first.hands);
-    if !search.ask(&first.wants) {
+    if !search.ask(first) {
         return None;
     }
-    let known: HashSet<Span> = first.found.iter().map(|(d, _)| d.span).collect();
-    // That a parameter is borrowed is news to a program that did not say so.
-    let news = |span: Span, now: &Moves| {
-        now.borrowed.contains_key(&span) && !first.borrowed.contains_key(&span)
+    // An error where there was none is new, and so is one that speaks of a
+    // loan where none did: the program did not say that anything is lent.
+    let loan = [ErrorId::MoveOutOfBorrow, ErrorId::BorrowConflict].map(ErrorId::code);
+    let old: HashSet<(&str, Span)> = first
+        .found
+        .iter()
+        .map(|(d, _)| (d.id.as_str(), d.span))
+        .collect();
+    let is_new = |d: &Diagnostic| {
+        let of_a_loan = loan.contains(&d.id.as_str());
+        !first.spans.contains(&d.span) || of_a_loan && !old.contains(&(d.id.as_str(), d.span))
     };
-    for _ in 0..MAX_ROUNDS {
-        let (typed, moves) = check(&search.lent);
-        // Moves are only looked at in a program whose types are right.
-        let right = typed.diagnostics.is_empty();
-        let new: Vec<&Diagnostic> = if right {
+    // Moves are only looked at in a program whose types are right.
+    let news = |typed: &TypeCheck, moves: &Moves| -> Vec<Span> {
+        if typed.diagnostics.is_empty() {
             let found = moves.found.iter().map(|(d, _)| d);
-            found
-                .filter(|d| !known.contains(&d.span) || news(d.span, &moves))
-                .collect()
+            found.filter(|d| is_new(d)).map(|d| d.span).collect()
         } else {
-            typed.diagnostics.iter().collect()
-        };
-        let mut changed = false;
-        for diagnostic in &new {
+            typed.diagnostics.iter().map(|d| d.span).collect()
+        }
+    };
+    let checks = std::cell::Cell::new(0);
+    let check = |lent: &Lent| {
+        checks.set(checks.get() + 1);
+        (checks.get() <= MAX_CHECKS).then(|| check(lent))
+    };
+    loop {
+        let (typed, moves) = check(&search.lent)?;
+        let right = typed.diagnostics.is_empty();
+        let new = news(&typed, &moves);
+        let mut lost: Vec<Param> = Vec::new();
+        // Functions that do more than read one of several parameters.
+        let mut unclear: Vec<String> = Vec::new();
+        for at in &new {
             // Another function would have to borrow as well: it is asked.
-            let mut asked = moves.wants.iter().filter(|w| w.at == diagnostic.span);
+            let mut asked = moves.wants.iter().filter(|want| want.at == *at);
             if right && asked.clone().next().is_some() && asked.all(|want| search.possible(want)) {
                 continue;
             }
-            // Otherwise the function around it does more than read, or, in
-            // code around the calls, the loans are in the way: then nothing
-            // is lent.
-            let named = moves.borrowed.get(&diagnostic.span).filter(|_| right);
-            search.give_up(diagnostic.span, named.map(String::as_str))?;
-            changed = true;
+            // Two loans of one call are in each other's way.
+            let blocked = moves.blocked.iter().filter(|w| right && w.at == *at);
+            let blocked = search.lent_by(blocked);
+            if !blocked.is_empty() {
+                lost.extend(blocked);
+                continue;
+            }
+            // The function around it does more than read. Where there is
+            // none, nothing is lent.
+            let func = search.around(*at)?;
+            let held = search.held(&func);
+            let params = &search.helpers[&func].0.params;
+            let named = moves.borrowed.get(at).filter(|_| right);
+            let named = |param: &&Param| named == Some(&params[param.1].name);
+            if let Some(param) = held.iter().find(named) {
+                lost.push(param.clone());
+            } else if held.len() == 1 {
+                lost.extend(held);
+            } else if !unclear.contains(&func) {
+                unclear.push(func);
+            }
         }
-        let done = new.is_empty();
-        changed |= right && search.ask(&moves.wants);
+        // Which of them it is shows when each is lent alone.
+        let most = unclear.iter().map(|func| search.held(func).len()).max();
+        let mut guilty: Vec<Param> = Vec::new();
+        for nth in 0..most.unwrap_or(0) {
+            let mut alone = search.lent.clone();
+            let mut tried: Vec<Param> = Vec::new();
+            for func in &unclear {
+                for (at, param) in search.held(func).into_iter().enumerate() {
+                    if at == nth {
+                        tried.push(param);
+                    } else {
+                        alone.remove(&param.0, param.1);
+                    }
+                }
+            }
+            let (typed, moves) = check(&alone)?;
+            let new = news(&typed, &moves);
+            tried.retain(|param| new.iter().any(|at| search.is_in(*at, &param.0)));
+            guilty.extend(tried);
+        }
+        for func in &unclear {
+            let any = guilty.iter().any(|param| param.0 == *func);
+            if !any {
+                guilty.extend(search.held(func));
+            }
+        }
+        lost.extend(guilty);
+        let shrank = !lost.is_empty();
+        search.take(lost);
+        let grew = right && search.ask(&moves);
         if search.lent.0.is_empty() {
             return None;
         }
-        if !changed {
-            return done.then_some(Lending { typed, moves });
+        if !shrank && !grew {
+            return new.is_empty().then_some(Lending { typed, moves });
         }
     }
-    None
 }
 
 impl<'p> Search<'p> {
@@ -204,17 +262,15 @@ impl<'p> Search<'p> {
             };
             let giver = (hand.func.clone(), at);
             let taker = (hand.to.func.clone(), hand.to.index);
-            // One that cannot be lent to keeps what it is given.
+            // What another function does with it shows when it is tried: one
+            // of the prelude may take a copy where it is given a loan.
             if search.lendable(&hand.to).is_none() {
-                search.taken.insert(giver);
                 continue;
             }
             let to = search.to.entry(giver.clone()).or_default();
             to.push(taker.clone());
             search.from.entry(taker).or_default().push(giver);
         }
-        let taken: Vec<Param> = search.taken.iter().cloned().collect();
-        search.take(taken);
         search
     }
 
@@ -240,10 +296,12 @@ impl<'p> Search<'p> {
         self.lendable(want).is_some() && !self.taken.contains(&(want.func.clone(), want.index))
     }
 
-    /// Lend what `wants` ask for, and what those functions hand it on to;
-    /// whether anything was added. A value that something else took as well
-    /// stays taken, so the others that took it are not asked.
-    fn ask(&mut self, wants: &[Want]) -> bool {
+    /// Lend what the diagnostics of `moves` ask for, and what those
+    /// functions hand it on to; whether anything was added. A value that
+    /// something else took as well stays taken, so the others that took it
+    /// are not asked.
+    fn ask(&mut self, moves: &Moves) -> bool {
+        let wants = &moves.wants;
         let hopeless: HashSet<Span> = wants
             .iter()
             .filter(|want| !self.possible(want))
@@ -252,6 +310,7 @@ impl<'p> Search<'p> {
         let mut next: Vec<Param> = wants
             .iter()
             .filter(|want| !hopeless.contains(&want.at))
+            .chain(moves.hints.iter().filter(|hint| self.possible(hint)))
             .map(|want| (want.func.clone(), want.index))
             .collect();
         let mut grew = false;
@@ -269,29 +328,34 @@ impl<'p> Search<'p> {
         grew
     }
 
-    /// The code at `at` does not check with the loans. Take back the
-    /// parameters of the function it is in, or the one `named` there, and
-    /// every parameter that is handed on to them. `None` outside of the
-    /// functions that are lent to.
-    fn give_up(&mut self, at: Span, named: Option<&str>) -> Option<()> {
+    /// The parameters among `asked` that are lent to where they are asked.
+    fn lent_by<'w>(&self, asked: impl Iterator<Item = &'w Want>) -> Vec<Param> {
+        asked
+            .filter(|want| self.lent.at_call(&want.func, want.index, want.call))
+            .map(|want| (want.func.clone(), want.index))
+            .collect()
+    }
+
+    /// The parameters of `func` that are lent, in order.
+    fn held(&self, func: &str) -> Vec<Param> {
+        let params = 0..self.helpers[func].0.params.len();
+        params
+            .filter(|index| self.lent.holds(func, *index))
+            .map(|index| (func.to_string(), index))
+            .collect()
+    }
+
+    /// The function with a lent parameter that the code at `at` is in.
+    fn around(&self, at: Span) -> Option<String> {
+        let mut names = self.lent.0.keys();
+        names.find(|name| self.is_in(at, name)).cloned()
+    }
+
+    fn is_in(&self, at: Span, func: &str) -> bool {
         let place = |pos: Pos| (pos.line, pos.column);
-        let name = self.lent.0.keys().find(|name| {
-            self.helpers.get(name.as_str()).is_some_and(|(func, _)| {
-                place(func.span.start) <= place(at.start) && place(at.end) <= place(func.span.end)
-            })
-        });
-        let name = name?.clone();
-        let params = &self.helpers[&name].0.params;
-        let held = (0..params.len()).filter(|index| self.lent.holds(&name, *index));
-        let one = held
-            .clone()
-            .filter(|index| named == Some(params[*index].name.as_str()));
-        let mut lost: Vec<Param> = one.map(|index| (name.clone(), index)).collect();
-        if lost.is_empty() {
-            lost = held.map(|index| (name.clone(), index)).collect();
-        }
-        self.take(lost);
-        Some(())
+        self.helpers.get(func).is_some_and(|(func, _)| {
+            place(func.span.start) <= place(at.start) && place(at.end) <= place(func.span.end)
+        })
     }
 
     /// These parameters are not only read, so neither are the ones that
