@@ -348,7 +348,7 @@ main {
 
 **No rule above is weaker for it, and the two checkers decide.** When a program is refused because functions took a value that is used again, or that is not the caller's to give (`SFR-E0028`, `SFR-E0029`, `SFR-E0030`, `SFR-E0034`, `SFR-E0035`), it is type-checked and move-checked once more, with those parameters as borrows: each body is checked as if the parameter were written `&[decimal]`, and each call lends the place it is given. If both checkers accept the program that way, that is the program, and it runs with the loans they checked. If not, the parameter that a body does more than read with is taken by value again, and so is every one that is handed on to it. A program that is accepted as it is written is never looked at again, so it means and costs what it did.
 
-So these still use the value up, and a later use is still refused: returning the parameter, on any path; storing it in a struct, a list, a map, or a variant; binding it to another name; capturing it in a closure; handing it to a function value, or to a function that does one of these; and taking its elements apart for good, `for row in rows { kept.push(row) }`. What only reads is what a borrow allows: `len`, an index, a field of a copied type, a loop, a comparison, `match`, `clone`, a contract's clause, and a call of a function that only reads. A loop over the parameter itself, `for x in xs`, is one over a borrow then, so the function may use `xs` after it, too.
+So these still use the value up, and a later use is still refused: returning the parameter, on any path; storing it in a struct, a list, a map, or a variant; binding it to another name; capturing it in a closure; handing it to a function value, or to a function that does one of these; and taking its elements apart for good, `for row in rows { kept.push(row) }`. What only reads is what a borrow allows: `len`, an index, a field of a copied type, a loop, a comparison, `match`, `clone`, a contract's clause, and a call of a function that only reads. A `match` copies what it binds, so an arm may keep or return that copy. A loop over the parameter itself, `for x in xs`, is one over a borrow then, so the function may use `xs` after it, too.
 
 **While the function runs the value is lent,** with every rule of a loan: another argument of the call may not change it (`f(xs, &mut xs)` is refused), and the body cannot write to it, as it never could to a parameter.
 
@@ -356,7 +356,7 @@ So these still use the value up, and a later use is still refused: returning the
 
 **What to declare.** `&[decimal]` still says more: it holds for every caller, and a later change of the body that keeps the list is an error in the body, not at the calls. A by-value parameter does not promise that a value is used once; a function that has to use one up must keep it or change it.
 
-**Limits.** The program is checked at most 16 more times, and one that would take more is refused as it was. Most take one: what a function hands on is followed first.
+**Limits.** The program is checked at most 16 more times, and one that would take more is refused as it was, or for the function whose parameters could not be told apart in that time. Most take one: what a function hands on is followed first. The worst program found takes about ten times as long to check as it did.
 
 ### Element borrows and `&mut` loops (v0.5)
 

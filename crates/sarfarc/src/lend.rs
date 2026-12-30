@@ -33,11 +33,15 @@ use crate::sources::file_index;
 use crate::span::{Pos, Span};
 use crate::types::TypeCheck;
 
-/// How often a program is checked again, at most. Once is what most
-/// programs take, since what a function hands on is followed first; the
-/// others are for what only shows once a parameter is a loan. A program
-/// that would take more is refused as it was.
-const MAX_CHECKS: usize = 16;
+/// How often a program is checked again with all that is lent, at most. Once
+/// is what most programs take, since what a function hands on is followed
+/// first; the others are for what only shows once a parameter is a loan. A
+/// program that would take more is refused as it was.
+const MAX_ROUNDS: usize = 10;
+
+/// How often it is checked to find which parameter of a function is to
+/// blame. Past that all of them are.
+const MAX_PROBES: usize = 6;
 
 /// The parameters that are lent, by the name the checkers have for their
 /// function, with the file it is declared in.
@@ -153,13 +157,9 @@ pub(crate) fn infer(
             typed.diagnostics.iter().map(|d| d.span).collect()
         }
     };
-    let checks = std::cell::Cell::new(0);
-    let check = |lent: &Lent| {
-        checks.set(checks.get() + 1);
-        (checks.get() <= MAX_CHECKS).then(|| check(lent))
-    };
-    loop {
-        let (typed, moves) = check(&search.lent)?;
+    let mut probes = 0;
+    for _ in 0..MAX_ROUNDS {
+        let (typed, moves) = check(&search.lent);
         let right = typed.diagnostics.is_empty();
         let new = news(&typed, &moves);
         let mut lost: Vec<Param> = Vec::new();
@@ -197,6 +197,15 @@ pub(crate) fn infer(
         let most = unclear.iter().map(|func| search.held(func).len()).max();
         let mut guilty: Vec<Param> = Vec::new();
         for nth in 0..most.unwrap_or(0) {
+            if probes == MAX_PROBES {
+                let held = unclear.iter().flat_map(|func| {
+                    let held = search.held(func).into_iter();
+                    held.skip(nth)
+                });
+                guilty.extend(held);
+                break;
+            }
+            probes += 1;
             let mut alone = search.lent.clone();
             let mut tried: Vec<Param> = Vec::new();
             for func in &unclear {
@@ -208,7 +217,7 @@ pub(crate) fn infer(
                     }
                 }
             }
-            let (typed, moves) = check(&alone)?;
+            let (typed, moves) = check(&alone);
             let new = news(&typed, &moves);
             tried.retain(|param| new.iter().any(|at| search.is_in(*at, &param.0)));
             guilty.extend(tried);
@@ -230,6 +239,7 @@ pub(crate) fn infer(
             return new.is_empty().then_some(Lending { typed, moves });
         }
     }
+    None
 }
 
 impl<'p> Search<'p> {

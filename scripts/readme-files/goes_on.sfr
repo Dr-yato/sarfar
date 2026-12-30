@@ -1,12 +1,13 @@
-how_many(xs: [int]) -> int {
-    return len(xs)
+with_total(xs: [int]) -> [int] {
+    mut all := xs
+    all.push(sum(all))
+    return all
 }
 
 main {
     seen := [1, 2]
     if len(seen) > 1 {
-        n := how_many(seen)
-        echo(n)
+        echo(with_total(seen))
     }
     echo(seen)
 }
