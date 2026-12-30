@@ -279,6 +279,19 @@ fn a_reader_does_not_excuse_a_keeper() {
     );
 }
 
+/// What is said of a function that keeps a value speaks of the program as it
+/// is written, where nothing is borrowed.
+#[test]
+fn a_keeper_is_not_told_of_a_loan() {
+    let src = "size(xs: [int]) -> int {\n    return len(xs)\n}\n\nkeep(xs: [int]) -> [int] {\n    return xs\n}\n\nf(xs: [int]) -> int {\n    n := size(xs) + len(keep(xs))\n    return n + size(xs)\n}\n\nmain {\n    a := [1]\n    echo(f(a))\n    echo(f(a))\n}\n";
+    let report = check_source("test.sfr", src);
+    assert!(!report.diagnostics.is_empty());
+    for d in &report.diagnostics {
+        assert_eq!(d.id, "SFR-E0028", "{}", d.message);
+        assert!(!d.message.contains("borrowed"), "{}", d.message);
+    }
+}
+
 /// While a function reads a value, nothing may change it.
 #[test]
 fn a_loan_keeps_its_rules() {

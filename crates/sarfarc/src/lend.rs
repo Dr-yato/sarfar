@@ -132,13 +132,19 @@ pub(crate) fn infer(
         return None;
     }
     let known: HashSet<Span> = first.found.iter().map(|(d, _)| d.span).collect();
+    // That a parameter is borrowed is news to a program that did not say so.
+    let news = |span: Span, now: &Moves| {
+        now.borrowed.contains_key(&span) && !first.borrowed.contains_key(&span)
+    };
     for _ in 0..MAX_ROUNDS {
         let (typed, moves) = check(&search.lent);
         // Moves are only looked at in a program whose types are right.
         let right = typed.diagnostics.is_empty();
         let new: Vec<&Diagnostic> = if right {
             let found = moves.found.iter().map(|(d, _)| d);
-            found.filter(|d| !known.contains(&d.span)).collect()
+            found
+                .filter(|d| !known.contains(&d.span) || news(d.span, &moves))
+                .collect()
         } else {
             typed.diagnostics.iter().collect()
         };
