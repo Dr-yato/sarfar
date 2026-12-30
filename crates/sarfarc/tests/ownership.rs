@@ -102,7 +102,7 @@ main {
     assert_static(
         "\
 take(xs: [int]) -> int {
-    return 1
+    return len([xs])
 }
 
 main {
@@ -155,7 +155,7 @@ main {
     assert_static(
         "\
 take(s: [int]) -> int {
-    return 1
+    return len([s])
 }
 
 main {
@@ -249,7 +249,7 @@ main {
     assert_static(
         "\
 take(s: [int]) -> int {
-    return 1
+    return len([s])
 }
 
 main {
@@ -265,7 +265,7 @@ main {
     assert_static(
         "\
 take(s: [int]) -> int {
-    return 1
+    return len([s])
 }
 
 main {
@@ -392,7 +392,7 @@ fn moving_an_outer_value_inside_a_loop_is_rejected() {
     let report = assert_static(
         "\
 take(s: [string]) -> int {
-    return 1
+    return len([s])
 }
 
 main {
@@ -415,7 +415,7 @@ main {
     assert_static(
         "\
 take(xs: [int]) -> int {
-    return 1
+    return len([xs])
 }
 
 main {
@@ -431,7 +431,7 @@ main {
     assert_run(
         "\
 take(s: [string]) -> int {
-    return 1
+    return len([s])
 }
 
 main {
@@ -477,7 +477,7 @@ fn arguments_move_left_to_right() {
     assert_static(
         "\
 pair(a: [string], b: [string]) -> int {
-    return 1
+    return len([a]) + len([b]) - 1
 }
 
 main {
@@ -490,7 +490,7 @@ main {
     assert_run(
         "\
 pair(a: [string], b: [string]) -> int {
-    return 1
+    return len([a]) + len([b]) - 1
 }
 
 main {
@@ -507,7 +507,7 @@ fn short_circuit_still_counts_as_a_move() {
     assert_static(
         "\
 moved(s: [string]) -> bool {
-    return true
+    return len([s]) == 1
 }
 
 main {

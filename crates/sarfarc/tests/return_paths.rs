@@ -64,7 +64,7 @@ main {
 fn a_move_in_a_branch_that_does_not_return_is_still_a_move() {
     let src = "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(flag: bool) -> [int] {
@@ -358,7 +358,7 @@ fn a_move_in_a_loop_that_can_reach_the_next_iteration_is_still_e0030() {
     // A move followed by a `return` in only one inner arm.
     let src = "\
 total(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(rows: [int], a: bool) -> int {
@@ -381,7 +381,7 @@ main {
     // A move, then `continue`.
     let src = "\
 total(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(rows: [int]) -> int {
@@ -405,7 +405,7 @@ main {
     // A move at the end of the body.
     let src = "\
 total(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(rows: [int]) -> int {
@@ -482,7 +482,7 @@ main {
     // there is SFR-E0030 even when the body returns.
     let src = "\
 total(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f() -> int {
@@ -817,7 +817,7 @@ main {
     // `?` does not end the path when it succeeds.
     let src = "\
 size(xs: [int]) -> Result[int, string] {
-    return Result.Ok(value: len(xs))
+    return Result.Ok(value: len([xs][0]))
 }
 
 f(xs: [int]) -> Result[int, string] {
@@ -833,7 +833,7 @@ main {
     assert_eq!(ids(src), ["SFR-E0028"]);
     let src = "\
 size(xs: [int]) -> Result[int, string] {
-    return Result.Ok(value: len(xs))
+    return Result.Ok(value: len([xs][0]))
 }
 
 f(rows: [[int]]) -> Result[int, string] {
@@ -855,7 +855,7 @@ main {
 fn a_return_inside_a_closure_does_not_end_the_loop_around_it() {
     let src = "\
 total(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(rows: [int]) -> int {
@@ -900,7 +900,7 @@ fn diagnostics_stay_in_source_order() {
     // where it was, before a later use of the moved value.
     let src = "\
 total(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(rows: [int]) -> int {
@@ -1072,7 +1072,7 @@ fn a_path_does_not_end_inside_the_right_side_of_and_or() {
         // In an `if` branch: `xs` is moved after it.
         "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(xs: [int], a: bool) -> int {
@@ -1090,7 +1090,7 @@ main {
         // `&&`.
         "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(xs: [int], a: bool) -> int {
@@ -1108,7 +1108,7 @@ main {
         // A value `match` whose arms all panic.
         "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(xs: [int], o: Option[int]) -> int {
@@ -1126,7 +1126,7 @@ main {
         // In a `match` guard.
         "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(xs: [int], o: Option[int]) -> int {
@@ -1150,7 +1150,7 @@ main {
     // In a loop body: the move reaches the next iteration.
     let src = "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(xs: [int], a: bool) -> int {
@@ -1170,7 +1170,7 @@ main {
     // In a `while` condition: the body and the code after the loop run.
     let src = "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(xs: [int], a: bool) -> int {
@@ -1195,7 +1195,7 @@ main {
     assert_run(
         "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(xs: [int], a: bool) -> int {
@@ -1240,7 +1240,7 @@ main {
 fn a_move_in_a_loop_is_reported_once_whatever_paths_go_round() {
     let src = "\
 consume(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 f(n: int) -> int {

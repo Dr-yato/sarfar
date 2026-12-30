@@ -439,7 +439,14 @@ impl Checker {
         for (idx, arg) in args.iter().enumerate() {
             let arg = reborrowed[idx].as_ref().unwrap_or(arg);
             self.allow_borrow = true;
-            if let Some(param) = sig.params.get(idx) {
+            // A place goes as a loan to a parameter that is lent (v0.91.1).
+            // Anything else is a value nobody has, which goes as it is.
+            let lent = sig.params.get(idx).filter(|_| {
+                self.lent.at_call(name, idx, arg.span())
+                    && place_parts(arg).is_some_and(|(root, _, _)| self.lookup(root).is_some())
+            });
+            let lent = lent.map(|param| Type::Ref(Box::new(param.clone())));
+            if let Some(param) = lent.as_ref().or(sig.params.get(idx)) {
                 if self.lambda_waits(arg, param, &subst) {
                     waiting.push((arg, param.clone()));
                 } else {

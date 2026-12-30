@@ -361,7 +361,7 @@ for (_, _, c) in [(1, 2, 3)] {
 
 #[test]
 fn a_for_pattern_follows_the_move_and_borrow_rules() {
-    let take = "take(s: [string]) -> int {\n    return len(s)\n}\n\n";
+    let take = "take(s: [string]) -> int {\n    return len([s][0])\n}\n\n";
     assert_static(
         &main_of("pairs := [(\"a\", 1)]\nfor (s, n) in pairs {\n    echo(s)\n}\necho(pairs)"),
         "SFR-E0028",

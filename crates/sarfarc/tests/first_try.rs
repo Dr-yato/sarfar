@@ -171,22 +171,21 @@ main {
 
 const SPREAD_OUT: &str = "[EUR 14.29, EUR 28.57, EUR 57.14]\n[EUR 1.43, EUR 2.86, EUR 5.71]\n";
 
+/// Until v0.91 each of these was `SFR-E0028` or `SFR-E0030`, whose fix was
+/// to declare the parameter `&T`. It is lent without that now
+/// (`tests/helpers_that_read.rs`).
 #[test]
-fn a_list_a_helper_only_reads_is_fixed_in_the_helpers_declaration() {
-    let d = only(SPREAD, "SFR-E0028");
-    assert_eq!(
-        fix(&d),
-        "`spread` only reads `wt`, so let it be borrowed: on line 1 write `spread(total: money[EUR], weights: &[decimal]) -> [money[EUR]]`. The calls stay as they are: each lends `wt`."
-    );
-    let pasted = paste_declarations(SPREAD, fix(&d));
-    assert_run(&pasted, SPREAD_OUT);
-    // The same amounts as with a copy.
+fn a_list_a_helper_only_reads_stays() {
+    assert_run(SPREAD, SPREAD_OUT);
+    // The same amounts as with the borrow written, and as with a copy.
+    let declared = SPREAD.replacen("weights: [decimal]", "weights: &[decimal]", 1);
+    assert_run(&declared, SPREAD_OUT);
     let cloned = SPREAD.replacen("\"EUR\"), wt)", "\"EUR\"), clone(wt))", 1);
     assert_run(&cloned, SPREAD_OUT);
 }
 
 #[test]
-fn every_parameter_and_every_function_behind_the_errors_is_named_once() {
+fn every_parameter_and_every_function_behind_the_errors_is_lent() {
     let src = "\
 lens(xs: [int], ys: [int]) -> int {
     return len(xs) + len(ys)
@@ -205,61 +204,37 @@ main {
     echo(add(b))
 }
 ";
-    let found = diagnostics(src);
-    assert_eq!(found.len(), 3, "{}", render_human(&found));
-    let both = "on line 1 write `lens(xs: &[int], ys: &[int]) -> int`";
-    assert!(fix(&found[0]).contains(both), "{}", fix(&found[0]));
-    assert!(fix(&found[2]).contains(both), "{}", fix(&found[2]));
-    // The third use of `a` comes after a move by each function.
-    assert!(
-        fix(&found[1])
-            .starts_with("`lens` and `add` only read `a`, so let it be borrowed: on line 1 write"),
-        "{}",
-        fix(&found[1])
-    );
-    // Pasting all of them gives a program that runs.
-    let mut pasted = src.to_string();
-    for d in &found {
-        pasted = paste_declarations(&pasted, fix(d));
-    }
-    assert_run(&pasted, "3\n3\n3\n3\n");
+    assert_run(src, "3\n3\n3\n3\n");
 }
 
 #[test]
 fn methods_generic_functions_and_moves_in_a_loop_too() {
-    for (src, declared, out) in [
+    for (src, out) in [
         (
             "struct Order {\n    items: [int]\n}\n\nimpl Order {\n    total(self: Order) -> int {\n        return sum(self.items)\n    }\n}\n\nmain {\n    o := Order(items: [1, 2])\n    echo(o.total())\n    echo(o.total())\n}\n",
-            "on line 6 write `total(self: &Order) -> int`",
             "3\n3\n",
         ),
         (
             "size[T](xs: [T]) -> int {\n    return len(xs)\n}\n\nmain {\n    a := [true]\n    echo(size(a))\n    echo(size(a))\n}\n",
-            "on line 1 write `size[T](xs: &[T]) -> int`",
             "1\n1\n",
         ),
         (
             "pub size(xs: [int]) -> int {\n    return len(xs)\n}\n\nmain {\n    a := [1]\n    for i in 0..2 {\n        echo(size(a) + i)\n    }\n}\n",
-            "on line 1 write `pub size(xs: &[int]) -> int`",
             "1\n2\n",
         ),
         (
             "show(xs: [int]) {\n    echo(xs)\n}\n\nmain {\n    a := [1]\n    if len(a) > 0 {\n        show(a)\n    }\n    show(a)\n}\n",
-            "on line 1 write `show(xs: &[int])`",
             "[1]\n[1]\n",
         ),
     ] {
-        let found = diagnostics(src);
-        assert_eq!(found.len(), 1, "{}", render_human(&found));
-        assert!(fix(&found[0]).contains(declared), "{}", fix(&found[0]));
-        assert_run(&paste_declarations(src, fix(&found[0])), out);
+        assert_run(src, out);
     }
 }
 
-/// Programs where declaring the parameter a borrow would not compile, or
-/// where nothing in this file could be changed: the fix is a copy.
+/// Programs where something takes the value for good: they are refused, and
+/// the fix is a copy.
 #[test]
-fn a_borrow_is_not_offered_where_it_would_not_compile() {
+fn a_value_that_is_really_taken_gets_a_copy() {
     for (src, out) in [
         // The function keeps the list.
         (
@@ -270,11 +245,6 @@ fn a_borrow_is_not_offered_where_it_would_not_compile() {
         (
             "struct Box {\n    xs: [int]\n}\n\nput(xs: [int]) -> Box {\n    return Box(xs: xs)\n}\n\nmain {\n    a := [1]\n    b := put(a)\n    echo(a)\n    echo(b)\n}\n",
             "[1]\nBox(xs: [1])\n",
-        ),
-        // Another call passes a value with no name, which cannot be lent.
-        (
-            "size(xs: [int]) -> int {\n    return len(xs)\n}\n\nmain {\n    a := [1]\n    n := size(a)\n    echo(size([1, 2]) + n)\n    echo(a)\n}\n",
-            "3\n[1]\n",
         ),
         // The body changes a copy of its own.
         (
@@ -325,9 +295,15 @@ main {
     echo(a)
 }
 ";
-    let d = only(src, "SFR-E0028");
-    assert!(fix(&d).starts_with("`size` only reads `a`"), "{}", fix(&d));
-    assert_run(&paste_declarations(src, fix(&d)), "[1]\n[2]\n");
+    assert_run(src, "[1]\n[2]\n");
+    // With no new value `keep` alone is to blame, on its line.
+    let kept = src.replace("        a = [2]\n", "");
+    let d = only(&kept, "SFR-E0028");
+    assert_eq!(
+        fix(&d),
+        "`a` is moved on line 12. Write `clone(a)` there in place of `a`: a copy is moved, and `a` stays."
+    );
+    assert_run(&paste_clone(&kept, &d), "[1]\n[1]\n");
 }
 
 #[test]
@@ -424,32 +400,15 @@ fn a_function_of_another_file_is_not_told_to_change() {
     );
 }
 
-/// Review of v0.81: two edits of which one needs the other are written
-/// together, and an edit in another file is never named by its line.
-#[test]
-fn edits_that_depend_on_each_other_are_written_together() {
-    let src = "f(v: [int]) -> int {\n    return len(v)\n}\n\ng(w: [int]) -> int {\n    return f(w)\n}\n\nmain {\n    a := [1]\n    echo(f(a))\n    echo(a)\n    b := [2]\n    echo(g(b))\n    echo(b)\n}\n";
-    let found = diagnostics(src);
-    assert_eq!(found.len(), 2);
-    assert_eq!(
-        fix(&found[1]),
-        "`g` only reads `b`, so let it be borrowed: on line 5 write `g(w: &[int]) -> int`. That needs `f` declared the same way: on line 1 write `f(v: &[int]) -> int`. The calls stay as they are: each lends `b`."
-    );
-    // The first alone leaves only the second error, and the second alone
-    // leaves none.
-    let first = paste_declarations(src, fix(&found[0]));
-    assert_eq!(ids(&first), ["SFR-E0028"]);
-    assert_run(&paste_declarations(src, fix(&found[1])), "1\n[1]\n1\n[2]\n");
-}
-
-/// Two files with the same error: each fix names lines of its own file.
+/// Two files with the same shape: a call is lent to in the file that
+/// declares the function, and each fix names lines of its own file.
 #[test]
 fn a_fix_never_names_a_line_of_another_file() {
     let dir = std::env::temp_dir().join(format!("sarfar-two-files-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("lib.sfr"),
-        "look(v: [int]) -> int {\n    return len(v)\n}\n\nuse_it() {\n    a := [1]\n    echo(look(a))\n    echo(a)\n}\n",
+        "look(v: [int]) -> int {\n    return len(v)\n}\n\nuse_it() {\n    a := [1]\n    echo(look(a))\n    echo(a)\n    b := [a]\n    echo(a)\n}\n",
     )
     .unwrap();
     let main = "import \"lib.sfr\"\n\nmain {\n    b := [1]\n    echo(look(b))\n    echo(b)\n    use_it()\n}\n";
@@ -461,70 +420,18 @@ fn a_fix_never_names_a_line_of_another_file() {
     std::fs::remove_dir(&dir).unwrap();
     assert_eq!(report.diagnostics.len(), 2);
     for d in &report.diagnostics {
-        if d.file.ends_with("lib.sfr") {
-            assert!(
-                fix(d).contains("on line 1 write `look(v: &[int]) -> int`"),
-                "{}",
-                fix(d)
-            );
+        let (name, line) = if d.file.ends_with("lib.sfr") {
+            assert_eq!(d.span.start.line, 10);
+            ("a", 9)
         } else {
-            assert_eq!(
-                fix(d),
-                "`b` is moved on line 5. Write `clone(b)` there in place of `b`: a copy is moved, and `b` stays."
-            );
-        }
-    }
-}
-
-/// Trying the edits is bounded by the size of the program, counted, so the
-/// fixes are the same on every machine.
-#[test]
-fn trying_the_edits_is_bounded() {
-    let program = |functions: usize, extra: &str, literal: bool| {
-        let mut src = String::new();
-        for i in 0..functions {
-            src.push_str(&format!(
-                "size{i}(xs: [int]) -> int {{\n    return len(xs)\n}}\n\n"
-            ));
-        }
-        src.push_str("main {\n");
-        for i in 0..functions {
-            src.push_str(&format!(
-                "    a{i} := [1]\n    echo(size{i}(a{i}))\n    echo(a{i})\n"
-            ));
-        }
-        if literal {
-            // `size0` cannot take a borrow: this value has no name.
-            src.push_str("    echo(size0([1]))\n");
-        }
-        src + extra + "}\n"
-    };
-    // All together, in one trial.
-    let found = diagnostics(&program(40, "", false));
-    assert_eq!(found.len(), 40);
-    for (i, d) in found.iter().enumerate() {
-        assert!(
-            fix(d).contains(&format!("write `size{i}(xs: &[int]) -> int`")),
-            "{}",
-            fix(d)
+            assert_eq!(d.span.start.line, 6);
+            ("b", 5)
+        };
+        assert_eq!(
+            fix(d),
+            format!("`{name}` is moved on line {line}. Write `clone({name})` there in place of `{name}`: a copy is moved, and `{name}` stays.")
         );
     }
-    // One that fails is left out, and the others are tried one by one.
-    let found = diagnostics(&program(3, "", true));
-    assert!(fix(&found[0]).contains("Write `clone(a0)` there"));
-    assert!(fix(&found[1]).contains("write `size1(xs: &[int]) -> int`"));
-    assert!(fix(&found[2]).contains("write `size2(xs: &[int]) -> int`"));
-    // In a large body there is one trial.
-    let long = "    echo(1 + 2 + 3)\n".repeat(8_000);
-    let found = diagnostics(&program(3, &long, false));
-    assert!(fix(&found[2]).contains("write `size2(xs: &[int]) -> int`"));
-    let found = diagnostics(&program(3, &long, true));
-    assert!(found.iter().all(|d| fix(d).contains("Write `clone(")));
-    // What is not touched costs nothing: the errors of a small function
-    // beside a large one.
-    let beside = format!("{SPREAD}\nlarge() {{\n{long}}}\n");
-    let d = only(&beside, "SFR-E0028");
-    assert!(fix(&d).contains("on line 1 write"), "{}", fix(&d));
 }
 
 // ---------------------------------------------------------------------
@@ -1238,9 +1145,10 @@ fn a_payload_that_moves_is_still_not_taken_out_of_a_borrow() {
         ids("get[T](o: &Option[T], other: T) -> T {\n    return o.unwrap_or(other)\n}\n\nmain {\n    o := Option.Some(value: 1)\n    echo(get(&o, 2))\n}\n"),
         ["SFR-E0034"]
     );
-    // Only the prelude's methods: one of the program may do anything.
+    // Only the prelude's methods: one of the program may do anything. One
+    // that only reads is lent the value (v0.91.1); this one takes it.
     assert_eq!(
-        ids("impl Option {\n    mine(self: Option[T]) -> bool {\n        return self.is_some()\n    }\n}\n\nf(o: &Option[int]) {\n    echo(o.mine())\n}\n\nmain {\n    o := Option.Some(value: 1)\n    f(&o)\n}\n"),
+        ids("impl Option {\n    mine(self: Option[T]) -> bool {\n        return len([self]) == 1\n    }\n}\n\nf(o: &Option[int]) {\n    echo(o.mine())\n}\n\nmain {\n    o := Option.Some(value: 1)\n    f(&o)\n}\n"),
         ["SFR-E0034"]
     );
     // An owned option still moves into the call, and its fix compiles.

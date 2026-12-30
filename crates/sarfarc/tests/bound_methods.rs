@@ -952,7 +952,7 @@ impl C {
     }
 
     take(self: C, k: int) -> int {
-        return self.n + k
+        return [self][0].n + k
     }
 
     apply(self: &mut C, f: fn(int) -> int) -> int {

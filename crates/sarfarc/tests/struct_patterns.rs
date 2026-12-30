@@ -606,7 +606,7 @@ main {
     );
     // A name owns its part: moving it twice is use after move.
     assert_static(
-        &with_types("take(s: [string]) -> int {\n    return 0\n}\n\nmain {\n    Person(tags) := Person(name: \"a\", tags: [])\n    take(tags)\n    take(tags)\n}\n"),
+        &with_types("take(s: [string]) -> int {\n    return len([s]) - 1\n}\n\nmain {\n    Person(tags) := Person(name: \"a\", tags: [])\n    take(tags)\n    take(tags)\n}\n"),
         "SFR-E0028",
     );
 }

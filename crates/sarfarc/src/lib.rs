@@ -31,10 +31,11 @@ pub mod entry;
 pub mod exact;
 pub mod interpreter;
 pub mod json;
-mod lend_fix;
+mod lend;
 pub mod lexer;
 pub mod lines;
 pub mod money;
+mod moved_fix;
 pub mod namespaces;
 pub mod navigation;
 pub mod ownership;
@@ -1538,7 +1539,7 @@ fn compile_loaded(
     let loaded_program = strict.map(|_| program.clone());
     let mut program = prelude::with_prelude(program);
     program.items.extend(extra);
-    let typed = match mode {
+    let mut typed = match mode {
         // A file with a `pub` item, declared or re-exported, and no `main`
         // is a library (v0.64), which needs no `main`, as in a package.
         // So is a file with an `@entry` function (v0.78): a host
@@ -1564,16 +1565,18 @@ fn compile_loaded(
     // The move checker reads the program with method calls rewritten (v0.14)
     // and trait methods as functions without bodies; the interpreter runs the
     // lowered one, where calls through a bound name the implementing type (v0.23).
-    let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
-    // The fix of a use after a move may be a parameter declared as a
-    // borrow, which is tried before it is named (v0.81).
-    let mut moves = lend_fix::write_fixes(&program, moves, &|edited| {
-        let typed = types::typecheck_tests(path, source, edited);
-        typed
-            .diagnostics
-            .is_empty()
-            .then(|| check_moves(path, source, &typed.program, &typed.types_by_span))
+    let mut moves = check_moves(path, source, &typed.program, &typed.types_by_span);
+    // A function that only reads what it takes does not use it up
+    // (v0.91.1): its parameters are lent when the program checks that way.
+    let lending = lend::infer(&program, &moves, &|lent| {
+        let typed = types::typecheck_lending(path, source, &program, lent);
+        let moves = check_moves(path, source, &typed.program, &typed.types_by_span);
+        (typed, moves)
     });
+    if let Some(found) = lending {
+        (typed, moves) = (found.typed, found.moves);
+    }
+    let mut moves = moved_fix::write_fixes(moves.found);
     // A contract clause that does input or output (v0.74) is reported with
     // the moves and `&mut` loans a clause may not make, each where it
     // stands in the source among them.

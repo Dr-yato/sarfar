@@ -518,7 +518,7 @@ fn a_move_in_the_else_arm_counts_too() {
 #[test]
 fn a_move_inside_an_arm_statement_counts() {
     assert_static(
-        "take(s: [string]) -> int {\n    return len(s)\n}\nmain {\n    s := [\"x\"]\n    n := if true {\n        k := take(s)\n        k\n    } else {\n        0\n    }\n    echo(n)\n    echo(s)\n}\n",
+        "take(s: [string]) -> int {\n    return len([s][0])\n}\nmain {\n    s := [\"x\"]\n    n := if true {\n        k := take(s)\n        k\n    } else {\n        0\n    }\n    echo(n)\n    echo(s)\n}\n",
         "SFR-E0028",
     );
 }

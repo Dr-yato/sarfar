@@ -213,7 +213,7 @@ fn types_and_ownership_of_a_dependencys_items_are_checked_as_any_others() {
     // A dependency's struct moves like any struct.
     fs::write(
         &main,
-        "import \"geo:shapes.sfr\" as shapes\n\nkeep(c: shapes.Circle) -> int {\n    return c.r\n}\n\nmain {\n    c := shapes.Circle(r: 2)\n    echo(keep(c))\n    echo(shapes.area(&c))\n}\n",
+        "import \"geo:shapes.sfr\" as shapes\n\nkeep(c: shapes.Circle) -> int {\n    return [c][0].r\n}\n\nmain {\n    c := shapes.Circle(r: 2)\n    echo(keep(c))\n    echo(shapes.area(&c))\n}\n",
     )
     .unwrap();
     let diag = only(&check_file(&main), "SFR-E0028");
@@ -222,7 +222,7 @@ fn types_and_ownership_of_a_dependencys_items_are_checked_as_any_others() {
     // code.
     fs::write(
         &main,
-        "import \"geo:shapes.sfr\" as shapes\n\nkeep(c: shapes.Circle) -> int {\n    return c.r\n}\n\nmain {\n    c := shapes.Circle(r: 2)\n    echo(keep(clone(c)))\n    echo(shapes.area(&c))\n    echo(c)\n}\n",
+        "import \"geo:shapes.sfr\" as shapes\n\nkeep(c: shapes.Circle) -> int {\n    return [c][0].r\n}\n\nmain {\n    c := shapes.Circle(r: 2)\n    echo(keep(clone(c)))\n    echo(shapes.area(&c))\n    echo(c)\n}\n",
     )
     .unwrap();
     let report = run_file(&main);

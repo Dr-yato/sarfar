@@ -1540,7 +1540,7 @@ enum Mode {
 }
 
 show(m: Mode) -> int {
-    return 1
+    return len([m])
 }
 
 main {

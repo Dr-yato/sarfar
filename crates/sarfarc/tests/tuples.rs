@@ -166,7 +166,7 @@ fn tuples_move_like_structs() {
     assert_static(
         "\
 take(s: [string]) -> int {
-    return len(s)
+    return len([s][0])
 }
 
 main {

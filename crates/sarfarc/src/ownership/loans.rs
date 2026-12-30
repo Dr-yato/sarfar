@@ -1,7 +1,7 @@
 //! Loans: who holds a borrow of a binding, and conflicts between the
 //! arguments of one call.
 
-use super::{Checker, Mention, Mode, Touch};
+use super::{Checker, Mention, Mode, Taken, Taker, Touch};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
@@ -35,6 +35,11 @@ impl Checker<'_> {
                 span,
                 by_closure: self.closure_loan,
                 ended,
+                to: if touch == Touch::Move {
+                    self.into.clone()
+                } else {
+                    Taker::Other
+                },
             });
         }
     }
@@ -117,6 +122,11 @@ impl Checker<'_> {
                     None,
                     Some("borrowed".into()),
                 );
+                if lent_and_moved {
+                    let moved = if a.touch == Touch::Move { a } else { b };
+                    let (span, to) = (moved.span, moved.to.clone());
+                    self.want(b.span, &[Taken { span, to }]);
+                }
             }
         }
     }

@@ -545,7 +545,7 @@ main {
 fn ownership_and_borrowing_need_no_new_rules() {
     let dir = two_libraries(
         "moves",
-        "import \"geo/shapes.sfr\" as shapes\n\nkeep(c: shapes.Circle) -> float {\n    return c.r\n}\n\nmain {\n    c := shapes.Circle(r: 1.0)\n    echo(keep(c))\n    echo(c.r)\n}\n",
+        "import \"geo/shapes.sfr\" as shapes\n\nkeep(c: shapes.Circle) -> float {\n    return [c][0].r\n}\n\nmain {\n    c := shapes.Circle(r: 1.0)\n    echo(keep(c))\n    echo(c.r)\n}\n",
     );
     let diag = only(&check_main(&dir), "SFR-E0028");
     assert_eq!(diag.span.start.line, 10);

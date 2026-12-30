@@ -74,6 +74,8 @@ struct Mention {
     /// the call this mention is recorded for begins: nothing owned holds
     /// a borrow.
     ended: bool,
+    /// What a move of the binding goes into (v0.91.1).
+    to: Taker,
 }
 
 /// What a non-copy part of a stored value is moved into (v0.72), for the
@@ -166,7 +168,7 @@ pub(crate) struct Taken {
 }
 
 /// The moves behind one `SFR-E0028` or `SFR-E0030` (v0.81), for
-/// `lend_fix.rs`, which writes the fix.
+/// `moved_fix.rs`, which writes the fix.
 #[derive(Clone)]
 pub(crate) struct Blame {
     /// The local or parameter that was moved.
@@ -176,6 +178,42 @@ pub(crate) struct Blame {
     pub(crate) moves: Vec<Taken>,
     /// A name for a copy that nothing in scope has.
     pub(crate) copy: String,
+}
+
+/// A function that takes a value which is used again, or which is not the
+/// caller's to give (v0.91.1): `lend.rs` lends it instead when the function
+/// only reads it.
+#[derive(Clone)]
+pub(crate) struct Want {
+    /// The diagnostic it is about.
+    pub(crate) at: Span,
+    /// The argument that hands the value over.
+    pub(crate) call: Span,
+    pub(crate) func: String,
+    pub(crate) index: usize,
+}
+
+/// What [`check_moves`] found.
+pub(crate) struct Moves {
+    /// The diagnostics in source order, each with the moves behind it when
+    /// it is about a moved value.
+    pub(crate) found: Vec<(Diagnostic, Option<Blame>)>,
+    /// For the diagnostics that would not be there if functions only
+    /// borrowed what they take: these functions.
+    pub(crate) wants: Vec<Want>,
+    /// Every parameter that a function hands on, whole, to another one.
+    pub(crate) hands: Vec<Hand>,
+    /// The borrow that a `SFR-E0034` is about, by the span of the
+    /// diagnostic.
+    pub(crate) borrowed: HashMap<Span, String>,
+}
+
+/// `func` hands its own parameter `param` to the function that `to` names
+/// (v0.91.1).
+pub(crate) struct Hand {
+    pub(crate) func: String,
+    pub(crate) param: String,
+    pub(crate) to: Want,
 }
 
 /// Moves remembered for one binding, at most: a use after more of them
@@ -213,15 +251,17 @@ struct Slot {
     intro_depth: u32,
 }
 
-/// The diagnostics in source order, each with the moves behind it when it
-/// is about a moved value.
 pub(crate) fn check_moves(
     file: &str,
     source: &str,
     program: &Program,
     types: &HashMap<Span, Type>,
-) -> Vec<(Diagnostic, Option<Blame>)> {
+) -> Moves {
     let mut cx = Checker {
+        wants: Vec::new(),
+        hands: Vec::new(),
+        func: None,
+        borrowed: HashMap::new(),
         looked_ahead: 0,
         file: file.to_string(),
         source: source.to_string(),
@@ -283,7 +323,9 @@ pub(crate) fn check_moves(
                 // them (v0.74), so they are checked before the body moves
                 // anything; a clause itself moves nothing.
                 cx.contracts(&func.contracts, Some(&func.ret));
+                cx.func = Some(&func.name);
                 cx.block(&func.body);
+                cx.func = None;
                 cx.scopes.pop();
             }
             // An invariant reads the struct's fields (v0.74).
@@ -318,11 +360,16 @@ pub(crate) fn check_moves(
     // place it has among the others.
     let mut diagnostics = cx.diagnostics;
     diagnostics.sort_by_key(|(order, ..)| *order);
-    diagnostics
-        .into_iter()
-        .take(MAX_DIAGNOSTICS)
-        .map(|(_, d, blame)| (d, blame))
-        .collect()
+    Moves {
+        found: diagnostics
+            .into_iter()
+            .take(MAX_DIAGNOSTICS)
+            .map(|(_, d, blame)| (d, blame))
+            .collect(),
+        wants: cx.wants,
+        hands: cx.hands,
+        borrowed: cx.borrowed,
+    }
 }
 
 /// How many statements the search for the last use of loans may look at
@@ -330,6 +377,13 @@ pub(crate) fn check_moves(
 const MAX_LOOKAHEAD: u64 = 50_000_000;
 
 struct Checker<'a> {
+    /// See [`Moves`] (v0.91.1).
+    wants: Vec<Want>,
+    hands: Vec<Hand>,
+    borrowed: HashMap<Span, String>,
+    /// The function whose body is checked, while its parameters are the
+    /// outermost scope: not in `main`, a test, or a closure (v0.91.1).
+    func: Option<&'a str>,
     /// Statements looked at so far for the last use of loans (limits).
     looked_ahead: u64,
     file: String,
@@ -360,8 +414,9 @@ struct Checker<'a> {
     /// Moves in loops on the current path, not yet known to reach the next
     /// iteration (v0.69).
     pending: Vec<LoopMove>,
-    /// Set right before checking a name written as an argument of a
-    /// declared function (v0.81); `expr` consumes it.
+    /// Set right before checking a place written as an argument of a
+    /// declared function (v0.81; a name alone until v0.91); `expr` consumes
+    /// it.
     into: Taker,
     /// The current path has ended: it left the function, or the loop's
     /// iteration (v0.69).
@@ -1108,11 +1163,13 @@ impl Checker<'_> {
             // owner whole.
             Expr::Index { recv, index, .. } => {
                 self.outside_function_value(expr);
-                self.part(expr, recv, Some(index), mode == Mode::Read, site)
+                self.part(expr, recv, Some(index), mode == Mode::Read, site);
+                self.want_part(expr, into);
             }
             Expr::Field { recv, .. } => {
                 self.outside_function_value(expr);
-                self.part(expr, recv, None, mode == Mode::Read, site)
+                self.part(expr, recv, None, mode == Mode::Read, site);
+                self.want_part(expr, into);
             }
             Expr::Array { elems, .. } | Expr::Tuple { elems, .. } | Expr::SetLit { elems, .. } => {
                 for elem in elems {
@@ -1162,7 +1219,7 @@ impl Checker<'_> {
                     Site::Arg { callee, index: i },
                 ),
                 _ => {
-                    if let (Expr::Name { .. }, Some(callee)) = (arg, callee) {
+                    if let (true, Some(callee)) = (is_place(arg), callee) {
                         self.into = Taker::Param {
                             callee: callee.to_string(),
                             index: i,
@@ -1225,6 +1282,7 @@ impl Checker<'_> {
         let loops = std::mem::take(&mut self.loops);
         // A closure in a contract clause (v0.74) owns its locals.
         let in_contract = self.in_contract.take();
+        let func = self.func.take();
         self.scopes.push(HashMap::new());
         for capture in captures {
             let ty = if capture.changed {
@@ -1250,6 +1308,7 @@ impl Checker<'_> {
         self.ended = ended;
         self.loops = loops;
         self.in_contract = in_contract;
+        self.func = func;
     }
 
     /// `SFR-E0088` unless a closure that changes `name` is written where it
@@ -1360,6 +1419,38 @@ impl Checker<'_> {
         }
     }
 
+    /// The diagnostic at `at` is about moves that `moves` made: ask for
+    /// each of them to be a loan, when all are arguments of functions.
+    fn want(&mut self, at: Span, moves: &[Taken]) {
+        let asked: Option<Vec<Want>> = moves
+            .iter()
+            .map(|taken| match &taken.to {
+                Taker::Param { callee, index } => Some(Want {
+                    at,
+                    call: taken.span,
+                    func: callee.clone(),
+                    index: *index,
+                }),
+                _ => None,
+            })
+            .collect();
+        self.wants.extend(asked.into_iter().flatten());
+    }
+
+    /// `part`, just checked, may have been refused as moved out of a stored
+    /// value (`SFR-E0029`) where it goes `into` a function.
+    fn want_part(&mut self, part: &Expr, to: Taker) {
+        let span = part.span();
+        let refused = to != Taker::Other
+            && self
+                .diagnostics
+                .last()
+                .is_some_and(|(_, d, _)| d.span == span && d.id == ErrorId::MoveOutOfIndex.code());
+        if refused {
+            self.want(span, &[Taken { span, to }]);
+        }
+    }
+
     fn use_name(&mut self, name: &str, span: Span, mode: Mode) {
         let depth = self.loop_depth;
         let Some((ty, moved, intro)) = self
@@ -1369,7 +1460,7 @@ impl Checker<'_> {
             return;
         };
         if let Some(moves) = moved {
-            // `lend_fix.rs` writes the fix.
+            // `moved_fix.rs` writes the fix.
             self.emit(
                 ErrorId::UseAfterMove,
                 span,
@@ -1379,6 +1470,7 @@ impl Checker<'_> {
                 Some("moved".into()),
             );
             self.blame(name, moves.to_vec());
+            self.want(span, &moves);
             return;
         }
         if let Some(holder) = self.loan_on(name, true) {
@@ -1474,6 +1566,8 @@ impl Checker<'_> {
                 None,
                 Some("borrowed".into()),
             );
+            let to = self.into.clone();
+            self.want(span, &[Taken { span, to }]);
             return;
         }
         if ty.is_ref() {
@@ -1498,6 +1592,11 @@ impl Checker<'_> {
                 Some(ty.referent().to_string()),
                 Some(ty.to_string()),
             );
+            self.borrowed.insert(span, name.to_string());
+            if !self.capturing {
+                let to = self.into.clone();
+                self.want(span, &[Taken { span, to }]);
+            }
             return;
         }
         // SFR-E0030 once the path is known to reach the next iteration
@@ -1507,6 +1606,20 @@ impl Checker<'_> {
         } else {
             self.into.clone()
         };
+        if let (Taker::Param { callee, index }, Some(func)) = (&to, self.func) {
+            if self.resolve(name) == Some(0) {
+                self.hands.push(Hand {
+                    func: func.to_string(),
+                    param: name.to_string(),
+                    to: Want {
+                        at: span,
+                        call: span,
+                        func: callee.clone(),
+                        index: *index,
+                    },
+                });
+            }
+        }
         if intro < depth {
             let order = self.next_order();
             self.pending.push(LoopMove {
@@ -1718,6 +1831,7 @@ impl Checker<'_> {
                 span: pending.span,
                 to: pending.to.clone(),
             }];
+            self.want(pending.span, &moves);
             self.blame(name, moves);
         }
     }
