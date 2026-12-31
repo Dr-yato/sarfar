@@ -47,6 +47,11 @@ pub struct Codec {
     /// How many default values of struct fields the shapes name
     /// ([`Field::default`]). The call is given them in that order.
     pub defaults: usize,
+    /// Whether a `decimal` and the amount of a `money` may be read from a
+    /// JSON number as well as from a string. A program's own `from_json`
+    /// takes both; the arguments of a call are strings unless the host says
+    /// that it speaks JSON numbers (`--numbers`).
+    pub numbers: bool,
 }
 
 /// What a part of a document must be.
@@ -193,6 +198,13 @@ pub enum EncodeError {
 // ---------------------------------------------------------------------
 // Decoding
 // ---------------------------------------------------------------------
+
+/// What a decimal is where only a string is taken, for a message.
+pub(crate) const DECIMAL_STRING: &str = "a decimal as a string, such as \"19.99\"";
+
+/// Why a number is refused there: the end of the message, before its place.
+pub(crate) const NUMBER_REFUSED: &str =
+    "a JSON number may have lost digits in a float before it got here";
 
 /// Read `text` as one JSON document of the codec's type. The error names
 /// the path of the part that is wrong, what was expected there, and what
@@ -548,7 +560,10 @@ impl<'a> Parser<'a> {
         match &self.codec.shapes[shape] {
             Shape::Int => "an int".into(),
             Shape::Float => "a float".into(),
-            Shape::Decimal => "a decimal (a number, or a string such as \"19.99\")".into(),
+            Shape::Decimal if self.codec.numbers => {
+                "a decimal (a number, or a string such as \"19.99\")".into()
+            }
+            Shape::Decimal => DECIMAL_STRING.into(),
             Shape::Money(None) => {
                 "an amount of money, such as {\"amount\": \"19.99\", \"currency\": \"EUR\"}".into()
             }
@@ -1100,7 +1115,9 @@ impl<'a> Parser<'a> {
     }
 
     /// A `decimal`: a number, or a string that holds one, read from its
-    /// digits. Returns where it stands too.
+    /// digits. Returns where it stands too. Where the codec takes no
+    /// number, one is refused whatever its digits: the text cannot say
+    /// whether they are the ones that were meant.
     fn decimal(&mut self, shape: usize) -> Parsed<(usize, Dec)> {
         let at = self.pos;
         if self.peek() == Some(b'"') {
@@ -1134,6 +1151,17 @@ impl<'a> Parser<'a> {
             };
         }
         match self.number()? {
+            Some(num) if !self.codec.numbers => {
+                let found = if self.quiet {
+                    "a number".to_string()
+                } else {
+                    format!("the number {}", piece(num.raw))
+                };
+                self.fail(
+                    num.at,
+                    format!("expected {DECIMAL_STRING}, found {found}: {NUMBER_REFUSED}"),
+                )
+            }
             Some(num) => match decimal_of(&num) {
                 Ok(dec) => Ok((num.at, dec)),
                 Err(why) => self.fail(num.at, format!("the number {} {why}", self.piece(num.raw))),
@@ -1161,9 +1189,11 @@ impl<'a> Parser<'a> {
                     parser.path.push(Seg::Field(key));
                     parser.space();
                     if !matches!(parser.peek(), Some(b'"' | b'-' | b'0'..=b'9')) {
-                        return parser.expected(
-                            "the amount as a decimal (a number, or a string such as \"19.99\")",
-                        );
+                        return parser.expected(if parser.codec.numbers {
+                            "the amount as a decimal (a number, or a string such as \"19.99\")"
+                        } else {
+                            "the amount as a decimal in a string, such as \"19.99\""
+                        });
                     }
                     amount = Some(parser.decimal(decimal_shape)?);
                     parser.path.pop();

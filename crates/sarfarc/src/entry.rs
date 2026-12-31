@@ -82,6 +82,8 @@ pub(crate) struct Driver {
     /// The call of the function: a `requires` broken there is the
     /// caller's.
     pub(crate) call: Span,
+    /// The host speaks JSON numbers (`--numbers`).
+    pub(crate) numbers: bool,
 }
 
 /// Fresh spans on the driver's line, one for each node.
@@ -249,6 +251,7 @@ pub(crate) fn driver(func: &Function, numbers: bool) -> Driver {
         items: vec![Item::Struct(decl), Item::Test(test)],
         decode,
         call: call_span,
+        numbers,
     }
 }
 
@@ -408,7 +411,14 @@ pub struct TypeInfo {
 }
 
 impl EntryInfo {
-    pub(crate) fn of(sig: &EntrySig, file: &str) -> EntryInfo {
+    /// `numbers`: the schemas are those of a host that speaks JSON numbers
+    /// (`--numbers`).
+    pub(crate) fn of(sig: &EntrySig, file: &str, numbers: bool) -> EntryInfo {
+        let (taken, written) = if numbers {
+            (DecimalForm::Either, DecimalForm::Number)
+        } else {
+            (DecimalForm::String, DecimalForm::String)
+        };
         EntryInfo {
             name: sig.name.clone(),
             signature: sig.signature.clone(),
@@ -422,12 +432,12 @@ impl EntryInfo {
                     ty: p.ty.clone(),
                     required: !p.optional,
                     lent: p.lent,
-                    schema: schema(&p.codec),
+                    schema: schema(&p.codec, taken),
                 })
                 .collect(),
             result: sig.result.as_ref().map(|(ty, codec)| TypeInfo {
                 ty: ty.clone(),
-                schema: schema(codec),
+                schema: schema(codec, written),
             }),
             returns_result: sig.returns_result,
             contracts: sig.contracts.clone(),
@@ -495,13 +505,25 @@ impl Json {
     }
 }
 
+/// How a schema says that a `decimal` and the amount of a `money` are
+/// written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecimalForm {
+    /// The arguments and the result of a call.
+    String,
+    /// The arguments with `--numbers`.
+    Either,
+    /// The result with `--numbers`.
+    Number,
+}
+
 /// A JSON Schema (2020-12) of what a codec reads or writes: the same
 /// table the decoder reads by, so the two cannot disagree. A struct or an
 /// enum is described once, under `$defs`, by its name.
-pub fn schema(codec: &Codec) -> Json {
+pub fn schema(codec: &Codec, decimals: DecimalForm) -> Json {
     let mut defs: Vec<(String, Json)> = Vec::new();
     let mut seen: Vec<usize> = Vec::new();
-    let root = shape_schema(codec, codec.root, &mut defs, &mut seen);
+    let root = shape_schema(codec, decimals, codec.root, &mut defs, &mut seen);
     if defs.is_empty() {
         return root;
     }
@@ -529,24 +551,35 @@ pub const DECIMAL_PATTERN: &str = "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]
 /// 0001 to 9999) is the decoder's to check.
 pub const DATE_PATTERN: &str = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 
-fn decimal_schema() -> Json {
-    Json::obj(vec![
-        (
-            "type",
-            Json::Array(vec![Json::str("string"), Json::str("number")]),
-        ),
-        ("pattern", Json::str(DECIMAL_PATTERN)),
-        (
-            "description",
-            Json::str(
+fn decimal_schema(decimals: DecimalForm) -> Json {
+    let pattern = ("pattern", Json::str(DECIMAL_PATTERN));
+    let description = |text: &str| ("description", Json::str(text));
+    Json::obj(match decimals {
+        DecimalForm::String => vec![
+            ("type", Json::str("string")),
+            pattern,
+            description("an exact decimal, at most 18 places, as a string: \"19.99\""),
+        ],
+        DecimalForm::Either => vec![
+            (
+                "type",
+                Json::Array(vec![Json::str("string"), Json::str("number")]),
+            ),
+            pattern,
+            description(
                 "an exact decimal, at most 18 places: a JSON number or a string of one, \"19.99\"",
             ),
-        ),
-    ])
+        ],
+        DecimalForm::Number => vec![
+            ("type", Json::str("number")),
+            description("an exact decimal, at most 18 places, as a JSON number: 19.99"),
+        ],
+    })
 }
 
 fn shape_schema(
     codec: &Codec,
+    decimals: DecimalForm,
     at: usize,
     defs: &mut Vec<(String, Json)>,
     seen: &mut Vec<usize>,
@@ -562,7 +595,7 @@ fn shape_schema(
             ("minimum", Json::Float(-f64::MAX)),
             ("maximum", Json::Float(f64::MAX)),
         ]),
-        Shape::Decimal => decimal_schema(),
+        Shape::Decimal => decimal_schema(decimals),
         Shape::Money(code) => {
             let currency = match code {
                 Some(code) => Json::obj(vec![("const", Json::str(code))]),
@@ -583,7 +616,10 @@ fn shape_schema(
                 ("type", Json::str("object")),
                 (
                     "properties",
-                    Json::obj(vec![("amount", decimal_schema()), ("currency", currency)]),
+                    Json::obj(vec![
+                        ("amount", decimal_schema(decimals)),
+                        ("currency", currency),
+                    ]),
                 ),
                 (
                     "required",
@@ -601,17 +637,17 @@ fn shape_schema(
         Shape::Bool => Json::obj(vec![("type", Json::str("boolean"))]),
         Shape::Array(elem) => Json::obj(vec![
             ("type", Json::str("array")),
-            ("items", shape_schema(codec, *elem, defs, seen)),
+            ("items", shape_schema(codec, decimals, *elem, defs, seen)),
         ]),
         Shape::Set(elem) => Json::obj(vec![
             ("type", Json::str("array")),
-            ("items", shape_schema(codec, *elem, defs, seen)),
+            ("items", shape_schema(codec, decimals, *elem, defs, seen)),
             ("uniqueItems", Json::Bool(true)),
         ]),
         Shape::Tuple(parts) => {
             let items = parts
                 .iter()
-                .map(|part| shape_schema(codec, *part, defs, seen))
+                .map(|part| shape_schema(codec, decimals, *part, defs, seen))
                 .collect();
             let n = Json::Number(parts.len() as u64);
             Json::obj(vec![
@@ -627,7 +663,7 @@ fn shape_schema(
                 ("type", Json::str("object")),
                 (
                     "additionalProperties",
-                    shape_schema(codec, *value, defs, seen),
+                    shape_schema(codec, decimals, *value, defs, seen),
                 ),
             ];
             if codec.shapes[*key] == Shape::Date {
@@ -641,14 +677,14 @@ fn shape_schema(
         Shape::Option(inner) => Json::obj(vec![(
             "anyOf",
             Json::Array(vec![
-                shape_schema(codec, *inner, defs, seen),
+                shape_schema(codec, decimals, *inner, defs, seen),
                 Json::obj(vec![("type", Json::str("null"))]),
             ]),
         )]),
         Shape::Secret(inner) => Json::obj(vec![
             (
                 "allOf",
-                Json::Array(vec![shape_schema(codec, *inner, defs, seen)]),
+                Json::Array(vec![shape_schema(codec, decimals, *inner, defs, seen)]),
             ),
             (
                 "description",
@@ -664,7 +700,7 @@ fn shape_schema(
                 for field in &record.fields {
                     properties.push((
                         field.name.clone(),
-                        shape_schema(codec, field.shape, defs, seen),
+                        shape_schema(codec, decimals, field.shape, defs, seen),
                     ));
                     let optional = field.default.is_some()
                         || matches!(codec.shapes[field.shape], Shape::Option(_));
@@ -699,7 +735,7 @@ fn shape_schema(
                     for field in &variant.fields {
                         properties.push((
                             field.name.clone(),
-                            shape_schema(codec, field.shape, defs, seen),
+                            shape_schema(codec, decimals, field.shape, defs, seen),
                         ));
                         if !matches!(codec.shapes[field.shape], Shape::Option(_)) {
                             required.push(Json::Str(field.name.clone()));
@@ -833,7 +869,7 @@ pub(crate) fn classify(
             .unwrap_or(&diag.message);
         return (
             CallStatus::Refused,
-            arguments_refused(file, source, func, text),
+            arguments_refused(file, source, func, text, driver.numbers),
         );
     }
     if diag.id == ErrorId::ContractBroken.code() && diag.span == driver.call {
@@ -874,10 +910,27 @@ fn template(func: &Function) -> String {
     format!("{{{}}}", members.join(", "))
 }
 
+/// Whether a decode failed at a number where a decimal is a string. Of a
+/// secret the message does not say what was found, so there it is whether
+/// a decimal or an amount was expected.
+fn wants_decimal_string(text: &str) -> bool {
+    use crate::json::{DECIMAL_STRING, NUMBER_REFUSED};
+    let what = text.rsplit_once(" (line ").map_or(text, |(what, _)| what);
+    what.ends_with(NUMBER_REFUSED)
+        || (what.contains("found <secret>")
+            && (what.contains(DECIMAL_STRING) || what.contains("an amount of money")))
+}
+
 /// `SFR-E0122` for a decode that failed: `text` is the decode's `Err`,
 /// whose path starts at the object of the arguments, so `$.net` is the
-/// parameter `net`.
-fn arguments_refused(file: &str, source: &str, func: &Function, text: &str) -> Diagnostic {
+/// parameter `net`. `numbers`: the call takes decimals as numbers too.
+fn arguments_refused(
+    file: &str,
+    source: &str,
+    func: &Function,
+    text: &str,
+    numbers: bool,
+) -> Diagnostic {
     let name = &func.name;
     let shown = format!("`{}`", arguments_struct(name));
     let text = if text.starts_with("$:") {
@@ -914,7 +967,11 @@ fn arguments_refused(file: &str, source: &str, func: &Function, text: &str) -> D
     } else {
         format!(" `{}` may be left out or `null`.", optional.join("`, `"))
     };
-    let fix = format!("Pass one JSON object with one key for each parameter of `{name}` and nothing else, each value as `from_json` reads its type (docs/json.md): `{}`.{left_out} Nothing of `{name}` ran.", template(func));
+    let fix = if !numbers && wants_decimal_string(&text) {
+        format!("Send a decimal, and the amount of a `money`, as a JSON string with the digits it has at its source: `\"19.99\"`, `{{\"amount\": \"19.99\", \"currency\": \"EUR\"}}`. Quoting a number that already went through a float does not bring its digits back. For a host that writes JSON numbers and keeps every digit, whoever starts the call allows them with `--numbers` (`\"numbers\": true` of `sarfar_call`); the result then has numbers too. Nothing of `{name}` ran.")
+    } else {
+        format!("Pass one JSON object with one key for each parameter of `{name}` and nothing else, each value as `from_json` reads its type (docs/json.md): `{}`.{left_out} Nothing of `{name}` ran.", template(func))
+    };
     let mut diag = Diagnostic::new(
         file,
         source,

@@ -3671,9 +3671,9 @@ fn sarfar_call_calls_an_entry_with_json_arguments_as_data() {
     let src = "@entry\nadd(a: decimal, b: decimal) -> decimal {\n    return a + b\n}\n";
     let result = server.call(
         "sarfar_call",
-        json!({"source": src, "function": "add", "arguments": {"a": 0.1, "b": 0.2}}),
+        json!({"source": src, "function": "add", "numbers": true, "arguments": {"a": 0.1, "b": 0.2}}),
     );
-    assert_eq!(structured(&result)["result"], "0.3", "{result}");
+    assert_eq!(structured(&result)["result"], 0.3, "{result}");
     // The object as the client wrote it reaches SARFAR's reader: the
     // request line is sent by hand, since a test client's own JSON reader
     // would round the numbers first.
@@ -3710,6 +3710,28 @@ fn sarfar_call_calls_an_entry_with_json_arguments_as_data() {
         json!({"source": CALLING, "function": "paid_total", "arguments": {}}),
     );
     assert_eq!(first_diagnostic(&result)["id"], "SFR-E0121");
+    // A number for a decimal, as an object and as text: refused, unless the
+    // host says that it speaks JSON numbers.
+    let text = r#"{"net": {"amount": 100.00, "currency": "EUR"}, "rate": 0.19}"#;
+    let object: Value = serde_json::from_str(text).unwrap();
+    for arguments in [object, json!(text)] {
+        let mut request = json!({"source": CALLING, "function": "vat", "arguments": arguments});
+        let result = server.call("sarfar_call", request.clone());
+        assert_eq!(structured(&result)["status"], "refused");
+        let diagnostic = first_diagnostic(&result);
+        assert_eq!(diagnostic["id"], "SFR-E0122");
+        let message = diagnostic["message"].as_str().unwrap();
+        assert!(
+            message.contains("$.net.amount: expected a decimal as a string"),
+            "{message}"
+        );
+        let fix = diagnostic["suggested_fix"].as_str().unwrap();
+        assert!(fix.contains("`\"numbers\": true`"), "{fix}");
+        request["numbers"] = json!(true);
+        let result = server.call("sarfar_call", request);
+        assert_eq!(structured(&result)["status"], "returned", "{result}");
+        assert_eq!(structured(&result)["result"]["amount"], 19.0);
+    }
     // A step limit, as for sarfar_run.
     let spin = "@entry\nspin() -> int {\n    while true {\n    }\n    return 0\n}\n";
     let result = server.call(
@@ -3753,6 +3775,7 @@ fn sarfar_entries_lists_what_may_be_called_and_under_which_rules() {
         entries[0]["parameters"][0]["schema"]["properties"]["currency"]["const"],
         "EUR"
     );
+    assert_eq!(entries[0]["parameters"][1]["schema"]["type"], "string");
     assert_eq!(entries[0]["result"]["type"], "money[EUR]");
     assert_eq!(
         entries[1]["parameters"][1]["schema"]["$defs"]["Invoice"]["required"],

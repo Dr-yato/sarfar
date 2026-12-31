@@ -4292,6 +4292,34 @@ fn call_reads_its_arguments_from_a_file_or_standard_input_and_answers_in_json() 
     let _ = fs::remove_dir_all(dir);
 }
 
+/// A decimal in the arguments is a string, unless the host says with
+/// `--numbers` that it speaks JSON numbers.
+#[test]
+fn call_takes_a_number_for_a_decimal_only_with_numbers() {
+    let numbers = r#"{"net": {"amount": 100.00, "currency": "EUR"}, "rate": 0.19}"#;
+    let vat = |arguments: &str, more: &[&str]| {
+        let mut args = vec!["examples/calling.sfr", "vat", "--args", arguments];
+        args.extend(more);
+        call_cli(&args)
+    };
+    // In this process, and in a worker.
+    for more in [&[][..], &["--strict"]] {
+        let (out, err, code) = vat(numbers, more);
+        assert_eq!((out.as_str(), code), ("", 5), "{err}");
+        assert!(err.contains("error[SFR-E0122]: the arguments of `vat` are refused: $.net.amount: expected a decimal as a string, such as \"19.99\", found the number 100.00: a JSON number may have lost digits in a float before it got here (line 1, column 20)"), "{err}");
+        assert!(err.contains("`--numbers`"), "{err}");
+        let with = [more, &["--numbers"]].concat();
+        for arguments in [numbers, VAT_ARGS] {
+            let (out, err, code) = vat(arguments, &with);
+            assert_eq!(
+                (out.as_str(), code),
+                ("{\"amount\":19.00,\"currency\":\"EUR\"}\n", 0),
+                "{err}"
+            );
+        }
+    }
+}
+
 #[test]
 fn call_usage_errors_exit_2() {
     for args in [
@@ -4325,6 +4353,10 @@ fn call_list_names_the_entries_their_types_and_contracts() {
     assert_eq!(
         report["entries"][1]["parameters"][1]["schema"]["items"]["$ref"],
         "#/$defs/Invoice"
+    );
+    assert_eq!(
+        report["entries"][0]["parameters"][1]["schema"]["type"],
+        "string"
     );
 }
 

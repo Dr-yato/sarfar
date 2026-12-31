@@ -213,7 +213,7 @@ pub fn work_load() -> i32 {
     };
     let service = sarfarc::paths::read_text(Path::new(&terms.file))
         .map_err(|err| vec![io_diagnostic(&terms.file, &err.to_string())])
-        .and_then(|source| sarfarc::load_service(&terms.file, &source, &options));
+        .and_then(|source| sarfarc::load_service(&terms.file, &source, &options, terms.numbers));
     let loaded = match service {
         Err(diagnostics) => Loaded {
             diagnostics,
@@ -224,7 +224,12 @@ pub fn work_load() -> i32 {
             snapshot: None,
         },
         Ok(service) => {
-            let openapi = openapi(&service.entries, &service.snapshot, terms.token.is_some());
+            let openapi = openapi(
+                &service.entries,
+                &service.snapshot,
+                terms.token.is_some(),
+                terms.numbers,
+            );
             Loaded {
                 names: service.entries.iter().map(|e| e.name.clone()).collect(),
                 openapi: format!("{openapi:#}\n"),

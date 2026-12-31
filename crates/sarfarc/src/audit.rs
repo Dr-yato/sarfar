@@ -327,8 +327,8 @@ pub enum AuditRecord {
 pub struct CallHeader {
     pub function: String,
     pub arguments: TextHash,
-    /// Whether decimals and amounts of the result are written as JSON
-    /// numbers (`--numbers`).
+    /// Whether decimals and amounts may be JSON numbers in the arguments,
+    /// and are written as numbers in the result (`--numbers`).
     #[serde(default)]
     pub numbers: bool,
     /// The id `sarfar serve` gave the call, which the name of its log has

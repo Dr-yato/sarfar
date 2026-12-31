@@ -34,7 +34,9 @@ fn write(dir: &Path, name: &str, text: &str) -> String {
 
 fn load(file: &str, options: &RunOptions) -> Snapshot {
     let source = fs::read_to_string(file).unwrap();
-    load_service(file, &source, options).unwrap().snapshot
+    load_service(file, &source, options, false)
+        .unwrap()
+        .snapshot
 }
 
 /// A call from the snapshot, made ready for `likely` first.
@@ -85,7 +87,7 @@ fn a_call_from_a_snapshot_is_the_call_from_the_files() {
     );
     let options = RunOptions::default();
     let source = fs::read_to_string(&main).unwrap();
-    let service = load_service(&main, &source, &options).unwrap();
+    let service = load_service(&main, &source, &options, false).unwrap();
     let names: Vec<&str> = service.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["add", "seven"]);
     // It goes to another process as text.
@@ -142,7 +144,7 @@ fn a_program_that_could_not_be_called_is_not_loaded() {
     let dir = temp_dir("refused");
     let ids = |text: &str, options: &RunOptions| {
         let file = write(&dir, "a.sfr", text);
-        load_service(&file, text, options)
+        load_service(&file, text, options, false)
             .unwrap_err()
             .iter()
             .map(|d| d.id.clone())
@@ -166,7 +168,7 @@ fn a_program_that_could_not_be_called_is_not_loaded() {
         read: Access::Everywhere,
         ..strict
     };
-    assert!(load_service("a.sfr", read, &granted).is_ok());
+    assert!(load_service("a.sfr", read, &granted, false).is_ok());
 }
 
 /// The log of a call names the files as they were served, and what the

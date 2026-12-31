@@ -2120,12 +2120,12 @@ fn tools() -> Value {
                 });
                 props["arguments"] = json!({
                     "anyOf": [{"type": "object"}, {"type": "string"}],
-                    "description": "One key for each parameter, each value as `from_json` reads the parameter's type (docs/json.md): an amount is {\"amount\": \"19.99\", \"currency\": \"EUR\"}, a decimal \"19.99\" or 19.99, a date \"2026-12-15\". An `Option` parameter may be left out. A string is read as the JSON text of the object, by SARFAR's strict reader, which also refuses a key written twice. Default {}."
+                    "description": "One key for each parameter, each value as `from_json` reads the parameter's type (docs/json.md): an amount is {\"amount\": \"19.99\", \"currency\": \"EUR\"}, a decimal \"19.99\" (both strings: a JSON number is refused, SFR-E0122, unless `numbers` is true), a date \"2026-12-15\". An `Option` parameter may be left out. A string is read as the JSON text of the object, by SARFAR's strict reader, which also refuses a key written twice. Default {}."
                 });
                 props["numbers"] = json!({
                     "type": "boolean",
                     "default": false,
-                    "description": "Write decimals and amounts of the result as JSON numbers (to_json_numbers) instead of strings."
+                    "description": "This host speaks JSON numbers: take decimals and amounts of the arguments as JSON numbers too, not only as strings, and write those of the result as numbers (to_json_numbers). Only for a host that keeps every digit: a number that went through a binary float may have lost some, and nothing can tell."
                 });
                 props
             }, &["source", "function"]),
@@ -2148,7 +2148,7 @@ fn tools() -> Value {
         {
             "name": "sarfar_entries",
             "title": "List SARFAR entries",
-            "description": "List the `@entry` functions of a SARFAR program, the functions sarfar_call may call: each with its signature, its parameters with their types, whether each is required, and a JSON Schema of the value each takes, its result's type and schema, and its `requires` and `ensures` clauses as text: the rules a call must meet and the function keeps. isError is true when the program does not check; then `entries` is empty.",
+            "description": "List the `@entry` functions of a SARFAR program, the functions sarfar_call may call: each with its signature, its parameters with their types, whether each is required, and a JSON Schema of the value each takes, its result's type and schema (both of a call without `numbers`), and its `requires` and `ensures` clauses as text: the rules a call must meet and the function keeps. isError is true when the program does not check; then `entries` is empty.",
             "inputSchema": object(source_props(), &["source"]),
             "outputSchema": output(json!({
                 "ok": {"type": "boolean"},

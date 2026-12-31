@@ -433,7 +433,9 @@ pub const MAX_ARGUMENT_BYTES: usize = 64 * 1024 * 1024;
 /// Call the `@entry` function `function` of the file at `path` (this
 /// version) with `arguments`, the JSON text of an object with one key for
 /// each parameter, and give back its result as the JSON `to_json` writes
-/// (`to_json_numbers` with `numbers`). The program is checked as a test
+/// (`to_json_numbers` with `numbers`). A `decimal` and the amount of a
+/// `money` are strings in `arguments`; with `numbers` they may be JSON
+/// numbers too. The program is checked as a test
 /// file is, so it needs no `main`; it gets the access `options` grants,
 /// narrowed to what it declares, as for [`run_source_with`], and its
 /// step limit. See `docs/calling.md`.
@@ -602,7 +604,7 @@ fn prepare_call(
     );
     let listed = compiled.declared.listed(path, &options.imports);
     let map = &compiled.map;
-    let (program, types, checks, json) = match compiled.result {
+    let (program, types, checks, mut json) = match compiled.result {
         Ok(compiled) => compiled,
         Err(diagnostics) => {
             // What the code written for the call cannot do repeats what
@@ -618,6 +620,13 @@ fn prepare_call(
             return Err(out);
         }
     };
+    // The arguments' own decode, and no `from_json` of the program: whether
+    // it takes a decimal as a JSON number is the host's to say.
+    for (span, codec) in &mut json {
+        if entry::in_driver(span.start.line) {
+            codec.numbers = numbers;
+        }
+    }
     let (Some(driver), Some(sig)) = (driver, compiled.entries.iter().find(|e| e.name == function))
     else {
         let diag = map.fix(Diagnostic::new(
@@ -783,7 +792,8 @@ impl ReadyCall {
 /// The `@entry` functions of the file at `path` (v0.78), with the
 /// types and the JSON Schema of their parameters and results and their
 /// contracts, for `sarfar call --list` and the `sarfar_entries` tool.
-/// Only when the program checks; else its diagnostics.
+/// Only when the program checks; else its diagnostics. The schemas are
+/// those of a call without `--numbers`.
 pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> entry::EntriesReport {
     on_compiler_stack(|| {
         let strict = options.strict.then_some(options);
@@ -800,7 +810,7 @@ pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> en
         match compiled.result {
             Ok(_) => entry::EntriesReport {
                 ok: true,
-                entries: entries_of(&compiled, path),
+                entries: entries_of(&compiled, path, false),
                 diagnostics: Vec::new(),
             },
             Err(diagnostics) => entry::EntriesReport {
@@ -815,14 +825,14 @@ pub fn entries_source_with(path: &str, source: &str, options: &RunOptions) -> en
 /// The entries of the file at `path` itself, in a program that checked,
 /// with types as the file writes them (v0.78): a name an import list
 /// brings in, `Q` for `(P as Q)`, not `lib.P`.
-fn entries_of(compiled: &Compilation, path: &str) -> Vec<entry::EntryInfo> {
+fn entries_of(compiled: &Compilation, path: &str, numbers: bool) -> Vec<entry::EntryInfo> {
     compiled
         .entries
         .iter()
         .filter(|e| sources::in_main_file(e.name_span.start.line))
         .map(|e| {
             let named = |text: &str| compiled.map.namespaces().listed_names(0, text);
-            let mut info = entry::EntryInfo::of(e, path);
+            let mut info = entry::EntryInfo::of(e, path, numbers);
             info.signature = named(&info.signature);
             for param in &mut info.parameters {
                 param.ty = named(&param.ty);
@@ -853,10 +863,13 @@ pub struct Service {
 /// [`entries_source_with`], and refused too when it has no entry
 /// (`SFR-E0121`) or declares what `options` do not grant (`SFR-E0076`),
 /// so that what every call would be refused for is said before the first.
+/// The entries' schemas are those of calls with `numbers`
+/// ([`call_source_with`]).
 pub fn load_service(
     path: &str,
     source: &str,
     options: &RunOptions,
+    numbers: bool,
 ) -> Result<Service, Vec<Diagnostic>> {
     on_compiler_stack(|| {
         let strict_options = options.with_strict_defaults();
@@ -872,7 +885,7 @@ pub fn load_service(
                 strict,
             )
         });
-        let entries = entries_of(&compiled, path);
+        let entries = entries_of(&compiled, path, numbers);
         compiled.result?;
         if entries.is_empty() {
             return Err(vec![Diagnostic::new(

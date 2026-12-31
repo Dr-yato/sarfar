@@ -752,6 +752,7 @@ mod tests {
             shapes,
             target: "Row".into(),
             defaults: 0,
+            numbers: true,
         }
     }
 
