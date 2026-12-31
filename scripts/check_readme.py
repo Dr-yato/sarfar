@@ -9,8 +9,8 @@ The script builds nothing: pass the binary to test, normally the release build
 
 Which files: `--readme` may be given more than once. The default is DEFAULT_FILES
 below: README.md, docs/tour.md, docs/agents.md, docs/cli.md, (v0.78)
-docs/calling.md, (v0.85) docs/serving.md, (v0.86) docs/databases.md, and (v0.87)
-docs/approvals.md. A new Markdown file that holds console transcripts is added to that list.
+docs/calling.md, (v0.85) docs/serving.md, (v0.86) docs/databases.md, (v0.87)
+docs/approvals.md, and docs/demo.md. A new Markdown file that holds console transcripts is added to that list.
 
 What counts as a transcript: every ```console block, and every plain ``` block
 whose first line starts with `$ `. In one, a line starting with `$ ` is a
@@ -57,6 +57,7 @@ DEFAULT_FILES = [
     "docs/serving.md",
     "docs/databases.md",
     "docs/approvals.md",
+    "docs/demo.md",
 ]
 FILES = ROOT / "scripts" / "readme-files"
 EXAMPLES = ROOT / "examples"

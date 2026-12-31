@@ -1,0 +1,24 @@
+// examples/errors/payment-split-broken.sfr without the rule that the parts add up:
+// nothing stops the mistake (docs/demo.md).
+
+gross(net: money[EUR], vat: decimal) -> money[EUR] {
+    return net + mul(net, vat, Rounding.HalfUp)
+}
+
+instalments(total: money[EUR], count: int) -> [money[EUR]]
+    requires count > 0
+    ensures len(result) == count
+{
+    each := div(total, count, Rounding.HalfUp)
+    return [each, each, each]
+}
+
+main {
+    net := money(1234.50d, "EUR")
+    total := gross(net, 0.19d)
+    echo("net {net}, with VAT {total}")
+    parts := instalments(total, 3)
+    for i, part in &parts {
+        echo("instalment {i + 1}: {part}")
+    }
+}
