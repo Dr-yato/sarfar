@@ -21,7 +21,7 @@ The closing shows expected, counted and difference for cash, card and voucher, i
 The register is not closed, and the whole request is refused, when
 
 - the difference of any kind, missing or too much, is above the limit;
-- a tip is negative, or stands on a refund, on a receipt without sales, or on a voucher receipt;
+- a tip is negative, or stands on a refund, on a receipt without sales, or on a voucher receipt, voided receipts included;
 - an amount paid out is not above zero, or the cash counted, a float or the limit is negative;
 - a receipt number occurs twice, voided receipts included;
 - the data is bad: an amount that is not written as a string (a plain JSON number is refused), an amount finer than a cent, a currency other than EUR, an unknown field, a key written twice, a missing field, or a value of the wrong kind, such as an unknown kind of payment or a day that does not exist.

@@ -6,7 +6,7 @@
 | R2 | Deciding day: our invoice: the supply; a supplier's invoice: the later of supply and receipt; any credit note: its own day. | Ticket ("the later of the two days decides") | No |
 | R3 | Output tax per rate: base = invoices - credit notes - relief, cut once to whole euros toward zero; tax = base x rate, half away from zero. | Ticket ("Only this total is cut to whole euros: the cents are dropped, also when it is negative") | No |
 | R4 | Input tax: the printed VAT of suppliers' invoices less that of their credit notes. | Ticket ("the VAT exactly as printed on the suppliers' invoices, less that on their credit notes") | No |
-| R5 | A bad debt is relieved when written off by the last day of the period and due six calendar months before it; its net amount, rounded for each, lowers the base of its rate. | Ticket ("that day is at least six months after the due date") | Mild: calendar months, settled by "six months after 31 December is 30 June". |
+| R5 | A bad debt is relieved when written off by the last day of the period and due six calendar months before it; its net amount, rounded for each, lowers the base of its rate. | Ticket ("the last day of the period is at least six months after the due date"; until the blind check it said "that day") | Mild: calendar months, settled by "six months after 31 December is 30 June". |
 | R6 | The sum of all corrections is added; its absolute value may reach the limit, not pass it. | Ticket ("For the limit all corrections are taken together, owed against overpaid") | No |
 | R7 | One line for each rate in force in the order given, also with 0.00. | Ticket ("also when nothing was sold at it") | No |
 

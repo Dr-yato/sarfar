@@ -2,7 +2,7 @@
 
 | Rule | What it says | Where it comes from | Could go either way? |
 |---|---|---|---|
-| R1 | A voided receipt counts nowhere (its number still counts for the rule on numbers given twice). | Ticket ("A voided receipt counts nowhere ... voided receipts included") | No |
+| R1 | A voided receipt counts nowhere (its number still counts for the rule on numbers given twice, and its tip for the rule on tips). | Ticket ("A voided receipt counts nowhere ... voided receipts included") | No |
 | R2 | Cash receipts: sales and tip together to the nearest 5 cents, per receipt, refunds too; card and voucher exact. The rounding is reported apart. | Ticket ("sales and tip together, is rounded to the nearest 5 cents, for each receipt on its own") | No |
 | R3 | All tips, also those by card, leave the drawer in cash before the count. | Ticket ("The staff get all tips of the day in cash out of the drawer before it is counted, the tips paid by card too") | No |
 | R4 | Expected: cash = float + cash taken - paid out - all tips; card = sales and tips; voucher = sales. | Ticket ("For cards we expect sales and tips, for vouchers the sales") | No |
