@@ -1,0 +1,284 @@
+struct Line {
+    line_id: string,
+    customer_id: Option[string],  // None when the bank does not tell us who paid
+    amount: money[EUR],           // negative for money out
+    references: [string]          // the invoice numbers the payer names
+    invariant sign(amount) != 0
+    invariant numbers_are_different(&references)
+}
+
+struct Invoice {
+    number: string,
+    customer_id: string,
+    due_on: date,
+    original: money[EUR],         // the amount of the invoice
+    open: money[EUR]              // what is open before the statement
+    invariant sign(open) > 0 && open <= original
+}
+
+struct Payment {
+    number: string,               // the invoice
+    paid: money[EUR],
+    written_off: money[EUR]
+}
+
+struct MatchedLine {
+    line_id: string,
+    payments: [Payment],          // in the order in which the invoices were paid
+    unapplied: money[EUR]
+}
+
+struct InvoiceState {
+    number: string,
+    open: money[EUR]              // what is open after the statement
+}
+
+struct Matching {
+    lines: [MatchedLine],         // one for each line, in the order of the statement
+    invoices: [InvoiceState],     // one for each invoice, in the order of the request
+    total_written_off: money[EUR],
+    total_unapplied: money[EUR]   // of money in only
+}
+
+numbers_are_different(numbers: &[string]) -> bool {
+    for i, a in numbers {
+        for j, b in numbers {
+            if i < j && a == b { return false }
+        }
+    }
+    return true
+}
+
+lines_are_different(lines: &[Line]) -> bool {
+    for i, a in lines {
+        for j, b in lines {
+            if i < j && a.line_id == b.line_id { return false }
+        }
+    }
+    return true
+}
+
+invoices_are_different(invoices: &[Invoice]) -> bool {
+    for i, a in invoices {
+        for j, b in invoices {
+            if i < j && a.number == b.number { return false }
+        }
+    }
+    return true
+}
+
+lines_match(matched: &[MatchedLine], lines: &[Line]) -> bool {
+    if len(matched) != len(lines) { return false }
+    for i, l in lines {
+        if matched[i].line_id != l.line_id { return false }
+    }
+    return true
+}
+
+invoices_match(states: &[InvoiceState], invoices: &[Invoice]) -> bool {
+    if len(states) != len(invoices) { return false }
+    for i, v in invoices {
+        if states[i].number != v.number { return false }
+    }
+    return true
+}
+
+// What a line pays and what stays unapplied are the amount of the line.
+lines_add_up(matched: &[MatchedLine], lines: &[Line]) -> bool {
+    for i, l in lines {
+        if sum(map(&matched[i].payments, fn(p) { p.paid }), matched[i].unapplied) != l.amount { return false }
+    }
+    return true
+}
+
+// Money in never pays more than there is, and money out pays nothing.
+nothing_overspent(matched: &[MatchedLine], lines: &[Line]) -> bool {
+    for i, l in lines {
+        if sign(l.amount) > 0 && sign(matched[i].unapplied) < 0 { return false }
+        if sign(l.amount) < 0 && len(matched[i].payments) > 0 { return false }
+    }
+    return true
+}
+
+// Every payment is above zero, no write-off is negative, and no line pays an invoice twice.
+payments_in_order(matched: &[MatchedLine]) -> bool {
+    for m in matched {
+        for i, p in &m.payments {
+            if sign(p.paid) <= 0 || sign(p.written_off) < 0 { return false }
+            for j, q in &m.payments {
+                if i < j && p.number == q.number { return false }
+            }
+        }
+    }
+    return true
+}
+
+payments_are_known(matched: &[MatchedLine], invoices: &[Invoice]) -> bool {
+    for m in matched {
+        for p in &m.payments {
+            number := p.number
+            if !any(invoices, fn(v) { v.number == number }) { return false }
+        }
+    }
+    return true
+}
+
+// What was open is paid, written off, or still open.
+invoices_add_up(result: &Matching, invoices: &[Invoice]) -> bool {
+    for i, v in invoices {
+        mut gone := money(0d, "EUR")
+        for m in &result.lines {
+            for p in &m.payments {
+                if p.number == v.number { gone = gone + p.paid + p.written_off }
+            }
+        }
+        if v.open - gone != result.invoices[i].open { return false }
+    }
+    return true
+}
+
+// Nothing is written off above the tolerance amount.
+write_offs_are_small(matched: &[MatchedLine], tolerance_amount: money[EUR]) -> bool {
+    for m in matched {
+        if any(&m.payments, fn(p) { p.written_off > tolerance_amount }) { return false }
+    }
+    return true
+}
+
+total_written_off(matched: &[MatchedLine]) -> money[EUR] {
+    mut total := money(0d, "EUR")
+    for m in matched {
+        for p in &m.payments { total = total + p.written_off }
+    }
+    return total
+}
+
+// Orders invoice indices by due date; equal due dates keep the order of the request.
+due_order(cands: &[int], invoices: &[Invoice]) -> [int] {
+    mut out: [int] := []
+    for c in cands {
+        mut res: [int] := []
+        mut placed := false
+        for o in &out {
+            if !placed && invoices[c].due_on < invoices[o].due_on {
+                res.push(c)
+                placed = true
+            }
+            res.push(o)
+        }
+        if !placed { res.push(c) }
+        out = res
+    }
+    return out
+}
+
+// The invoice indices a money-in line pays, in the order it pays them.
+targets_for(line: &Line, invoices: &[Invoice], open_amt: &[money[EUR]]) -> [int] {
+    mut picked: [int] := []
+    mut named: [int] := []
+    for i, v in invoices {
+        mut is_named := false
+        for r in &line.references {
+            if r == v.number { is_named = true }
+        }
+        if is_named { named.push(i) }
+    }
+    if len(named) > 0 {
+        return due_order(&named, invoices)
+    }
+    mut has_cust := false
+    mut cid := ""
+    match line.customer_id {
+        Some(c) {
+            has_cust = true
+            cid = c
+        }
+        None { }
+    }
+    if !has_cust { return picked }
+    mut cust: [int] := []
+    for i, v in invoices {
+        if v.customer_id == cid { cust.push(i) }
+    }
+    mut best := -1
+    for i in &cust {
+        if open_amt[i] == line.amount {
+            if best < 0 {
+                best = i
+            } else if invoices[i].due_on < invoices[best].due_on {
+                best = i
+            }
+        }
+    }
+    if best >= 0 {
+        picked.push(best)
+        return picked
+    }
+    return due_order(&cust, invoices)
+}
+
+// The fields of the request are the parameters.
+@entry
+match_statement(opening_balance: money[EUR], closing_balance: money[EUR], tolerance_amount: money[EUR], tolerance_pct: decimal, lines: [Line], invoices: [Invoice]) -> Matching
+    requires sign(tolerance_amount) >= 0
+    requires tolerance_pct >= 0d && tolerance_pct <= 100d
+    requires lines_are_different(&lines)
+    requires invoices_are_different(&invoices)
+    requires sum(map(&lines, fn(l) { l.amount }), opening_balance) == closing_balance
+    ensures lines_match(&result.lines, &lines)
+    ensures invoices_match(&result.invoices, &invoices)
+    ensures payments_in_order(&result.lines)
+    ensures payments_are_known(&result.lines, &invoices)
+    ensures nothing_overspent(&result.lines, &lines)
+    ensures lines_add_up(&result.lines, &lines)
+    ensures all(&result.invoices, fn(v) { sign(v.open) >= 0 })
+    ensures invoices_add_up(&result, &invoices)
+    ensures write_offs_are_small(&result.lines, tolerance_amount)
+    ensures result.total_written_off == total_written_off(&result.lines)
+    ensures result.total_unapplied == sum(map(&result.lines, fn(l) { max(l.unapplied, money(0d, "EUR")) }), money(0d, "EUR"))
+{
+    mut open_amt: [money[EUR]] := []
+    mut tol: [money[EUR]] := []
+    for v in &invoices {
+        open_amt.push(v.open)
+        pct_tol := prorate(v.original, tolerance_pct, 100d, Rounding.HalfUp)
+        tol.push(min(tolerance_amount, pct_tol))
+    }
+
+    mut out_lines: [MatchedLine] := []
+    for l in &lines {
+        mut payments: [Payment] := []
+        mut remaining := l.amount
+        if sign(l.amount) > 0 {
+            targets := targets_for(l, &invoices, &open_amt)
+            for k in targets {
+                if sign(remaining) > 0 && sign(open_amt[k]) > 0 {
+                    pay := min(open_amt[k], remaining)
+                    mut left := open_amt[k] - pay
+                    mut written := money(0d, "EUR")
+                    if sign(left) > 0 && left <= tol[k] {
+                        written = left
+                        left = money(0d, "EUR")
+                    }
+                    open_amt[k] = left
+                    remaining = remaining - pay
+                    payments.push(Payment(number: invoices[k].number, paid: pay, written_off: written))
+                }
+            }
+        }
+        out_lines.push(MatchedLine(line_id: l.line_id, payments: payments, unapplied: remaining))
+    }
+
+    mut states: [InvoiceState] := []
+    for i, v in invoices {
+        states.push(InvoiceState(number: v.number, open: open_amt[i]))
+    }
+
+    mut unapplied_in := money(0d, "EUR")
+    for m in &out_lines {
+        if sign(m.unapplied) > 0 { unapplied_in = unapplied_in + m.unapplied }
+    }
+
+    total_wo := total_written_off(&out_lines)
+    return Matching(lines: out_lines, invoices: states, total_written_off: total_wo, total_unapplied: unapplied_in)
+}

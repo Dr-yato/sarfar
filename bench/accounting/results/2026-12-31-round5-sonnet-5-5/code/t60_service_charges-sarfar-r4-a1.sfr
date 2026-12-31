@@ -1,0 +1,232 @@
+enum ShareKey {
+    Area,
+    Persons
+}
+
+struct Cost {
+    name: string,
+    amount: money[EUR],       // for the whole year
+    key: ShareKey,            // "Area" or "Persons" in the document
+    capped: bool              // counts towards the cap of a tenant
+    invariant sign(amount) >= 0
+}
+
+struct Flat {
+    flat: string,
+    area: decimal             // square metres
+    invariant area > 0d
+}
+
+struct Tenancy {
+    number: string,
+    flat: string,
+    moved_in: date,           // the first day of the tenancy, perhaps in an earlier year
+    moved_out: date,          // the last day, perhaps in a later year; 9999-12-31 when no end is agreed
+    persons: int,
+    advances: money[EUR]      // paid for this year
+    invariant moved_in <= moved_out
+    invariant persons >= 1
+    invariant sign(advances) >= 0
+}
+
+struct Cap {
+    tenancy: string,          // the number of the tenancy
+    yearly: money[EUR]
+    invariant sign(yearly) >= 0
+}
+
+struct Statement {
+    tenancy: string,
+    days: int,                // days of the tenancy in the year
+    shares: [money[EUR]],     // one for each cost, in the order of `costs`, before the cap
+    over_cap: money[EUR],     // what the cap takes off, else 0.00
+    charged: money[EUR],
+    advances: money[EUR],
+    balance: money[EUR]       // above zero: the tenant pays; below zero: the tenant gets it back
+}
+
+struct BuildingStatement {
+    statements: [Statement],  // one for each tenancy, in the order of `tenancies`
+    total_costs: money[EUR],
+    owner_share: money[EUR]
+}
+
+distinct(names: [string]) -> bool {
+    mut seen: Map[string, bool] := {}
+    for n in &names {
+        if seen.has(n) {
+            return false
+        }
+        seen.insert(n, true)
+    }
+    return true
+}
+
+all_known(names: [string], known: [string]) -> bool {
+    for n in &names {
+        if !contains(known, n) {
+            return false
+        }
+    }
+    return true
+}
+
+// No flat has two tenancies on the same day.
+no_overlap(tenancies: &[Tenancy]) -> bool {
+    for i, a in tenancies {
+        for j in 0..i {
+            b := &tenancies[j]
+            if a.flat == b.flat && a.moved_in <= b.moved_out && b.moved_in <= a.moved_out {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+days_of_year(year: int) -> int {
+    return days_between(date(year, 1, 1), date(year, 12, 31)) + 1
+}
+
+shares_complete(statements: &[Statement], costs: int) -> bool {
+    return all(statements, fn(s) { len(s.shares) == costs })
+}
+
+// A tenant with a cap pays no more than the yearly cap of the capped costs. Without a cap nothing is taken off.
+within_caps(statements: &[Statement], costs: &[Cost], caps: &[Cap]) -> bool {
+    for s in statements {
+        mut paid := money(0d, "EUR") - s.over_cap     // of the capped costs
+        for i, c in costs {
+            if c.capped {
+                paid = paid + s.shares[i]
+            }
+        }
+        mut has_cap := false
+        for c in caps {
+            if c.tenancy == s.tenancy {
+                has_cap = true
+                if paid > c.yearly {
+                    return false
+                }
+            }
+        }
+        if sign(paid) < 0 || !has_cap && sign(s.over_cap) != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// The fields of the request are the parameters.
+@entry
+share_costs(year: int, flats: [Flat], costs: [Cost], tenancies: [Tenancy], caps: [Cap]) -> BuildingStatement
+    requires year >= 2000 && year <= 2100
+    requires len(flats) >= 1 && len(costs) >= 1 && len(tenancies) >= 1
+    requires distinct(map(&flats, fn(f) { f.flat }))
+    requires distinct(map(&tenancies, fn(t) { t.number }))
+    requires distinct(map(&caps, fn(c) { c.tenancy }))
+    requires all_known(map(&tenancies, fn(t) { t.flat }), map(&flats, fn(f) { f.flat }))
+    requires all_known(map(&caps, fn(c) { c.tenancy }), map(&tenancies, fn(t) { t.number }))
+    requires all(&tenancies, fn(t) { t.moved_in <= date(year, 12, 31) && t.moved_out >= date(year, 1, 1) })
+    requires no_overlap(&tenancies)
+    ensures map(&result.statements, fn(s) { s.tenancy }) == map(&tenancies, fn(t) { t.number })
+    ensures map(&result.statements, fn(s) { s.advances }) == map(&tenancies, fn(t) { t.advances })
+    ensures all(&result.statements, fn(s) { s.days >= 1 && s.days <= days_of_year(year) })
+    ensures shares_complete(&result.statements, len(costs))
+    ensures all(&result.statements, fn(s) { all(&s.shares, fn(share) { sign(share) >= 0 }) && sign(s.over_cap) >= 0 })
+    ensures within_caps(&result.statements, &costs, &caps)
+    ensures all(&result.statements, fn(s) { s.charged == sum(s.shares) - s.over_cap })
+    ensures all(&result.statements, fn(s) { s.balance == s.charged - s.advances })
+    ensures result.total_costs == sum(map(&costs, fn(c) { c.amount }))
+    ensures sum(map(&result.statements, fn(s) { s.charged })) + result.owner_share == result.total_costs
+{
+    jan1 := date(year, 1, 1)
+    dec31 := date(year, 12, 31)
+    ydays := days_of_year(year)
+
+    mut days: [int] := []
+    mut person_days := 0
+    for t in &tenancies {
+        mut start := t.moved_in
+        if start < jan1 {
+            start = jan1
+        }
+        mut end := t.moved_out
+        if end > dec31 {
+            end = dec31
+        }
+        d := days_between(start, end) + 1
+        days.push(d)
+        person_days = person_days + t.persons * d
+    }
+
+    mut total_area := 0d
+    for f in &flats {
+        total_area = total_area + f.area
+    }
+
+    mut total_costs: money[EUR] := money(0d, "EUR")
+    for c in &costs {
+        total_costs = total_costs + c.amount
+    }
+
+    mut statements: [Statement] := []
+    mut charged_sum: money[EUR] := money(0d, "EUR")
+
+    for i, t in &tenancies {
+        d := days[i]
+        mut area := 0d
+        for f in &flats {
+            if f.flat == t.flat {
+                area = f.area
+            }
+        }
+        mut shares: [money[EUR]] := []
+        mut total_share: money[EUR] := money(0d, "EUR")
+        mut capped_sum: money[EUR] := money(0d, "EUR")
+        for c in &costs {
+            mut share: money[EUR] := money(0d, "EUR")
+            match c.key {
+                Area {
+                    part := area * to_decimal(d)
+                    whole := total_area * to_decimal(ydays)
+                    share = prorate(c.amount, part, whole, Rounding.HalfUp)
+                }
+                Persons {
+                    share = prorate(c.amount, t.persons * d, person_days, Rounding.HalfUp)
+                }
+            }
+            total_share = total_share + share
+            if c.capped {
+                capped_sum = capped_sum + share
+            }
+            shares.push(share)
+        }
+
+        mut over: money[EUR] := money(0d, "EUR")
+        for cp in &caps {
+            if cp.tenancy == t.number {
+                reduced := prorate(cp.yearly, d, ydays, Rounding.HalfUp)
+                if capped_sum > reduced {
+                    over = capped_sum - reduced
+                }
+            }
+        }
+
+        charged := total_share - over
+        balance := charged - t.advances
+        charged_sum = charged_sum + charged
+        statements.push(Statement(
+            tenancy: t.number,
+            days: d,
+            shares: shares,
+            over_cap: over,
+            charged: charged,
+            advances: t.advances,
+            balance: balance
+        ))
+    }
+
+    owner := total_costs - charged_sum
+    return BuildingStatement(statements: statements, total_costs: total_costs, owner_share: owner)
+}

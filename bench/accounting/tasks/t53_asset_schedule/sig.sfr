@@ -1,0 +1,114 @@
+struct LifeChange {
+    decided_on: date,
+    life_months: int              // the new useful life
+    invariant life_months > 0
+}
+
+struct Sale {
+    sold_on: date,
+    proceeds: money[EUR]
+    invariant sign(proceeds) >= 0
+}
+
+struct Asset {
+    asset_id: string,
+    cost: money[EUR],
+    residual: money[EUR],
+    bought_on: date,
+    life_months: int,             // the useful life at the purchase
+    life_change: Option[LifeChange],
+    sale: Option[Sale]
+    invariant sign(cost) > 0
+    invariant sign(residual) >= 0 && residual <= cost
+    invariant life_months > 0
+    invariant dates_in_order(bought_on, &life_change, &sale)
+}
+
+struct Row {
+    asset_id: string,
+    opening: money[EUR],
+    addition: money[EUR],
+    depreciation: money[EUR],
+    disposal: money[EUR],
+    closing: money[EUR],
+    gain_or_loss: Option[money[EUR]]   // None when the asset was not sold in the year
+}
+
+struct Schedule {
+    rows: [Row],                  // in the order of the request
+    opening: money[EUR],          // the totals of the five columns
+    addition: money[EUR],
+    depreciation: money[EUR],
+    disposal: money[EUR],
+    closing: money[EUR]
+}
+
+// Bought first; the change of life not after the sale.
+dates_in_order(bought_on: date, life_change: &Option[LifeChange], sale: &Option[Sale]) -> bool {
+    mut last := date(9999, 12, 31)
+    match sale {
+        Some(value) { last = value.sold_on }
+        None { }
+    }
+    match life_change {
+        Some(value) { return bought_on <= value.decided_on && value.decided_on <= last }
+        None { return bought_on <= last }
+    }
+}
+
+assets_are_different(assets: &[Asset]) -> bool {
+    for i, a in assets {
+        for j, b in assets {
+            if i < j && a.asset_id == b.asset_id { return false }
+        }
+    }
+    return true
+}
+
+// Every row is an asset of the request, none is there twice, and the order is that of the request.
+rows_follow_request(rows: &[Row], assets: &[Asset]) -> bool {
+    mut found := 0
+    for a in assets {
+        if found < len(rows) && rows[found].asset_id == a.asset_id { found = found + 1 }
+    }
+    return found == len(rows)
+}
+
+// No asset is on the books above its cost, or below its residual value unless it is gone.
+values_in_range(rows: &[Row], assets: &[Asset]) -> bool {
+    for r in rows {
+        for a in assets {
+            if a.asset_id == r.asset_id {
+                if r.opening + r.addition > a.cost { return false }
+                if sign(r.closing) != 0 && r.closing < a.residual { return false }
+            }
+        }
+    }
+    return true
+}
+
+totals_add_up(schedule: &Schedule) -> bool {
+    zero := money(0d, "EUR")
+    if schedule.opening != sum(map(&schedule.rows, fn(r) { r.opening }), zero) { return false }
+    if schedule.addition != sum(map(&schedule.rows, fn(r) { r.addition }), zero) { return false }
+    if schedule.depreciation != sum(map(&schedule.rows, fn(r) { r.depreciation }), zero) { return false }
+    if schedule.disposal != sum(map(&schedule.rows, fn(r) { r.disposal }), zero) { return false }
+    if schedule.closing != sum(map(&schedule.rows, fn(r) { r.closing }), zero) { return false }
+    return true
+}
+
+// The fields of the request are the parameters. `for_year` is the calendar year of the schedule.
+@entry
+asset_schedule(for_year: int, assets: [Asset]) -> Result[Schedule, string]
+    requires for_year >= 1900 && for_year <= 2200
+    requires assets_are_different(&assets)
+    ensures rows_follow_request(&result.rows, &assets)
+    ensures all(&result.rows, fn(r) { sign(r.opening) >= 0 && sign(r.addition) >= 0 && sign(r.depreciation) >= 0 && sign(r.disposal) >= 0 && sign(r.closing) >= 0 })
+    ensures all(&result.rows, fn(r) { r.opening + r.addition - r.depreciation - r.disposal == r.closing })
+    ensures values_in_range(&result.rows, &assets)
+    ensures all(&result.rows, fn(r) { sign(r.disposal) == 0 || r.gain_or_loss.is_some() })
+    ensures all(&result.rows, fn(r) { sign(r.closing) == 0 || r.gain_or_loss.is_none() })
+    ensures totals_add_up(&result)
+{
+    // your code
+}

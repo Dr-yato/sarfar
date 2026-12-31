@@ -1,0 +1,5859 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "550.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "600.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "243.33",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "843.33",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "343.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "400.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "121.67",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "521.67",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "550.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-28.33",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "1365.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "600.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "600.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "1200.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "100.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 3",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "2026-06-30",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "A",
+      "moved_in": "2026-06-30",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "flat B is empty from April: the owner bears it (tempting: the other tenant pays 100% of the area that is let)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "3650.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "2026-03-31",
+      "persons": 1,
+      "advances": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "2190.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "2190.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 90,
+      "shares": [
+       {
+        "amount": "360.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "360.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-240.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "1100.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a flat empty all year",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     },
+     {
+      "flat": "C",
+      "area": "25"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Insurance",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "1200.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "800.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "water by persons times days: the empty months cost the owner nothing (tempting: persons alone, or the owner pays for the empty flat)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "2026-03-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "890.24",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "890.24",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "890.24",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 90,
+      "shares": [
+       {
+        "amount": "109.76",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "109.76",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "109.76",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a cap for half a year is reduced to the days: 184 of 365 (tempting: the full yearly cap)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R5"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-07-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-2",
+      "yearly": {
+       "amount": "730.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "1000.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 184,
+      "shares": [
+       {
+        "amount": "504.11",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "136.11",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "368.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "368.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "632.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the cap holds for the capped costs alone (tempting: for everything)",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     },
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "400.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "450.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "850.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "150.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "400.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "450.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "850.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "850.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "1700.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the cap is for the capped costs together, not for each of them",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Garden",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "350.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "250.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "350.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "250.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "1200.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "200.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "what one cap takes off is the owner's and not the other tenant's, also for costs by persons",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Waste",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "600.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "350.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "300.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "900.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "350.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a cap that is not reached takes nothing off",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "yearly": {
+       "amount": "450.01",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "450.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "450.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "900.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a leap year: 60 days of 366 (tempting: 365)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "year": 2024,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "80"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "3660.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2023-01-01",
+      "moved_out": "2024-02-29",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 60,
+      "shares": [
+       {
+        "amount": "600.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "3660.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "3060.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "three equal flats and 100.00: each 33.33, the owner bears 0.01",
+   "group": "business",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     },
+     {
+      "flat": "C",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Lift",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-3",
+      "flat": "C",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "33.33",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "33.33",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-3",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "33.33",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "0.01",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "three equal flats and 200.00: each 66.67, the owner's share is -0.01 (tempting: 0.00, or the last tenant takes the difference)",
+   "group": "business",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     },
+     {
+      "flat": "C",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Lift",
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-3",
+      "flat": "C",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "66.67",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "66.67",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "66.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "66.67",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "66.67",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "66.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-3",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "66.67",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "66.67",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "66.67",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "-0.01",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "one flat with two tenants one after the other and no gap: all costs are borne by the two",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "70.5"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "730.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "730.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "2026-05-26",
+      "persons": 3,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "A",
+      "moved_in": "2026-05-27",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 146,
+      "shares": [
+       {
+        "amount": "292.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "365.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "657.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "657.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 219,
+      "shares": [
+       {
+        "amount": "438.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "365.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "803.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "803.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "1460.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a tenancy of a single day, 31 December",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "7300.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "3650.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-12-31",
+      "moved_out": "2027-06-30",
+      "persons": 1,
+      "advances": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "3650.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "3650.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "3650.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 1,
+      "shares": [
+       {
+        "amount": "10.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-90.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "7300.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "3640.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the statements keep the order of the tenancies, not of the flats, and a tenancy of an earlier year in the list order of the request",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R7"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "45.5"
+     },
+     {
+      "flat": "B",
+      "area": "54.5"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Insurance",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-9",
+      "flat": "B",
+      "moved_in": "2019-02-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2026-10-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-5",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "2026-08-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-9",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "545.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "545.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "545.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-1",
+      "days": 92,
+      "shares": [
+       {
+        "amount": "114.68",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "114.68",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "114.68",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-5",
+      "days": 243,
+      "shares": [
+       {
+        "amount": "302.92",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "302.92",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "302.92",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "37.40",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a capped cost of 0.00 and a cap of 0.00: nothing of the capped costs is charged",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "50"
+     },
+     {
+      "flat": "B",
+      "area": "50"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Garden",
+      "amount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "320.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "50.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 3,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "0.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "160.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "25.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "160.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-25.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "0.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "160.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "75.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "235.00",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "235.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "420.00",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "160.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "half a cent is rounded up: a quarter of 0.10 is 0.025 -> 0.03 (tempting: banker's, 0.02)",
+   "group": "business",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "30"
+     },
+     {
+      "flat": "B",
+      "area": "90"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Key",
+      "amount": {
+       "amount": "0.10",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": []
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-1",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "0.03",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "0.03",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.03",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-2",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "0.08",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "0.08",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.08",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "0.10",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "-0.01",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a building with 12 flats, moves, empty weeks and caps",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "W01",
+      "area": "107.25"
+     },
+     {
+      "flat": "W02",
+      "area": "73.0"
+     },
+     {
+      "flat": "W03",
+      "area": "87.5"
+     },
+     {
+      "flat": "W04",
+      "area": "111.0"
+     },
+     {
+      "flat": "W05",
+      "area": "48.0"
+     },
+     {
+      "flat": "W06",
+      "area": "75.75"
+     },
+     {
+      "flat": "W07",
+      "area": "59.75"
+     },
+     {
+      "flat": "W08",
+      "area": "97.0"
+     },
+     {
+      "flat": "W09",
+      "area": "101.5"
+     },
+     {
+      "flat": "W10",
+      "area": "29.5"
+     },
+     {
+      "flat": "W11",
+      "area": "80.25"
+     },
+     {
+      "flat": "W12",
+      "area": "51.75"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "7312.44",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     },
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "4180.75",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Garden",
+      "amount": {
+       "amount": "2999.99",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "5631.08",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     },
+     {
+      "name": "Waste",
+      "amount": {
+       "amount": "2417.30",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-010",
+      "flat": "W09",
+      "moved_in": "2024-02-01",
+      "moved_out": "2026-10-04",
+      "persons": 3,
+      "advances": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-004",
+      "flat": "W03",
+      "moved_in": "2024-07-01",
+      "moved_out": "9999-12-31",
+      "persons": 3,
+      "advances": {
+       "amount": "1260.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-013",
+      "flat": "W11",
+      "moved_in": "2021-06-01",
+      "moved_out": "2026-08-03",
+      "persons": 3,
+      "advances": {
+       "amount": "2560.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-005",
+      "flat": "W04",
+      "moved_in": "2023-02-01",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "1700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-009",
+      "flat": "W08",
+      "moved_in": "2025-08-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "1780.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-002",
+      "flat": "W02",
+      "moved_in": "2025-04-01",
+      "moved_out": "2026-05-05",
+      "persons": 2,
+      "advances": {
+       "amount": "940.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-014",
+      "flat": "W11",
+      "moved_in": "2026-08-04",
+      "moved_out": "9999-12-31",
+      "persons": 3,
+      "advances": {
+       "amount": "980.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-006",
+      "flat": "W05",
+      "moved_in": "2025-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 3,
+      "advances": {
+       "amount": "1420.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-008",
+      "flat": "W07",
+      "moved_in": "2023-07-01",
+      "moved_out": "9999-12-31",
+      "persons": 4,
+      "advances": {
+       "amount": "1120.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-012",
+      "flat": "W10",
+      "moved_in": "2023-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "720.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-016",
+      "flat": "W12",
+      "moved_in": "2026-11-15",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "1080.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-001",
+      "flat": "W01",
+      "moved_in": "2024-02-01",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "1320.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-003",
+      "flat": "W02",
+      "moved_in": "2026-05-06",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "660.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-007",
+      "flat": "W06",
+      "moved_in": "2024-08-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "340.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-011",
+      "flat": "W09",
+      "moved_in": "2026-10-19",
+      "moved_out": "2027-01-22",
+      "persons": 5,
+      "advances": {
+       "amount": "2100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-015",
+      "flat": "W12",
+      "moved_in": "2024-12-01",
+      "moved_out": "2026-10-15",
+      "persons": 2,
+      "advances": {
+       "amount": "2040.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-001",
+      "yearly": {
+       "amount": "301.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-004",
+      "yearly": {
+       "amount": "449.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-005",
+      "yearly": {
+       "amount": "646.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-007",
+      "yearly": {
+       "amount": "323.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-014",
+      "yearly": {
+       "amount": "380.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-015",
+      "yearly": {
+       "amount": "846.50",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-010",
+      "days": 277,
+      "shares": [
+       {
+        "amount": "610.75",
+        "currency": "EUR"
+       },
+       {
+        "amount": "349.19",
+        "currency": "EUR"
+       },
+       {
+        "amount": "250.57",
+        "currency": "EUR"
+       },
+       {
+        "amount": "361.01",
+        "currency": "EUR"
+       },
+       {
+        "amount": "154.97",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1726.49",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "226.49",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-004",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "693.78",
+        "currency": "EUR"
+       },
+       {
+        "amount": "396.66",
+        "currency": "EUR"
+       },
+       {
+        "amount": "284.63",
+        "currency": "EUR"
+       },
+       {
+        "amount": "475.70",
+        "currency": "EUR"
+       },
+       {
+        "amount": "204.21",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "436.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1618.98",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1260.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "358.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-013",
+      "days": 215,
+      "shares": [
+       {
+        "amount": "374.80",
+        "currency": "EUR"
+       },
+       {
+        "amount": "214.29",
+        "currency": "EUR"
+       },
+       {
+        "amount": "153.77",
+        "currency": "EUR"
+       },
+       {
+        "amount": "280.21",
+        "currency": "EUR"
+       },
+       {
+        "amount": "120.29",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1143.36",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2560.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1416.64",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-005",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "880.11",
+        "currency": "EUR"
+       },
+       {
+        "amount": "503.19",
+        "currency": "EUR"
+       },
+       {
+        "amount": "361.07",
+        "currency": "EUR"
+       },
+       {
+        "amount": "792.83",
+        "currency": "EUR"
+       },
+       {
+        "amount": "340.35",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "558.11",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "2319.44",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1700.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "619.44",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-009",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "769.10",
+        "currency": "EUR"
+       },
+       {
+        "amount": "439.72",
+        "currency": "EUR"
+       },
+       {
+        "amount": "315.53",
+        "currency": "EUR"
+       },
+       {
+        "amount": "317.13",
+        "currency": "EUR"
+       },
+       {
+        "amount": "136.14",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1977.62",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1780.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "197.62",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-002",
+      "days": 125,
+      "shares": [
+       {
+        "amount": "198.22",
+        "currency": "EUR"
+       },
+       {
+        "amount": "113.33",
+        "currency": "EUR"
+       },
+       {
+        "amount": "81.32",
+        "currency": "EUR"
+       },
+       {
+        "amount": "108.61",
+        "currency": "EUR"
+       },
+       {
+        "amount": "46.62",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "548.10",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "940.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-391.90",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-014",
+      "days": 150,
+      "shares": [
+       {
+        "amount": "261.49",
+        "currency": "EUR"
+       },
+       {
+        "amount": "149.50",
+        "currency": "EUR"
+       },
+       {
+        "amount": "107.28",
+        "currency": "EUR"
+       },
+       {
+        "amount": "195.49",
+        "currency": "EUR"
+       },
+       {
+        "amount": "83.92",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "184.33",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "613.35",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "980.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-366.65",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-006",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "380.59",
+        "currency": "EUR"
+       },
+       {
+        "amount": "217.59",
+        "currency": "EUR"
+       },
+       {
+        "amount": "156.14",
+        "currency": "EUR"
+       },
+       {
+        "amount": "475.70",
+        "currency": "EUR"
+       },
+       {
+        "amount": "204.21",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1434.23",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1420.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "14.23",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-008",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "473.75",
+        "currency": "EUR"
+       },
+       {
+        "amount": "270.86",
+        "currency": "EUR"
+       },
+       {
+        "amount": "194.36",
+        "currency": "EUR"
+       },
+       {
+        "amount": "634.27",
+        "currency": "EUR"
+       },
+       {
+        "amount": "272.28",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1845.52",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1120.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "725.52",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-012",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "233.90",
+        "currency": "EUR"
+       },
+       {
+        "amount": "133.73",
+        "currency": "EUR"
+       },
+       {
+        "amount": "95.96",
+        "currency": "EUR"
+       },
+       {
+        "amount": "158.57",
+        "currency": "EUR"
+       },
+       {
+        "amount": "68.07",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "690.23",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "720.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-29.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-016",
+      "days": 47,
+      "shares": [
+       {
+        "amount": "52.84",
+        "currency": "EUR"
+       },
+       {
+        "amount": "30.21",
+        "currency": "EUR"
+       },
+       {
+        "amount": "21.68",
+        "currency": "EUR"
+       },
+       {
+        "amount": "102.09",
+        "currency": "EUR"
+       },
+       {
+        "amount": "43.83",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "250.65",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1080.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-829.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-001",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "850.38",
+        "currency": "EUR"
+       },
+       {
+        "amount": "486.19",
+        "currency": "EUR"
+       },
+       {
+        "amount": "348.87",
+        "currency": "EUR"
+       },
+       {
+        "amount": "792.83",
+        "currency": "EUR"
+       },
+       {
+        "amount": "340.35",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "873.91",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1944.71",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1320.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "624.71",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-003",
+      "days": 240,
+      "shares": [
+       {
+        "amount": "380.59",
+        "currency": "EUR"
+       },
+       {
+        "amount": "217.59",
+        "currency": "EUR"
+       },
+       {
+        "amount": "156.14",
+        "currency": "EUR"
+       },
+       {
+        "amount": "208.53",
+        "currency": "EUR"
+       },
+       {
+        "amount": "89.52",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1052.37",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "660.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "392.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-007",
+      "days": 365,
+      "shares": [
+       {
+        "amount": "600.62",
+        "currency": "EUR"
+       },
+       {
+        "amount": "343.39",
+        "currency": "EUR"
+       },
+       {
+        "amount": "246.41",
+        "currency": "EUR"
+       },
+       {
+        "amount": "317.13",
+        "currency": "EUR"
+       },
+       {
+        "amount": "136.14",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "402.44",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1241.25",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "340.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "901.25",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-011",
+      "days": 74,
+      "shares": [
+       {
+        "amount": "163.16",
+        "currency": "EUR"
+       },
+       {
+        "amount": "93.28",
+        "currency": "EUR"
+       },
+       {
+        "amount": "66.94",
+        "currency": "EUR"
+       },
+       {
+        "amount": "160.74",
+        "currency": "EUR"
+       },
+       {
+        "amount": "69.00",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "553.12",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2100.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1546.88",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-015",
+      "days": 288,
+      "shares": [
+       {
+        "amount": "323.76",
+        "currency": "EUR"
+       },
+       {
+        "amount": "185.10",
+        "currency": "EUR"
+       },
+       {
+        "amount": "132.83",
+        "currency": "EUR"
+       },
+       {
+        "amount": "250.23",
+        "currency": "EUR"
+       },
+       {
+        "amount": "107.42",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "999.34",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2040.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1040.66",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "22541.56",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "2582.80",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a building with 18 flats in a leap year",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "year": 2028,
+    "flats": [
+     {
+      "flat": "W01",
+      "area": "49.75"
+     },
+     {
+      "flat": "W02",
+      "area": "116.75"
+     },
+     {
+      "flat": "W03",
+      "area": "109.25"
+     },
+     {
+      "flat": "W04",
+      "area": "89.5"
+     },
+     {
+      "flat": "W05",
+      "area": "88.5"
+     },
+     {
+      "flat": "W06",
+      "area": "92.5"
+     },
+     {
+      "flat": "W07",
+      "area": "28.0"
+     },
+     {
+      "flat": "W08",
+      "area": "75.75"
+     },
+     {
+      "flat": "W09",
+      "area": "36.5"
+     },
+     {
+      "flat": "W10",
+      "area": "57.5"
+     },
+     {
+      "flat": "W11",
+      "area": "116.0"
+     },
+     {
+      "flat": "W12",
+      "area": "83.75"
+     },
+     {
+      "flat": "W13",
+      "area": "106.75"
+     },
+     {
+      "flat": "W14",
+      "area": "32.25"
+     },
+     {
+      "flat": "W15",
+      "area": "97.75"
+     },
+     {
+      "flat": "W16",
+      "area": "116.0"
+     },
+     {
+      "flat": "W17",
+      "area": "111.25"
+     },
+     {
+      "flat": "W18",
+      "area": "30.5"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "7312.44",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": false
+     },
+     {
+      "name": "Cleaning",
+      "amount": {
+       "amount": "4180.75",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Garden",
+      "amount": {
+       "amount": "2999.99",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "5631.08",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     },
+     {
+      "name": "Waste",
+      "amount": {
+       "amount": "2417.30",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": true
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-002",
+      "flat": "W01",
+      "moved_in": "2028-03-06",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "660.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-015",
+      "flat": "W11",
+      "moved_in": "2026-09-01",
+      "moved_out": "9999-12-31",
+      "persons": 4,
+      "advances": {
+       "amount": "2180.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-016",
+      "flat": "W12",
+      "moved_in": "2027-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 3,
+      "advances": {
+       "amount": "1880.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-001",
+      "flat": "W01",
+      "moved_in": "2027-02-01",
+      "moved_out": "2028-02-20",
+      "persons": 4,
+      "advances": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-019",
+      "flat": "W14",
+      "moved_in": "2028-04-06",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-009",
+      "flat": "W07",
+      "moved_in": "2026-10-01",
+      "moved_out": "2028-04-07",
+      "persons": 2,
+      "advances": {
+       "amount": "1900.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-006",
+      "flat": "W05",
+      "moved_in": "2025-06-01",
+      "moved_out": "2028-10-23",
+      "persons": 4,
+      "advances": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-014",
+      "flat": "W10",
+      "moved_in": "2028-06-03",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "2580.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-007",
+      "flat": "W05",
+      "moved_in": "2028-11-23",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-017",
+      "flat": "W13",
+      "moved_in": "2026-03-01",
+      "moved_out": "9999-12-31",
+      "persons": 3,
+      "advances": {
+       "amount": "1840.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-012",
+      "flat": "W09",
+      "moved_in": "2026-11-01",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-023",
+      "flat": "W17",
+      "moved_in": "2026-10-01",
+      "moved_out": "9999-12-31",
+      "persons": 4,
+      "advances": {
+       "amount": "2120.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-018",
+      "flat": "W14",
+      "moved_in": "2026-12-01",
+      "moved_out": "2028-03-06",
+      "persons": 3,
+      "advances": {
+       "amount": "540.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-022",
+      "flat": "W16",
+      "moved_in": "2024-11-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "860.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-008",
+      "flat": "W06",
+      "moved_in": "2024-01-01",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "1720.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-013",
+      "flat": "W10",
+      "moved_in": "2026-07-01",
+      "moved_out": "2028-05-03",
+      "persons": 5,
+      "advances": {
+       "amount": "220.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-011",
+      "flat": "W08",
+      "moved_in": "2027-03-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "2180.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-020",
+      "flat": "W15",
+      "moved_in": "2026-06-01",
+      "moved_out": "2028-09-15",
+      "persons": 4,
+      "advances": {
+       "amount": "1680.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-024",
+      "flat": "W18",
+      "moved_in": "2026-03-01",
+      "moved_out": "9999-12-31",
+      "persons": 4,
+      "advances": {
+       "amount": "440.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-010",
+      "flat": "W07",
+      "moved_in": "2028-04-22",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "2580.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-021",
+      "flat": "W15",
+      "moved_in": "2028-10-16",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "1700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-004",
+      "flat": "W03",
+      "moved_in": "2023-12-01",
+      "moved_out": "9999-12-31",
+      "persons": 5,
+      "advances": {
+       "amount": "1400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-003",
+      "flat": "W02",
+      "moved_in": "2024-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "720.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-005",
+      "flat": "W04",
+      "moved_in": "2024-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "2460.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-009",
+      "yearly": {
+       "amount": "656.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-016",
+      "yearly": {
+       "amount": "729.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-021",
+      "yearly": {
+       "amount": "310.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-024",
+      "yearly": {
+       "amount": "757.50",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "statements": [
+     {
+      "tenancy": "T-002",
+      "days": 301,
+      "shares": [
+       {
+        "amount": "208.02",
+        "currency": "EUR"
+       },
+       {
+        "amount": "118.93",
+        "currency": "EUR"
+       },
+       {
+        "amount": "85.34",
+        "currency": "EUR"
+       },
+       {
+        "amount": "158.84",
+        "currency": "EUR"
+       },
+       {
+        "amount": "68.19",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "639.32",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "660.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-20.68",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-015",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "589.77",
+        "currency": "EUR"
+       },
+       {
+        "amount": "337.19",
+        "currency": "EUR"
+       },
+       {
+        "amount": "241.96",
+        "currency": "EUR"
+       },
+       {
+        "amount": "386.28",
+        "currency": "EUR"
+       },
+       {
+        "amount": "165.82",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1721.02",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2180.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-458.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-016",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "425.81",
+        "currency": "EUR"
+       },
+       {
+        "amount": "243.45",
+        "currency": "EUR"
+       },
+       {
+        "amount": "174.69",
+        "currency": "EUR"
+       },
+       {
+        "amount": "289.71",
+        "currency": "EUR"
+       },
+       {
+        "amount": "124.36",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1258.02",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1880.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-621.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-001",
+      "days": 51,
+      "shares": [
+       {
+        "amount": "35.25",
+        "currency": "EUR"
+       },
+       {
+        "amount": "20.15",
+        "currency": "EUR"
+       },
+       {
+        "amount": "14.46",
+        "currency": "EUR"
+       },
+       {
+        "amount": "53.83",
+        "currency": "EUR"
+       },
+       {
+        "amount": "23.11",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "146.80",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-453.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-019",
+      "days": 270,
+      "shares": [
+       {
+        "amount": "120.96",
+        "currency": "EUR"
+       },
+       {
+        "amount": "69.16",
+        "currency": "EUR"
+       },
+       {
+        "amount": "49.62",
+        "currency": "EUR"
+       },
+       {
+        "amount": "142.48",
+        "currency": "EUR"
+       },
+       {
+        "amount": "61.16",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "443.38",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-2056.62",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-009",
+      "days": 98,
+      "shares": [
+       {
+        "amount": "38.12",
+        "currency": "EUR"
+       },
+       {
+        "amount": "21.79",
+        "currency": "EUR"
+       },
+       {
+        "amount": "15.64",
+        "currency": "EUR"
+       },
+       {
+        "amount": "51.71",
+        "currency": "EUR"
+       },
+       {
+        "amount": "22.20",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "149.46",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1900.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1750.54",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-006",
+      "days": 297,
+      "shares": [
+       {
+        "amount": "365.13",
+        "currency": "EUR"
+       },
+       {
+        "amount": "208.76",
+        "currency": "EUR"
+       },
+       {
+        "amount": "149.80",
+        "currency": "EUR"
+       },
+       {
+        "amount": "313.45",
+        "currency": "EUR"
+       },
+       {
+        "amount": "134.56",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1171.70",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "171.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-014",
+      "days": 212,
+      "shares": [
+       {
+        "amount": "169.34",
+        "currency": "EUR"
+       },
+       {
+        "amount": "96.81",
+        "currency": "EUR"
+       },
+       {
+        "amount": "69.47",
+        "currency": "EUR"
+       },
+       {
+        "amount": "111.87",
+        "currency": "EUR"
+       },
+       {
+        "amount": "48.02",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "495.51",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2580.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-2084.49",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-007",
+      "days": 39,
+      "shares": [
+       {
+        "amount": "47.95",
+        "currency": "EUR"
+       },
+       {
+        "amount": "27.41",
+        "currency": "EUR"
+       },
+       {
+        "amount": "19.67",
+        "currency": "EUR"
+       },
+       {
+        "amount": "10.29",
+        "currency": "EUR"
+       },
+       {
+        "amount": "4.42",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "109.74",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-490.26",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-017",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "542.74",
+        "currency": "EUR"
+       },
+       {
+        "amount": "310.30",
+        "currency": "EUR"
+       },
+       {
+        "amount": "222.67",
+        "currency": "EUR"
+       },
+       {
+        "amount": "289.71",
+        "currency": "EUR"
+       },
+       {
+        "amount": "124.36",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1489.78",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1840.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-350.22",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-012",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "185.58",
+        "currency": "EUR"
+       },
+       {
+        "amount": "106.10",
+        "currency": "EUR"
+       },
+       {
+        "amount": "76.13",
+        "currency": "EUR"
+       },
+       {
+        "amount": "482.84",
+        "currency": "EUR"
+       },
+       {
+        "amount": "207.27",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1057.92",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1442.08",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-023",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "565.62",
+        "currency": "EUR"
+       },
+       {
+        "amount": "323.38",
+        "currency": "EUR"
+       },
+       {
+        "amount": "232.05",
+        "currency": "EUR"
+       },
+       {
+        "amount": "386.28",
+        "currency": "EUR"
+       },
+       {
+        "amount": "165.82",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1673.15",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2120.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-446.85",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-018",
+      "days": 66,
+      "shares": [
+       {
+        "amount": "29.57",
+        "currency": "EUR"
+       },
+       {
+        "amount": "16.90",
+        "currency": "EUR"
+       },
+       {
+        "amount": "12.13",
+        "currency": "EUR"
+       },
+       {
+        "amount": "52.24",
+        "currency": "EUR"
+       },
+       {
+        "amount": "22.43",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "133.27",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "540.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-406.73",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-022",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "589.77",
+        "currency": "EUR"
+       },
+       {
+        "amount": "337.19",
+        "currency": "EUR"
+       },
+       {
+        "amount": "241.96",
+        "currency": "EUR"
+       },
+       {
+        "amount": "96.57",
+        "currency": "EUR"
+       },
+       {
+        "amount": "41.45",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1306.94",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "860.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "446.94",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-008",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "470.29",
+        "currency": "EUR"
+       },
+       {
+        "amount": "268.88",
+        "currency": "EUR"
+       },
+       {
+        "amount": "192.94",
+        "currency": "EUR"
+       },
+       {
+        "amount": "482.84",
+        "currency": "EUR"
+       },
+       {
+        "amount": "207.27",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1622.22",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1720.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-97.78",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-013",
+      "days": 124,
+      "shares": [
+       {
+        "amount": "99.05",
+        "currency": "EUR"
+       },
+       {
+        "amount": "56.63",
+        "currency": "EUR"
+       },
+       {
+        "amount": "40.63",
+        "currency": "EUR"
+       },
+       {
+        "amount": "163.59",
+        "currency": "EUR"
+       },
+       {
+        "amount": "70.22",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "430.12",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "220.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "210.12",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-011",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "385.13",
+        "currency": "EUR"
+       },
+       {
+        "amount": "220.19",
+        "currency": "EUR"
+       },
+       {
+        "amount": "158.00",
+        "currency": "EUR"
+       },
+       {
+        "amount": "193.14",
+        "currency": "EUR"
+       },
+       {
+        "amount": "82.91",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1039.37",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2180.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1140.63",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-020",
+      "days": 259,
+      "shares": [
+       {
+        "amount": "351.69",
+        "currency": "EUR"
+       },
+       {
+        "amount": "201.07",
+        "currency": "EUR"
+       },
+       {
+        "amount": "144.28",
+        "currency": "EUR"
+       },
+       {
+        "amount": "273.35",
+        "currency": "EUR"
+       },
+       {
+        "amount": "117.34",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1087.73",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1680.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-592.27",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-024",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "155.07",
+        "currency": "EUR"
+       },
+       {
+        "amount": "88.66",
+        "currency": "EUR"
+       },
+       {
+        "amount": "63.62",
+        "currency": "EUR"
+       },
+       {
+        "amount": "386.28",
+        "currency": "EUR"
+       },
+       {
+        "amount": "165.82",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "859.45",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "440.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "419.45",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-010",
+      "days": 254,
+      "shares": [
+       {
+        "amount": "98.80",
+        "currency": "EUR"
+       },
+       {
+        "amount": "56.48",
+        "currency": "EUR"
+       },
+       {
+        "amount": "40.53",
+        "currency": "EUR"
+       },
+       {
+        "amount": "335.09",
+        "currency": "EUR"
+       },
+       {
+        "amount": "143.85",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "674.75",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2580.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1905.25",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-021",
+      "days": 77,
+      "shares": [
+       {
+        "amount": "104.56",
+        "currency": "EUR"
+       },
+       {
+        "amount": "59.78",
+        "currency": "EUR"
+       },
+       {
+        "amount": "42.90",
+        "currency": "EUR"
+       },
+       {
+        "amount": "101.58",
+        "currency": "EUR"
+       },
+       {
+        "amount": "43.61",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "80.97",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "271.46",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1700.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1428.54",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-004",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "555.46",
+        "currency": "EUR"
+       },
+       {
+        "amount": "317.57",
+        "currency": "EUR"
+       },
+       {
+        "amount": "227.88",
+        "currency": "EUR"
+       },
+       {
+        "amount": "482.84",
+        "currency": "EUR"
+       },
+       {
+        "amount": "207.27",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1791.02",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "1400.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "391.02",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-003",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "593.59",
+        "currency": "EUR"
+       },
+       {
+        "amount": "339.37",
+        "currency": "EUR"
+       },
+       {
+        "amount": "243.52",
+        "currency": "EUR"
+       },
+       {
+        "amount": "193.14",
+        "currency": "EUR"
+       },
+       {
+        "amount": "82.91",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1452.53",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "720.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "732.53",
+       "currency": "EUR"
+      }
+     },
+     {
+      "tenancy": "T-005",
+      "days": 366,
+      "shares": [
+       {
+        "amount": "455.04",
+        "currency": "EUR"
+       },
+       {
+        "amount": "260.16",
+        "currency": "EUR"
+       },
+       {
+        "amount": "186.68",
+        "currency": "EUR"
+       },
+       {
+        "amount": "193.14",
+        "currency": "EUR"
+       },
+       {
+        "amount": "82.91",
+        "currency": "EUR"
+       }
+      ],
+      "over_cap": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "charged": {
+       "amount": "1177.93",
+       "currency": "EUR"
+      },
+      "advances": {
+       "amount": "2460.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "-1282.07",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_costs": {
+     "amount": "22541.56",
+     "currency": "EUR"
+    },
+    "owner_share": {
+     "amount": "338.97",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the advances are written as the number 450.00",
+   "group": "bad",
+   "kind": "amount as number",
+   "text": "{\n \"year\": 2026,\n \"flats\": [\n  {\n   \"flat\": \"A\",\n   \"area\": \"60\"\n  },\n  {\n   \"flat\": \"B\",\n   \"area\": \"40\"\n  }\n ],\n \"costs\": [\n  {\n   \"name\": \"Property tax\",\n   \"amount\": {\n    \"amount\": \"1000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"key\": \"Area\",\n   \"capped\": true\n  },\n  {\n   \"name\": \"Water\",\n   \"amount\": {\n    \"amount\": \"365.00\",\n    \"currency\": \"EUR\"\n   },\n   \"key\": \"Persons\",\n   \"capped\": false\n  }\n ],\n \"tenancies\": [\n  {\n   \"number\": \"T-1\",\n   \"flat\": \"A\",\n   \"moved_in\": \"2024-05-01\",\n   \"moved_out\": \"9999-12-31\",\n   \"persons\": 2,\n   \"advances\": {\n    \"amount\": \"500.00\",\n    \"currency\": \"EUR\"\n   }\n  },\n  {\n   \"number\": \"T-2\",\n   \"flat\": \"B\",\n   \"moved_in\": \"2026-04-01\",\n   \"moved_out\": \"9999-12-31\",\n   \"persons\": 1,\n   \"advances\": {\n    \"amount\": 450.00,\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"caps\": [\n  {\n   \"tenancy\": \"T-1\",\n   \"yearly\": {\n    \"amount\": \"560.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "water costs of 365.125",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.125",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a flat with a field `floor`",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60",
+      "floor": "2"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the number of persons is written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"year\": 2026,\n \"flats\": [\n  {\n   \"flat\": \"A\",\n   \"area\": \"60\"\n  },\n  {\n   \"flat\": \"B\",\n   \"area\": \"40\"\n  }\n ],\n \"costs\": [\n  {\n   \"name\": \"Property tax\",\n   \"amount\": {\n    \"amount\": \"1000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"key\": \"Area\",\n   \"capped\": true\n  },\n  {\n   \"name\": \"Water\",\n   \"amount\": {\n    \"amount\": \"365.00\",\n    \"currency\": \"EUR\"\n   },\n   \"key\": \"Persons\",\n   \"capped\": false\n  }\n ],\n \"tenancies\": [\n  {\n   \"number\": \"T-1\",\n   \"flat\": \"A\",\n   \"moved_in\": \"2024-05-01\",\n   \"moved_out\": \"9999-12-31\",\n   \"persons\": 2,\n   \"persons\": 3,\n   \"advances\": {\n    \"amount\": \"500.00\",\n    \"currency\": \"EUR\"\n   }\n  },\n  {\n   \"number\": \"T-2\",\n   \"flat\": \"B\",\n   \"moved_in\": \"2026-04-01\",\n   \"moved_out\": \"9999-12-31\",\n   \"persons\": 1,\n   \"advances\": {\n    \"amount\": \"450.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"caps\": [\n  {\n   \"tenancy\": \"T-1\",\n   \"yearly\": {\n    \"amount\": \"560.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a cap in CHF",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "CHF"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a cost that does not say whether it is capped",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons"
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "no list of caps",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a tenancy that ended in the year before",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2024-01-01",
+      "moved_out": "2025-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a tenancy of a flat that is not in the building",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "C",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "two tenancies of one flat overlap for months",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "A",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a tenancy with no person",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 0,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a cap for a tenancy that does not exist",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-7",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an area of 0",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "0"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the number of persons is 1.5",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Property tax",
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "key": "Area",
+      "capped": true
+     },
+     {
+      "name": "Water",
+      "amount": {
+       "amount": "365.00",
+       "currency": "EUR"
+      },
+      "key": "Persons",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1.5,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a cost shared by \"Rooms\"",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "year": 2026,
+    "flats": [
+     {
+      "flat": "A",
+      "area": "60"
+     },
+     {
+      "flat": "B",
+      "area": "40"
+     }
+    ],
+    "costs": [
+     {
+      "name": "Heating",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "key": "Rooms",
+      "capped": false
+     }
+    ],
+    "tenancies": [
+     {
+      "number": "T-1",
+      "flat": "A",
+      "moved_in": "2024-05-01",
+      "moved_out": "9999-12-31",
+      "persons": 2,
+      "advances": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "T-2",
+      "flat": "B",
+      "moved_in": "2026-04-01",
+      "moved_out": "9999-12-31",
+      "persons": 1,
+      "advances": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "caps": [
+     {
+      "tenancy": "T-1",
+      "yearly": {
+       "amount": "560.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ]
+}

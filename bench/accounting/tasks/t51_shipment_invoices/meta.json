@@ -1,0 +1,1 @@
+{"suite": "rules", "mode": "json", "function": "invoice_shipments", "rejects": true, "flag_tests": []}

@@ -1,0 +1,3554 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-03-31",
+    "price": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "344.44",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "655.56",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "311.12",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "344.44",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "344.44",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-04-01",
+    "end": "2026-06-30",
+    "price": {
+     "amount": "910.00",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": {
+     "last_day": "2026-05-10",
+     "refund_pct": "50"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "610.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "255.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "400.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "255.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "255.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 3",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-12-01",
+      "added": {
+       "amount": "-400.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a change on 1 July adds 920.00: what was earned stays, the rest is spread over the rest of the year (tempting: restated from January)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "3340.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "280.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "3060.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "2750.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "2450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "2140.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1840.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "465.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "2295.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "465.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1830.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1380.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-10-31",
+      "revenue": {
+       "amount": "465.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "915.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-11-30",
+      "revenue": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "465.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-12-31",
+      "revenue": {
+       "amount": "465.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "4570.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a change in the middle of a month that also moves the end: April earns on both terms",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-04-01",
+    "end": "2026-05-31",
+    "price": {
+     "amount": "610.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-04-16",
+      "added": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-06-14"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "287.50",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "412.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "284.17",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "128.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "128.33",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "700.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the same contract cancelled after the change: the refund is a share of what is not earned (tempting: of the price)",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-04-01",
+    "end": "2026-05-31",
+    "price": {
+     "amount": "610.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-04-16",
+      "added": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-06-14"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-05-20",
+     "refund_pct": "40"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "287.50",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "412.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "183.33",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "137.50",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "470.83",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "137.50",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "91.67",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "cancelled in an earlier month than the end: no lines after that month, the fee is not spread",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-02-15",
+    "end": "2027-02-14",
+    "price": {
+     "amount": "7300.00",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": {
+     "last_day": "2026-06-15",
+     "refund_pct": "25"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "280.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "7020.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "6400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5180.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "3660.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "2420.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "3660.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "1220.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a first and a last month with one day each",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R6"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-31",
+    "end": "2026-05-01",
+    "price": {
+     "amount": "455.00",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "5.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "140.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "310.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "155.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "155.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "5.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "455.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the change shortens the contract and reduces the price",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-03-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "6120.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-08-10",
+      "added": {
+       "amount": "-1250.50",
+       "currency": "EUR"
+      },
+      "new_end": "2026-10-31"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "4900.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "4280.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "3680.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "3060.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "611.92",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1197.58",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "588.97",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "608.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-10-31",
+      "revenue": {
+       "amount": "608.61",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "4869.50",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the change prolongs the contract for no more money: the same rest over more days",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-06-30",
+    "price": {
+     "amount": "1810.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-04-01",
+      "added": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-09-30"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "280.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1220.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "910.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "149.18",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "760.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "154.15",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "606.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "149.18",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "457.49",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "154.16",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "303.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "154.15",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "149.18",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "149.18",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "1810.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the last day of service is the last day agreed: everything is earned, no fee, no refund",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-05-10",
+    "end": "2026-08-09",
+    "price": {
+     "amount": "1234.56",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": {
+     "last_day": "2026-08-09",
+     "refund_pct": "80"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "295.22",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "939.34",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "402.57",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "536.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "416.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "120.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "120.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "1234.56",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "cancelled on the first day of the contract: that day is still earned (tempting: nothing is earned)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R5"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-09-01",
+    "end": "2026-09-30",
+    "price": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": {
+     "last_day": "2026-09-01",
+     "refund_pct": "100"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "290.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "cancelled on the first day of a change: one day at the new terms",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-09-01",
+    "end": "2026-11-30",
+    "price": {
+     "amount": "910.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-10-01",
+      "added": {
+       "amount": "305.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-11-30"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-01",
+     "refund_pct": "50"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "610.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-10-31",
+      "revenue": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "315.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "450.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "450.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a change takes away exactly what is left: the remaining days earn 0.00 and the months are still listed",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-03-31",
+    "price": {
+     "amount": "900.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-02-01",
+      "added": {
+       "amount": "-590.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-03-31"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "590.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "310.00",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a change takes away one cent more than what is left: refused",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-03-31",
+    "price": {
+     "amount": "900.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-02-01",
+      "added": {
+       "amount": "-590.01",
+       "currency": "EUR"
+      },
+      "new_end": "2026-03-31"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a reduction far below the price, and yet more than what is left in October: refused (tempting: compared with the price)",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "7300.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-10-01",
+      "added": {
+       "amount": "-2000.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "two changes in the same month",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "10000.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-05-08",
+      "added": {
+       "amount": "750.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     },
+     {
+      "effective": "2026-05-22",
+      "added": {
+       "amount": "-333.33",
+       "currency": "EUR"
+      },
+      "new_end": "2027-01-15"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "849.32",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "9150.68",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "767.12",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "8383.56",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "849.31",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "7534.25",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "821.92",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "6712.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "891.83",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "6237.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "817.09",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5420.08",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "844.34",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "4575.74",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "844.33",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "3731.41",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "817.10",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "2914.31",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-10-31",
+      "revenue": {
+       "amount": "844.33",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "2069.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-11-30",
+      "revenue": {
+       "amount": "817.10",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1252.88",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-12-31",
+      "revenue": {
+       "amount": "844.33",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "408.55",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-01-31",
+      "revenue": {
+       "amount": "408.55",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "10416.67",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a leap year: February has 29 days",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2028-01-15",
+    "end": "2028-04-14",
+    "price": {
+     "amount": "777.77",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2028-01-31",
+      "revenue": {
+       "amount": "145.30",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "632.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-02-29",
+      "revenue": {
+       "amount": "247.86",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "384.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-03-31",
+      "revenue": {
+       "amount": "264.95",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "119.66",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-04-30",
+      "revenue": {
+       "amount": "119.66",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "777.77",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "twelve months of a price that leaves cents: earned to date is rounded, not the months (tempting: a last month that takes the difference)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "999.99",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "84.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "915.06",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "76.71",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "838.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "84.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "753.42",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "82.19",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "671.23",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "84.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "586.30",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "82.20",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "504.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "84.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "419.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "84.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "334.24",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "82.19",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "252.05",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-10-31",
+      "revenue": {
+       "amount": "84.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "167.12",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-11-30",
+      "revenue": {
+       "amount": "82.19",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "84.93",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-12-31",
+      "revenue": {
+       "amount": "84.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "999.99",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a refund of 0%: the whole rest is the fee of that month",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-20",
+    "end": "2026-07-19",
+    "price": {
+     "amount": "5430.10",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": {
+     "last_day": "2026-03-31",
+     "refund_pct": "0"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "360.01",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5070.09",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "840.01",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "4230.08",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "930.02",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "3300.06",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "2130.04",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "3300.06",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a refund that ends in half a cent is rounded up: 33% of 50.50 is 16.665 -> 16.67 (tempting: banker's, 16.66)",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-04-01",
+    "end": "2026-04-30",
+    "price": {
+     "amount": "75.75",
+     "currency": "EUR"
+    },
+    "changes": [],
+    "cancellation": {
+     "last_day": "2026-04-10",
+     "refund_pct": "33"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "25.25",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "33.83",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "25.25",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "33.83",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "16.67",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "three years with 20 changes, one of them each month or two, up and down",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "contract_number": "SC-2210",
+    "start": "2026-02-10",
+    "end": "2028-02-09",
+    "price": {
+     "amount": "86400.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-03-01",
+      "added": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-31"
+     },
+     {
+      "effective": "2026-04-08",
+      "added": {
+       "amount": "890.13",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-30"
+     },
+     {
+      "effective": "2026-05-15",
+      "added": {
+       "amount": "580.26",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-29"
+     },
+     {
+      "effective": "2026-06-22",
+      "added": {
+       "amount": "270.39",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-28"
+     },
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "-40.52",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-27"
+     },
+     {
+      "effective": "2026-08-08",
+      "added": {
+       "amount": "-350.65",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-26"
+     },
+     {
+      "effective": "2026-09-15",
+      "added": {
+       "amount": "-660.78",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-25"
+     },
+     {
+      "effective": "2026-10-22",
+      "added": {
+       "amount": "1200.91",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-24"
+     },
+     {
+      "effective": "2026-11-01",
+      "added": {
+       "amount": "890.04",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-23"
+     },
+     {
+      "effective": "2026-12-08",
+      "added": {
+       "amount": "580.17",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-22"
+     },
+     {
+      "effective": "2027-01-15",
+      "added": {
+       "amount": "270.30",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-21"
+     },
+     {
+      "effective": "2027-02-22",
+      "added": {
+       "amount": "-40.43",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-20"
+     },
+     {
+      "effective": "2027-03-01",
+      "added": {
+       "amount": "-350.56",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-19"
+     },
+     {
+      "effective": "2027-04-08",
+      "added": {
+       "amount": "-660.69",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-18"
+     },
+     {
+      "effective": "2027-05-15",
+      "added": {
+       "amount": "1200.82",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-17"
+     },
+     {
+      "effective": "2027-06-22",
+      "added": {
+       "amount": "890.95",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-16"
+     },
+     {
+      "effective": "2027-07-01",
+      "added": {
+       "amount": "580.08",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-15"
+     },
+     {
+      "effective": "2027-08-08",
+      "added": {
+       "amount": "270.21",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-14"
+     },
+     {
+      "effective": "2027-09-15",
+      "added": {
+       "amount": "-40.34",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-13"
+     },
+     {
+      "effective": "2027-10-22",
+      "added": {
+       "amount": "-350.47",
+       "currency": "EUR"
+      },
+      "new_end": "2029-01-12"
+     }
+    ],
+    "cancellation": null
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "2248.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "84151.23",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "2477.42",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "82873.81",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "2419.19",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "81344.75",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "2517.98",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "79407.03",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "2449.14",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "77228.28",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "2540.15",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "74647.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "2533.01",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "71763.95",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "2438.55",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "68664.62",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-10-31",
+      "revenue": {
+       "amount": "2525.66",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "67339.87",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-11-30",
+      "revenue": {
+       "amount": "2511.53",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "65718.38",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-12-31",
+      "revenue": {
+       "amount": "2615.75",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "63682.80",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-01-31",
+      "revenue": {
+       "amount": "2629.91",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "61323.19",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-02-28",
+      "revenue": {
+       "amount": "2381.93",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "58900.83",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-03-31",
+      "revenue": {
+       "amount": "2626.71",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "55923.56",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-04-30",
+      "revenue": {
+       "amount": "2521.66",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "52741.21",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-05-31",
+      "revenue": {
+       "amount": "2634.90",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "51307.13",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-06-30",
+      "revenue": {
+       "amount": "2593.53",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "49604.55",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-07-31",
+      "revenue": {
+       "amount": "2753.49",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "47431.14",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-08-31",
+      "revenue": {
+       "amount": "2769.88",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "44931.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-09-30",
+      "revenue": {
+       "amount": "2686.76",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "42204.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-10-31",
+      "revenue": {
+       "amount": "2771.98",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "39081.92",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-11-30",
+      "revenue": {
+       "amount": "2670.75",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "36411.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-12-31",
+      "revenue": {
+       "amount": "2759.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "33651.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-01-31",
+      "revenue": {
+       "amount": "2759.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "30891.63",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-02-29",
+      "revenue": {
+       "amount": "2581.72",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "28309.91",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-03-31",
+      "revenue": {
+       "amount": "2759.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "25550.14",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-04-30",
+      "revenue": {
+       "amount": "2670.75",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "22879.39",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-05-31",
+      "revenue": {
+       "amount": "2759.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "20119.62",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-06-30",
+      "revenue": {
+       "amount": "2670.74",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "17448.88",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-07-31",
+      "revenue": {
+       "amount": "2759.78",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "14689.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-08-31",
+      "revenue": {
+       "amount": "2759.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "11929.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-09-30",
+      "revenue": {
+       "amount": "2670.74",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "9258.59",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-10-31",
+      "revenue": {
+       "amount": "2759.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "6498.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-11-30",
+      "revenue": {
+       "amount": "2670.75",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "3828.07",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2028-12-31",
+      "revenue": {
+       "amount": "2759.77",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "1068.30",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2029-01-31",
+      "revenue": {
+       "amount": "1068.30",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "92729.82",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a long contract with three changes, cancelled in the fourth terms",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "contract_number": "SC-0077",
+    "start": "2026-01-12",
+    "end": "2027-01-11",
+    "price": {
+     "amount": "18250.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-03-20",
+      "added": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "new_end": "2027-01-11"
+     },
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "-1800.75",
+       "currency": "EUR"
+      },
+      "new_end": "2027-03-31"
+     },
+     {
+      "effective": "2026-11-15",
+      "added": {
+       "amount": "999.99",
+       "currency": "EUR"
+      },
+      "new_end": "2027-06-30"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2027-02-18",
+     "refund_pct": "62.5"
+    }
+   },
+   "expected": {
+    "months": [
+     {
+      "month_end": "2026-01-31",
+      "revenue": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "17250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-02-28",
+      "revenue": {
+       "amount": "1400.00",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "15850.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-03-31",
+      "revenue": {
+       "amount": "1646.64",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "16603.36",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-04-30",
+      "revenue": {
+       "amount": "1741.62",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "14861.74",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-05-31",
+      "revenue": {
+       "amount": "1799.66",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "13062.08",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-06-30",
+      "revenue": {
+       "amount": "1741.61",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "11320.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-07-31",
+      "revenue": {
+       "amount": "1077.05",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "8442.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-08-31",
+      "revenue": {
+       "amount": "1077.05",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "7365.62",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-09-30",
+      "revenue": {
+       "amount": "1042.30",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "6323.32",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-10-31",
+      "revenue": {
+       "amount": "1077.05",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5246.27",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-11-30",
+      "revenue": {
+       "amount": "890.61",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "5355.65",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2026-12-31",
+      "revenue": {
+       "amount": "783.14",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "4572.51",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-01-31",
+      "revenue": {
+       "amount": "783.14",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "3789.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "month_end": "2027-02-28",
+      "revenue": {
+       "amount": "454.72",
+       "currency": "EUR"
+      },
+      "cancellation_fee": {
+       "amount": "1250.49",
+       "currency": "EUR"
+      },
+      "deferred": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_revenue": {
+     "amount": "16514.59",
+     "currency": "EUR"
+    },
+    "total_fees": {
+     "amount": "1250.49",
+     "currency": "EUR"
+    },
+    "refund": {
+     "amount": "2084.16",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the amount of the change is written as the number 920.00",
+   "group": "bad",
+   "kind": "amount as number",
+   "text": "{\n \"contract_number\": \"SC-1042\",\n \"start\": \"2026-01-01\",\n \"end\": \"2026-12-31\",\n \"price\": {\n  \"amount\": \"3650.00\",\n  \"currency\": \"EUR\"\n },\n \"changes\": [\n  {\n   \"effective\": \"2026-07-01\",\n   \"added\": {\n    \"amount\": 920.00,\n    \"currency\": \"EUR\"\n   },\n   \"new_end\": \"2026-12-31\"\n  }\n ],\n \"cancellation\": {\n  \"last_day\": \"2026-10-31\",\n  \"refund_pct\": \"50\"\n }\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a price of 3650.125",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.125",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a change with a field `reason`",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31",
+      "reason": "more users"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the price is written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"contract_number\": \"SC-1042\",\n \"start\": \"2026-01-01\",\n \"end\": \"2026-12-31\",\n \"price\": {\n  \"amount\": \"3650.00\",\n  \"currency\": \"EUR\"\n },\n \"price\": {\"amount\": \"3560.00\", \"currency\": \"EUR\"},\n \"changes\": [\n  {\n   \"effective\": \"2026-07-01\",\n   \"added\": {\n    \"amount\": \"920.00\",\n    \"currency\": \"EUR\"\n   },\n   \"new_end\": \"2026-12-31\"\n  }\n ],\n \"cancellation\": {\n  \"last_day\": \"2026-10-31\",\n  \"refund_pct\": \"50\"\n }\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "the change is billed in GBP",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "GBP"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "no list of changes",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the change does not say its new last day",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the change starts on the first day of the contract",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-01-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the change starts on the day after the contract has ended",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2027-01-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2027-06-30"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the last day of service is before the first day of the change",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-06-30",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a refund of 101%",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "101"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a price of 0.00",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the contract ends on 2026-11-31",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-11-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": [
+     {
+      "effective": "2026-07-01",
+      "added": {
+       "amount": "920.00",
+       "currency": "EUR"
+      },
+      "new_end": "2026-12-31"
+     }
+    ],
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the changes are one object and not a list",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "contract_number": "SC-1042",
+    "start": "2026-01-01",
+    "end": "2026-12-31",
+    "price": {
+     "amount": "3650.00",
+     "currency": "EUR"
+    },
+    "changes": {
+     "effective": "2026-07-01",
+     "added": {
+      "amount": "920.00",
+      "currency": "EUR"
+     },
+     "new_end": "2026-12-31"
+    },
+    "cancellation": {
+     "last_day": "2026-10-31",
+     "refund_pct": "50"
+    }
+   },
+   "expected": "ERROR"
+  }
+ ]
+}

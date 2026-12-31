@@ -40,7 +40,20 @@ Contracts are checks made on every run, not proofs. A rule is checked on the pat
 
 ## Evidence
 
-The project has measured one field, finance: how well a model writes accounting programs in SARFAR compared with Python and its `decimal` module. Everything on this page comes from four write-ups in [`bench/accounting/`](bench/accounting/): [RESULTS.md](bench/accounting/RESULTS.md), [RESULTS-RERUN.md](bench/accounting/RESULTS-RERUN.md), [RESULTS-ROUND3.md](bench/accounting/RESULTS-ROUND3.md) and [RESULTS-ROUND4.md](bench/accounting/RESULTS-ROUND4.md). Each task was solved 5 times in each language by the same model, with no tools, from a language card, the ticket, the required declarations and two examples. The model got feedback from the two examples only, for at most 5 attempts. Hidden tests judged the result. Models: `claude-sonnet-5-5`, and `claude-haiku-5-5` as a second run. Tasks: 20 in round 1, 10 new ones in round 2 and 10 new banking tasks in round 3 and 10 ERP tasks with JSON in and out in round 4 (Sonnet only), written by the project.
+The project has measured one field, finance: how well a model writes accounting programs in SARFAR compared with Python and its `decimal` module. Everything on this page comes from five write-ups in [`bench/accounting/`](bench/accounting/): [RESULTS.md](bench/accounting/RESULTS.md), [RESULTS-RERUN.md](bench/accounting/RESULTS-RERUN.md), [RESULTS-ROUND3.md](bench/accounting/RESULTS-ROUND3.md), [RESULTS-ROUND4.md](bench/accounting/RESULTS-ROUND4.md) and [RESULTS-ROUND5.md](bench/accounting/RESULTS-ROUND5.md). Each task was solved 5 times in each language by the same model, with no tools, from a language card, the ticket, the required declarations and two examples. The model got feedback from the two examples only, for at most 5 attempts. Hidden tests judged the result. Models: `claude-sonnet-5-5`, and `claude-haiku-5-5` as a second run. Tasks: 20 in round 1, 10 new ones in round 2, 10 banking tasks in round 3, 10 ERP tasks with JSON in and out in round 4 (Sonnet only), and 10 tasks with a reviewer's rules in round 5, written by the project.
+
+**The latest round found no advantage for contracts.** Round 5 (2026-12-31, SARFAR 0.91.1) gave both languages the same business rules: contracts in SARFAR, equivalent checks that are already called in Python. Tasks, tests and cards were frozen and published before the first run.
+
+| Round 5: 100 runs in each language, Sonnet 5.5 and Haiku 5.5 | Python + checks | SARFAR + contracts |
+| --- | --- | --- |
+| A wrong business result that nothing stopped | 1 | 3 |
+| Every business test correct, first try | 98 | 94 |
+| Every business test correct, in the end | 98 | 96 |
+| Accepted an amount written as a JSON number, which the ticket forbids | 0 | 100 |
+| Accepted any other bad input | 0 | 0 |
+| Lines of a program, Sonnet / Haiku | 332 / 358 | 215 / 233 |
+
+Python is ahead on correctness, by a difference that is within chance (p = 0.62 for wrong results), and clearly ahead on JSON numbers, which SARFAR 0.91.1 reads by design. SARFAR's programs are a third shorter and cost about 15% less to write. The rules stopped the same kind of mistake in both languages and missed the same kind. Most of the tasks were too easy to tell the languages apart.
 
 **Python wins on writing the program.** Runs where every hidden test passed on the first try:
 
@@ -53,6 +66,8 @@ The project has measured one field, finance: how well a model writes accounting 
 | 3: 10 banking tasks, Sonnet 5.5, 50 runs | 50 | 48 (0.74) |
 | 3: 10 banking tasks, Haiku 5.5, 50 runs | 50 | 38 (0.74) |
 | 4: 10 ERP tasks with JSON in and out, Sonnet 5.5, 50 runs | 49 | 41 (0.78) |
+| 5: 10 tasks with a reviewer's rules, Sonnet 5.5, 50 runs (business tests) | 49 | 47 (0.91.1) |
+| 5: 10 tasks with a reviewer's rules, Haiku 5.5, 50 runs (business tests) | 49 | 47 (0.91.1) |
 
 In round 1 all 77 failed first attempts in SARFAR were compile errors, and none was a money mistake. Most came from ownership rules, which v0.68, v0.69 and v0.72 then relaxed where they protected nothing. In round 3 Sonnet cost $0.022 per run in Python and $0.029 in SARFAR 0.74. With Haiku, Python is clearly ahead in round 3.
 
@@ -67,6 +82,8 @@ In round 1 all 77 failed first attempts in SARFAR were compile errors, and none 
 | 3: Sonnet 5.5, 50 runs | 0 | 0 (0.74) |
 | 3: Haiku 5.5, 50 runs | 0 | 2 (0.74) |
 | 4: Sonnet 5.5, 50 runs | 1 | 0 (0.78) |
+| 5: Sonnet 5.5, 50 runs (business tests) | 1 | 2 (0.91.1) |
+| 5: Haiku 5.5, 50 runs (business tests) | 0 | 1 (0.91.1) |
 
 The write-ups go through each one. In round 2 all of Sonnet's are the same test of one task, and Haiku's three in SARFAR came from a decimal `/` that rounded silently, which v0.71 turned into a compile error. In round 3 both are slips in the logic that no language rule catches.
 
@@ -97,10 +114,10 @@ No SARFAR program returned a different result for a wrong document; Python progr
 **What this does not show.**
 
 - The tasks and the language cards were written by the project. The language changed between rounds in response to round 1, so later rounds are not a blind test of one fixed language.
-- Rounds 1 to 4 measured SARFAR 0.67, 0.70, 0.74 and 0.78. Round 4 ran with Sonnet only, and with a Python card that explains validation; a weaker model, or Python without that advice, was not measured.
+- Rounds 1 to 5 measured SARFAR 0.67, 0.70, 0.74, 0.78 and 0.91.1. Round 4 ran with Sonnet only, and with a Python card that explains validation; a weaker model, or Python without that advice, was not measured.
 - The bad-data probe is not part of the task score: the tickets do not ask for those checks.
-- Contracts were not in the benchmark's declarations, so their effect is not measured. Round 3 says so.
-- Two models, 50 tasks, one benchmark. It does not show that SARFAR is safer on real ledgers.
+- Contracts were first measured in round 5, against Python with the same rules as checks. Python without such checks was not measured, and a small difference would not have been seen.
+- Two models, 60 tasks, one benchmark. It does not show that SARFAR is safer on real ledgers.
 
 ## An example
 
@@ -189,7 +206,7 @@ Transcripts and details: [docs/agents.md](docs/agents.md).
 ## Not there yet
 
 - **No native compiler.** `sarfar build` exits with code 2. Programs run in an interpreter.
-- **Slow.** On eight small programs the interpreter took 25 to 569 times as long as optimized Rust (v0.46.0, one run, one shared machine). See [docs/benchmarks.md](docs/benchmarks.md).
+- **Slow next to compiled code.** On eight small programs the interpreter took 2.2 to 35 times as long as optimized Rust; against Python it was faster on five and level on three (v0.89, one shared machine). See [docs/benchmarks.md](docs/benchmarks.md).
 - **The sandbox is Linux's alone, and has edges.** Since v0.88 the kernel keeps a strict run, a call of `sarfar serve`, and a call of `sarfar mcp` to what was granted, on 64-bit Linux (x86-64 and ARM64) and as far as the kernel's version goes; what is missing is said. On macOS and Windows there is none, and a plain `sarfar run` has none unless `--sandbox` asks for it. It is not around the check of the program, it knows ports and not addresses, and it does not hide that a file exists. Run code that is not trusted in a container as well ([docs/security.md](docs/security.md)).
 - **The hard limits are not the same everywhere, and not always on.** The kernel enforces the memory limit on Linux only; on macOS and Windows the worker's own allocator does, which does not count the allocator's overhead. They are on under `--strict`, with a `--hard-*` flag, for every MCP request, and in the language server; a plain `sarfar run` has no worker. A stop by a hard limit is not reproducible and loses the worker's results.
 - **The counted limits are a model, not a bound.** `--max-steps` and `--max-memory` count interpreter operations and the program's values in a fixed model, so a stop is the same on every machine; the process's real time and memory follow only as far as measured (a step up to about 40 times a normal one, memory up to about twice the limit, the checker up to about 2,600 bytes per byte of source; [docs/security.md](docs/security.md)). The hard limits are what holds when the count is wrong.
@@ -276,7 +293,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | [docs/mcp.md](docs/mcp.md), [docs/editors.md](docs/editors.md) | Setup of the MCP server and of editors |
 | [docs/ai-native.md](docs/ai-native.md) | AI-agent design: protocol, sandboxing (design, not code) |
 | [docs/benchmarks.md](docs/benchmarks.md) | The speed benchmark suite, its results, and what they do not mean |
-| [bench/accounting/](bench/accounting/) | The accounting benchmark against Python: tasks and the three results files |
+| [bench/accounting/](bench/accounting/) | The accounting benchmark against Python: tasks and the five results files |
 | [docs/roadmap.md](docs/roadmap.md) | Phase-by-phase roadmap |
 
 ## Roadmap

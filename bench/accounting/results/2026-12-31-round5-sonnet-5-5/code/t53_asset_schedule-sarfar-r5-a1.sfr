@@ -1,0 +1,237 @@
+struct LifeChange {
+    decided_on: date,
+    life_months: int              // the new useful life
+    invariant life_months > 0
+}
+
+struct Sale {
+    sold_on: date,
+    proceeds: money[EUR]
+    invariant sign(proceeds) >= 0
+}
+
+struct Asset {
+    asset_id: string,
+    cost: money[EUR],
+    residual: money[EUR],
+    bought_on: date,
+    life_months: int,             // the useful life at the purchase
+    life_change: Option[LifeChange],
+    sale: Option[Sale]
+    invariant sign(cost) > 0
+    invariant sign(residual) >= 0 && residual <= cost
+    invariant life_months > 0
+    invariant dates_in_order(bought_on, &life_change, &sale)
+}
+
+struct Row {
+    asset_id: string,
+    opening: money[EUR],
+    addition: money[EUR],
+    depreciation: money[EUR],
+    disposal: money[EUR],
+    closing: money[EUR],
+    gain_or_loss: Option[money[EUR]]   // None when the asset was not sold in the year
+}
+
+struct Schedule {
+    rows: [Row],                  // in the order of the request
+    opening: money[EUR],          // the totals of the five columns
+    addition: money[EUR],
+    depreciation: money[EUR],
+    disposal: money[EUR],
+    closing: money[EUR]
+}
+
+// Bought first; the change of life not after the sale.
+dates_in_order(bought_on: date, life_change: &Option[LifeChange], sale: &Option[Sale]) -> bool {
+    mut last := date(9999, 12, 31)
+    match sale {
+        Some(value) { last = value.sold_on }
+        None { }
+    }
+    match life_change {
+        Some(value) { return bought_on <= value.decided_on && value.decided_on <= last }
+        None { return bought_on <= last }
+    }
+}
+
+assets_are_different(assets: &[Asset]) -> bool {
+    for i, a in assets {
+        for j, b in assets {
+            if i < j && a.asset_id == b.asset_id { return false }
+        }
+    }
+    return true
+}
+
+// Every row is an asset of the request, none is there twice, and the order is that of the request.
+rows_follow_request(rows: &[Row], assets: &[Asset]) -> bool {
+    mut found := 0
+    for a in assets {
+        if found < len(rows) && rows[found].asset_id == a.asset_id { found = found + 1 }
+    }
+    return found == len(rows)
+}
+
+// No asset is on the books above its cost, or below its residual value unless it is gone.
+values_in_range(rows: &[Row], assets: &[Asset]) -> bool {
+    for r in rows {
+        for a in assets {
+            if a.asset_id == r.asset_id {
+                if r.opening + r.addition > a.cost { return false }
+                if sign(r.closing) != 0 && r.closing < a.residual { return false }
+            }
+        }
+    }
+    return true
+}
+
+totals_add_up(schedule: &Schedule) -> bool {
+    zero := money(0d, "EUR")
+    if schedule.opening != sum(map(&schedule.rows, fn(r) { r.opening }), zero) { return false }
+    if schedule.addition != sum(map(&schedule.rows, fn(r) { r.addition }), zero) { return false }
+    if schedule.depreciation != sum(map(&schedule.rows, fn(r) { r.depreciation }), zero) { return false }
+    if schedule.disposal != sum(map(&schedule.rows, fn(r) { r.disposal }), zero) { return false }
+    if schedule.closing != sum(map(&schedule.rows, fn(r) { r.closing }), zero) { return false }
+    return true
+}
+
+month_index(d: date) -> int {
+    return year(d) * 12 + month(d) - 1
+}
+
+first_month(d: date) -> int {
+    if day(d) <= 15 {
+        return month_index(d)
+    }
+    return month_index(d) + 1
+}
+
+clampi(x: int, lo: int, hi: int) -> int {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+// True when a change of life has already run out at 31 December before it takes effect.
+change_expired(a: &Asset) -> bool {
+    f := first_month(a.bought_on)
+    match a.life_change {
+        Some(c) {
+            e0 := year(c.decided_on) * 12 - 1
+            mut elapsed := e0 - f + 1
+            if elapsed < 0 { elapsed = 0 }
+            return c.life_months - elapsed <= 0
+        }
+        None { return false }
+    }
+}
+
+// Book value at the end of the month with index e.
+book_value(a: &Asset, e: int) -> money[EUR] {
+    f := first_month(a.bought_on)
+    base := a.cost - a.residual
+    l0 := a.life_months
+    n := clampi(e - f + 1, 0, l0)
+    old := a.cost - prorate(base, n, l0, Rounding.HalfUp)
+    match a.life_change {
+        Some(c) {
+            e0 := year(c.decided_on) * 12 - 1
+            if e < e0 { return old }
+            mut elapsed := e0 - f + 1
+            if elapsed < 0 { elapsed = 0 }
+            bv0 := a.cost - prorate(base, clampi(elapsed, 0, l0), l0, Rounding.HalfUp)
+            rem := c.life_months - elapsed
+            k := clampi(e - e0, 0, rem)
+            return bv0 - prorate(bv0 - a.residual, k, rem, Rounding.HalfUp)
+        }
+        None { return old }
+    }
+}
+
+build_row(a: &Asset, y: int) -> Option[Row] {
+    by := year(a.bought_on)
+    if by > y { return Option.None }
+    mut sold := false
+    mut s_idx := 0
+    mut proceeds := money(0d, "EUR")
+    match a.sale {
+        Some(s) {
+            if year(s.sold_on) < y { return Option.None }
+            if year(s.sold_on) == y {
+                sold = true
+                s_idx = month_index(s.sold_on)
+                proceeds = s.proceeds
+            }
+        }
+        None { }
+    }
+    zero := money(0d, "EUR")
+    opening := if by < y { book_value(a, y * 12 - 1) } else { zero }
+    addition := if by == y { a.cost } else { zero }
+    start := opening + addition
+    if sold {
+        disposal := book_value(a, s_idx - 1)
+        return Option.Some(value: Row(
+            asset_id: a.asset_id,
+            opening: opening,
+            addition: addition,
+            depreciation: start - disposal,
+            disposal: disposal,
+            closing: zero,
+            gain_or_loss: Option.Some(value: proceeds - disposal)
+        ))
+    }
+    closing := book_value(a, y * 12 + 11)
+    return Option.Some(value: Row(
+        asset_id: a.asset_id,
+        opening: opening,
+        addition: addition,
+        depreciation: start - closing,
+        disposal: zero,
+        closing: closing,
+        gain_or_loss: Option.None
+    ))
+}
+
+// The fields of the request are the parameters. `for_year` is the calendar year of the schedule.
+@entry
+asset_schedule(for_year: int, assets: [Asset]) -> Result[Schedule, string]
+    requires for_year >= 1900 && for_year <= 2200
+    requires assets_are_different(&assets)
+    ensures rows_follow_request(&result.rows, &assets)
+    ensures all(&result.rows, fn(r) { sign(r.opening) >= 0 && sign(r.addition) >= 0 && sign(r.depreciation) >= 0 && sign(r.disposal) >= 0 && sign(r.closing) >= 0 })
+    ensures all(&result.rows, fn(r) { r.opening + r.addition - r.depreciation - r.disposal == r.closing })
+    ensures values_in_range(&result.rows, &assets)
+    ensures all(&result.rows, fn(r) { sign(r.disposal) == 0 || r.gain_or_loss.is_some() })
+    ensures all(&result.rows, fn(r) { sign(r.closing) == 0 || r.gain_or_loss.is_none() })
+    ensures totals_add_up(&result)
+{
+    for a in &assets {
+        if change_expired(a) {
+            return Result.Err(error: "new useful life already run out for {a.asset_id}")
+        }
+    }
+    zero := money(0d, "EUR")
+    mut rows: [Row] := []
+    for a in &assets {
+        match build_row(a, for_year) {
+            Some(r) { rows.push(r) }
+            None { }
+        }
+    }
+    t_open := sum(map(&rows, fn(r) { r.opening }), zero)
+    t_add := sum(map(&rows, fn(r) { r.addition }), zero)
+    t_dep := sum(map(&rows, fn(r) { r.depreciation }), zero)
+    t_disp := sum(map(&rows, fn(r) { r.disposal }), zero)
+    t_close := sum(map(&rows, fn(r) { r.closing }), zero)
+    return Result.Ok(value: Schedule(
+        rows: rows,
+        opening: t_open,
+        addition: t_add,
+        depreciation: t_dep,
+        disposal: t_disp,
+        closing: t_close
+    ))
+}

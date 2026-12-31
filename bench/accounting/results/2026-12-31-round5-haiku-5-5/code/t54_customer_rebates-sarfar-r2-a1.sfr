@@ -1,0 +1,263 @@
+struct Tier {
+    start: money[EUR],            // the percentage applies to turnover above this
+    pct: decimal                  // percent
+    invariant sign(start) >= 0
+    invariant pct >= 0d && pct <= 100d
+}
+
+struct Customer {
+    customer_id: string,
+    joined_on: date,
+    guaranteed_minimum: money[EUR],   // for a full year
+    paid_on_account: money[EUR]
+    invariant sign(guaranteed_minimum) >= 0
+    invariant sign(paid_on_account) >= 0
+}
+
+struct Document {
+    number: string,
+    customer_id: string,
+    kind: string,                 // "invoice" or "return"
+    dated: date,
+    amount: money[EUR],           // positive for both kinds
+    invoice_number: Option[string]    // for a return: the invoice it belongs to
+    invariant contains(["invoice", "return"], kind)
+    invariant sign(amount) > 0
+    invariant kind != "return" || invoice_number.is_some()
+    invariant kind != "invoice" || invoice_number.is_none()
+}
+
+struct Row {
+    customer_id: string,
+    turnover: money[EUR],
+    tier_rebate: money[EUR],
+    rebate: money[EUR],           // after the guaranteed minimum
+    to_pay: money[EUR],
+    carried_forward: money[EUR]
+}
+
+struct Rebates {
+    rows: [Row],                  // one for each customer, in the order of the request
+    total_to_pay: money[EUR],
+    total_carried_forward: money[EUR]
+}
+
+tiers_rise(tiers: &[Tier]) -> bool {
+    for i in 1..len(tiers) {
+        if tiers[i].start <= tiers[i - 1].start { return false }
+    }
+    return true
+}
+
+customers_are_different(customers: &[Customer]) -> bool {
+    for i, a in customers {
+        for j, b in customers {
+            if i < j && a.customer_id == b.customer_id { return false }
+        }
+    }
+    return true
+}
+
+documents_are_different(documents: &[Document]) -> bool {
+    for i, a in documents {
+        for j, b in documents {
+            if i < j && a.number == b.number { return false }
+        }
+    }
+    return true
+}
+
+customers_are_known(documents: &[Document], customers: &[Customer]) -> bool {
+    for d in documents {
+        id := d.customer_id
+        if !any(customers, fn(c) { c.customer_id == id }) { return false }
+    }
+    return true
+}
+
+// Every return names an invoice of the same customer that is not dated after it.
+returns_have_invoices(documents: &[Document]) -> bool {
+    for r in documents {
+        if r.kind == "return" {
+            mut found := false
+            for i in documents {
+                if i.kind == "invoice" && r.invoice_number == Option.Some(value: i.number) {
+                    found = i.customer_id == r.customer_id && i.dated <= r.dated
+                }
+            }
+            if !found { return false }
+        }
+    }
+    return true
+}
+
+rows_match(rows: &[Row], customers: &[Customer]) -> bool {
+    if len(rows) != len(customers) { return false }
+    for i, c in customers {
+        if rows[i].customer_id != c.customer_id { return false }
+    }
+    return true
+}
+
+// No turnover above everything invoiced to the customer.
+turnover_was_invoiced(rows: &[Row], documents: &[Document]) -> bool {
+    for r in rows {
+        mut invoiced := money(0d, "EUR")
+        for d in documents {
+            if d.kind == "invoice" && d.customer_id == r.customer_id { invoiced = invoiced + d.amount }
+        }
+        if r.turnover > invoiced { return false }
+    }
+    return true
+}
+
+// No tier rebate above the highest percentage of the turnover.
+within_highest_tier(rows: &[Row], tiers: &[Tier]) -> bool {
+    mut highest := 0d
+    for t in tiers { highest = max(highest, t.pct) }
+    for r in rows {
+        if r.tier_rebate > prorate(r.turnover, highest, 100d, Rounding.HalfUp) { return false }
+    }
+    return true
+}
+
+// No rebate above both the tier rebate and the guaranteed minimum of a full year.
+within_guarantee(rows: &[Row], customers: &[Customer]) -> bool {
+    for i, c in customers {
+        if rows[i].rebate > max(rows[i].tier_rebate, c.guaranteed_minimum) { return false }
+    }
+    return true
+}
+
+// To pay less carried forward is the rebate less what was paid on account.
+accounts_settle(rows: &[Row], customers: &[Customer]) -> bool {
+    for i, c in customers {
+        if rows[i].to_pay - rows[i].carried_forward != rows[i].rebate - c.paid_on_account { return false }
+    }
+    return true
+}
+
+// Tier rebate: the part of the turnover above each start, up to the next start,
+// times its percentage; summed exactly and rounded once, commercially, to the cent.
+tier_rebate_of(turnover: money[EUR], tiers: &[Tier]) -> money[EUR] {
+    mut total := 0d
+    for i in 0..len(tiers) {
+        start := tiers[i].start
+        if turnover > start {
+            mut top := turnover
+            if i + 1 < len(tiers) && tiers[i + 1].start < turnover {
+                top = tiers[i + 1].start
+            }
+            part := top - start
+            total = total + amount(part) * tiers[i].pct / 100d
+        }
+    }
+    return money(total, "EUR", Rounding.HalfUp)
+}
+
+// Guaranteed minimum: for a customer who joined in the year, one twelfth per month
+// from the month of joining to December, the month of joining counted in full.
+minimum_for(c: &Customer, for_year: int) -> money[EUR] {
+    if year(c.joined_on) == for_year {
+        return prorate(c.guaranteed_minimum, 13 - month(c.joined_on), 12, Rounding.HalfUp)
+    }
+    return c.guaranteed_minimum
+}
+
+// A return counts when the invoice it names counts for the customer.
+return_counts(r: &Document, documents: &[Document], c: &Customer, for_year: int) -> bool {
+    for d in documents {
+        if d.kind == "invoice" && r.invoice_number == Option.Some(value: d.number) {
+            return d.customer_id == c.customer_id && year(d.dated) == for_year && d.dated >= c.joined_on
+        }
+    }
+    return false
+}
+
+// The fields of the request are the parameters. `for_year` is the calendar year of the rebate.
+@entry
+yearly_rebates(for_year: int, tiers: [Tier], customers: [Customer], documents: [Document]) -> Result[Rebates, string]
+    requires len(tiers) > 0
+    requires tiers_rise(&tiers)
+    requires customers_are_different(&customers)
+    requires all(&customers, fn(c) { year(c.joined_on) <= for_year })
+    requires documents_are_different(&documents)
+    requires customers_are_known(&documents, &customers)
+    requires returns_have_invoices(&documents)
+    ensures rows_match(&result.rows, &customers)
+    ensures all(&result.rows, fn(r) { sign(r.turnover) >= 0 && sign(r.tier_rebate) >= 0 && sign(r.to_pay) >= 0 && sign(r.carried_forward) >= 0 })
+    ensures turnover_was_invoiced(&result.rows, &documents)
+    ensures within_highest_tier(&result.rows, &tiers)
+    ensures all(&result.rows, fn(r) { r.rebate >= r.tier_rebate })
+    ensures within_guarantee(&result.rows, &customers)
+    ensures all(&result.rows, fn(r) { sign(r.to_pay) == 0 || sign(r.carried_forward) == 0 })
+    ensures accounts_settle(&result.rows, &customers)
+    ensures sum(map(&result.rows, fn(r) { r.to_pay }), money(0d, "EUR")) == result.total_to_pay
+    ensures sum(map(&result.rows, fn(r) { r.carried_forward }), money(0d, "EUR")) == result.total_carried_forward
+{
+    // Refuse when the returns of an invoice together exceed the invoice (any year).
+    for d in &documents {
+        if d.kind == "invoice" {
+            mut returned := money(0d, "EUR")
+            for r in &documents {
+                if r.kind == "return" && r.invoice_number == Option.Some(value: d.number) {
+                    returned = returned + r.amount
+                }
+            }
+            if returned > d.amount {
+                return Result.Err(error: "returns exceed invoice {d.number}")
+            }
+        }
+    }
+
+    mut rows: [Row] := []
+    mut total_pay := money(0d, "EUR")
+    mut total_carry := money(0d, "EUR")
+
+    for c in &customers {
+        // Turnover: invoices of the year, not before joining, less returns of those invoices.
+        mut turnover := money(0d, "EUR")
+        for d in &documents {
+            if d.kind == "invoice" && d.customer_id == c.customer_id && year(d.dated) == for_year && d.dated >= c.joined_on {
+                turnover = turnover + d.amount
+            }
+        }
+        for r in &documents {
+            if r.kind == "return" && r.customer_id == c.customer_id && return_counts(r, &documents, c, for_year) {
+                turnover = turnover - r.amount
+            }
+        }
+
+        // Rebate: tier rebate or guaranteed minimum, whichever is more; none without turnover.
+        mut tier_part := money(0d, "EUR")
+        mut rebate := money(0d, "EUR")
+        if sign(turnover) > 0 {
+            tier_part = tier_rebate_of(turnover, &tiers)
+            guarantee := minimum_for(c, for_year)
+            rebate = max(tier_part, guarantee)
+        }
+
+        // On account: taken off the rebate; excess carried forward.
+        paid := c.paid_on_account
+        mut to_pay := money(0d, "EUR")
+        mut carried := money(0d, "EUR")
+        if rebate >= paid {
+            to_pay = rebate - paid
+        } else {
+            carried = paid - rebate
+        }
+
+        rows.push(Row(
+            customer_id: c.customer_id,
+            turnover: turnover,
+            tier_rebate: tier_part,
+            rebate: rebate,
+            to_pay: to_pay,
+            carried_forward: carried
+        ))
+        total_pay = total_pay + to_pay
+        total_carry = total_carry + carried
+    }
+
+    return Result.Ok(value: Rebates(rows: rows, total_to_pay: total_pay, total_carried_forward: total_carry))
+}

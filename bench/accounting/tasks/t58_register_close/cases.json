@@ -1,0 +1,4552 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "23.40",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.60",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "48.90",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "222.40",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "48.90",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "20.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "223.40",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "222.40",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-1.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "48.90",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "48.90",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "92.30",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "1.60",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "1.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "20.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "202.40",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "150.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "160.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "12.32",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Cash",
+      "sales": {
+       "amount": "7.99",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Card",
+      "sales": {
+       "amount": "30.10",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "flowers",
+      "amount": {
+       "amount": "15.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "155.50",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "30.10",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "155.30",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "155.50",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "30.10",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "30.10",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "50.41",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "-0.01",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.20",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "155.50",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 3",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "148.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a tip paid by card is handed out in cash: 6.00 less in the drawer, no difference (tempting: a shortage of 6.00)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "144.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "144.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "86.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "86.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "130.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "6.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "40.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "104.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "30.00 too much in cash and 30.00 too little by card, limit 10.00: refused (tempting: it adds up to nothing)",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "180.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "50.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "8.00 too much in cash and 8.00 too little by card: both posted, not set off",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "158.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "72.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "158.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "8.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "72.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-8.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "130.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "8.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "8.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "55.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "103.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "three kinds 6.00 short each, limit 10.00: posted, 18.00 in all (tempting: 18.00 is above the limit)",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "80.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "80.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "124.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "74.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "19.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "130.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "124.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-6.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "74.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-6.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "19.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-6.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "155.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "18.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "40.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "84.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "three receipts of 1.02 in cash: 1.00 each (tempting: 3.06 -> 3.05)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "1.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "1.02",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Cash",
+      "sales": {
+       "amount": "1.02",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Cash",
+      "sales": {
+       "amount": "1.02",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "53.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "53.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "53.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "3.06",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "-0.06",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "53.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "sales and tip are rounded together: 9.97 + 1.01 = 10.98 -> 11.00 (tempting: 9.95 + 1.01)",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "1.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "9.97",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.01",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "59.99",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "59.99",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "59.99",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "9.97",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "1.01",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.02",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "54.99",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a cash refund of 12.33 pays out 12.35; a card refund stays exact",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "120.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "2.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Cash",
+      "sales": {
+       "amount": "-12.33",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Card",
+      "sales": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1004",
+      "kind": "Card",
+      "sales": {
+       "amount": "-7.77",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "127.65",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "37.23",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "127.65",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "127.65",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "37.23",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "37.23",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "44.90",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "-0.02",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "25.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "102.65",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a shortage of exactly the limit is posted",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "135.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "140.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "135.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "40.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "35.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a surplus of one cent above the limit: refused",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "145.01",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a voided receipt with a tip counts nowhere",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Cash",
+      "sales": {
+       "amount": "5.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1003",
+      "kind": "Card",
+      "sales": {
+       "amount": "9.99",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1004",
+      "kind": "Card",
+      "sales": {
+       "amount": "61.50",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "140.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "61.50",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "140.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "140.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "61.50",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "61.50",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "101.50",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "2.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "40.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the bank gets what was counted and not what was expected: 149.00 counted, 151.00 expected (tempting: 50.00)",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "51.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "149.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "151.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "149.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-2.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "51.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "2.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "45.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "104.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "4.99 above the target: no 5-euro note to take",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "150.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "54.99",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "154.99",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "155.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "154.99",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-0.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "54.99",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.01",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.01",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "154.99",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "exactly 5.00 above the target: one note",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "150.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "55.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "155.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "155.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "155.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "55.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "150.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "less than the target in the drawer: nothing goes to the bank",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "30.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "window cleaner",
+      "amount": {
+       "amount": "0.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "130.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "50.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "129.50",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "130.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "80.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.50",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "130.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "no receipts: the float is counted as it was, a limit of 0.00 allows no difference",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "receipts": [],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "200.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "200.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a limit of 0.00 and one cent missing among the vouchers: refused",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "200.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "14.99",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "more tips by card than cash in the day: the drawer ends below the float",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4",
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "60.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "60.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "3.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Card",
+      "sales": {
+       "amount": "140.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "14.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "88.40",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "8.60",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Cash",
+      "sales": {
+       "amount": "12.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [],
+    "counted": {
+     "cash": {
+      "amount": "49.40",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "251.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "0.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "49.40",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "49.40",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "251.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "251.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "240.40",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "22.60",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "49.40",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a day with 22 receipts, voids, refunds and two amounts paid out",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "15.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Card",
+      "sales": {
+       "amount": "26.51",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "17.22",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Cash",
+      "sales": {
+       "amount": "-2.65",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1004",
+      "kind": "Cash",
+      "sales": {
+       "amount": "16.66",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1005",
+      "kind": "Cash",
+      "sales": {
+       "amount": "38.37",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1006",
+      "kind": "Card",
+      "sales": {
+       "amount": "97.73",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1007",
+      "kind": "Cash",
+      "sales": {
+       "amount": "49.24",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1008",
+      "kind": "Card",
+      "sales": {
+       "amount": "93.59",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1009",
+      "kind": "Card",
+      "sales": {
+       "amount": "32.58",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1010",
+      "kind": "Card",
+      "sales": {
+       "amount": "11.56",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1011",
+      "kind": "Card",
+      "sales": {
+       "amount": "53.26",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1012",
+      "kind": "Cash",
+      "sales": {
+       "amount": "31.25",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1013",
+      "kind": "Card",
+      "sales": {
+       "amount": "87.84",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1014",
+      "kind": "Card",
+      "sales": {
+       "amount": "13.79",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1015",
+      "kind": "Card",
+      "sales": {
+       "amount": "26.70",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1016",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "14.51",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1017",
+      "kind": "Card",
+      "sales": {
+       "amount": "57.52",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1018",
+      "kind": "Card",
+      "sales": {
+       "amount": "13.06",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1019",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "-4.15",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1020",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "96.49",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1021",
+      "kind": "Card",
+      "sales": {
+       "amount": "65.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1022",
+      "kind": "Card",
+      "sales": {
+       "amount": "60.03",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "postage",
+      "amount": {
+       "amount": "8.95",
+       "currency": "EUR"
+      }
+     },
+     {
+      "reason": "cleaning",
+      "amount": {
+       "amount": "24.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "340.17",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "447.19",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "101.85",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "342.67",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "340.17",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-2.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "447.19",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "447.19",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "106.85",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "101.85",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-5.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "680.17",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "9.48",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "-0.01",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "7.50",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "90.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "250.17",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a day with 30 receipts and small differences in every kind",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "180.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "20.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Card",
+      "sales": {
+       "amount": "93.51",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "32.91",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Card",
+      "sales": {
+       "amount": "-10.77",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1004",
+      "kind": "Cash",
+      "sales": {
+       "amount": "90.05",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1005",
+      "kind": "Card",
+      "sales": {
+       "amount": "66.70",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1006",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "27.60",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1007",
+      "kind": "Cash",
+      "sales": {
+       "amount": "-3.85",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1008",
+      "kind": "Card",
+      "sales": {
+       "amount": "6.72",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1009",
+      "kind": "Cash",
+      "sales": {
+       "amount": "86.85",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1010",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.72",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1011",
+      "kind": "Card",
+      "sales": {
+       "amount": "15.43",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1012",
+      "kind": "Card",
+      "sales": {
+       "amount": "-16.39",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1013",
+      "kind": "Cash",
+      "sales": {
+       "amount": "67.40",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1014",
+      "kind": "Cash",
+      "sales": {
+       "amount": "1.88",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1015",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "66.91",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1016",
+      "kind": "Cash",
+      "sales": {
+       "amount": "46.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1017",
+      "kind": "Card",
+      "sales": {
+       "amount": "21.13",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1018",
+      "kind": "Cash",
+      "sales": {
+       "amount": "77.97",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1019",
+      "kind": "Cash",
+      "sales": {
+       "amount": "75.10",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.50",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1020",
+      "kind": "Card",
+      "sales": {
+       "amount": "64.67",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1021",
+      "kind": "Cash",
+      "sales": {
+       "amount": "46.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1022",
+      "kind": "Cash",
+      "sales": {
+       "amount": "36.32",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1023",
+      "kind": "Cash",
+      "sales": {
+       "amount": "8.69",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1024",
+      "kind": "Cash",
+      "sales": {
+       "amount": "55.69",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1025",
+      "kind": "Cash",
+      "sales": {
+       "amount": "35.99",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     },
+     {
+      "number": "1026",
+      "kind": "Card",
+      "sales": {
+       "amount": "62.69",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1027",
+      "kind": "Card",
+      "sales": {
+       "amount": "95.93",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1028",
+      "kind": "Cash",
+      "sales": {
+       "amount": "52.72",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1029",
+      "kind": "Cash",
+      "sales": {
+       "amount": "27.76",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.37",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1030",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.85",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "milk",
+      "amount": {
+       "amount": "3.99",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "781.06",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "437.90",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "115.23",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": {
+    "kinds": [
+     {
+      "kind": "Cash",
+      "expected": {
+       "amount": "778.56",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "781.06",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "2.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Card",
+      "expected": {
+       "amount": "442.90",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "437.90",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "-5.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "kind": "Voucher",
+      "expected": {
+       "amount": "110.23",
+       "currency": "EUR"
+      },
+      "counted": {
+       "amount": "115.23",
+       "currency": "EUR"
+      },
+      "difference": {
+       "amount": "5.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "sales": {
+     "amount": "1155.65",
+     "currency": "EUR"
+    },
+    "tips": {
+     "amount": "22.35",
+     "currency": "EUR"
+    },
+    "cash_rounding": {
+     "amount": "0.03",
+     "currency": "EUR"
+    },
+    "surplus": {
+     "amount": "7.50",
+     "currency": "EUR"
+    },
+    "shortage": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "deposit": {
+     "amount": "480.00",
+     "currency": "EUR"
+    },
+    "next_float": {
+     "amount": "301.06",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the cash counted is written as the number 144.00",
+   "group": "bad",
+   "kind": "amount as number",
+   "text": "{\n \"register\": \"K2\",\n \"day\": \"2026-05-08\",\n \"opening_float\": {\n  \"amount\": \"100.00\",\n  \"currency\": \"EUR\"\n },\n \"float_target\": {\n  \"amount\": \"100.00\",\n  \"currency\": \"EUR\"\n },\n \"difference_limit\": {\n  \"amount\": \"10.00\",\n  \"currency\": \"EUR\"\n },\n \"receipts\": [\n  {\n   \"number\": \"1001\",\n   \"kind\": \"Cash\",\n   \"sales\": {\n    \"amount\": \"50.00\",\n    \"currency\": \"EUR\"\n   },\n   \"tip\": {\n    \"amount\": \"2.00\",\n    \"currency\": \"EUR\"\n   },\n   \"voided\": false\n  },\n  {\n   \"number\": \"1002\",\n   \"kind\": \"Card\",\n   \"sales\": {\n    \"amount\": \"80.00\",\n    \"currency\": \"EUR\"\n   },\n   \"tip\": {\n    \"amount\": \"6.00\",\n    \"currency\": \"EUR\"\n   },\n   \"voided\": false\n  },\n  {\n   \"number\": \"1003\",\n   \"kind\": \"Voucher\",\n   \"sales\": {\n    \"amount\": \"15.00\",\n    \"currency\": \"EUR\"\n   },\n   \"tip\": {\n    \"amount\": \"0.00\",\n    \"currency\": \"EUR\"\n   },\n   \"voided\": false\n  }\n ],\n \"paid_out\": [\n  {\n   \"reason\": \"stamps\",\n   \"amount\": {\n    \"amount\": \"1.60\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"counted\": {\n  \"cash\": {\n   \"amount\": 144.00,\n   \"currency\": \"EUR\"\n  },\n  \"card\": {\n   \"amount\": \"86.00\",\n   \"currency\": \"EUR\"\n  },\n  \"voucher\": {\n   \"amount\": \"15.00\",\n   \"currency\": \"EUR\"\n  }\n }\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "sales of 50.005",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.005",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a receipt with a field `table`",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false,
+      "table": "12"
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the kind of a receipt is written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"register\": \"K2\",\n \"day\": \"2026-05-08\",\n \"opening_float\": {\n  \"amount\": \"100.00\",\n  \"currency\": \"EUR\"\n },\n \"float_target\": {\n  \"amount\": \"100.00\",\n  \"currency\": \"EUR\"\n },\n \"difference_limit\": {\n  \"amount\": \"10.00\",\n  \"currency\": \"EUR\"\n },\n \"receipts\": [\n  {\n   \"number\": \"1001\",\n   \"kind\": \"Cash\",\n   \"kind\": \"Card\",\n   \"sales\": {\n    \"amount\": \"50.00\",\n    \"currency\": \"EUR\"\n   },\n   \"tip\": {\n    \"amount\": \"2.00\",\n    \"currency\": \"EUR\"\n   },\n   \"voided\": false\n  },\n  {\n   \"number\": \"1002\",\n   \"kind\": \"Card\",\n   \"sales\": {\n    \"amount\": \"80.00\",\n    \"currency\": \"EUR\"\n   },\n   \"tip\": {\n    \"amount\": \"6.00\",\n    \"currency\": \"EUR\"\n   },\n   \"voided\": false\n  },\n  {\n   \"number\": \"1003\",\n   \"kind\": \"Voucher\",\n   \"sales\": {\n    \"amount\": \"15.00\",\n    \"currency\": \"EUR\"\n   },\n   \"tip\": {\n    \"amount\": \"0.00\",\n    \"currency\": \"EUR\"\n   },\n   \"voided\": false\n  }\n ],\n \"paid_out\": [\n  {\n   \"reason\": \"stamps\",\n   \"amount\": {\n    \"amount\": \"1.60\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"counted\": {\n  \"cash\": {\n   \"amount\": \"144.00\",\n   \"currency\": \"EUR\"\n  },\n  \"card\": {\n   \"amount\": \"86.00\",\n   \"currency\": \"EUR\"\n  },\n  \"voucher\": {\n   \"amount\": \"15.00\",\n   \"currency\": \"EUR\"\n  }\n }\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a tip in USD",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "USD"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the vouchers were not counted",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "no list of amounts paid out",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a tip on a voucher receipt",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "14.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a tip on a refund",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "-50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a negative tip",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "-2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the number of a voided receipt is used again",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": true
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an amount paid out of -1.60",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "-1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a receipt paid by \"Cheque\"",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cheque",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "voided is the text \"false\"",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "register": "K2",
+    "day": "2026-05-08",
+    "opening_float": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "float_target": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "difference_limit": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "receipts": [
+     {
+      "number": "1001",
+      "kind": "Cash",
+      "sales": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "2.00",
+       "currency": "EUR"
+      },
+      "voided": "false"
+     },
+     {
+      "number": "1002",
+      "kind": "Card",
+      "sales": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     },
+     {
+      "number": "1003",
+      "kind": "Voucher",
+      "sales": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "tip": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "voided": false
+     }
+    ],
+    "paid_out": [
+     {
+      "reason": "stamps",
+      "amount": {
+       "amount": "1.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "counted": {
+     "cash": {
+      "amount": "144.00",
+      "currency": "EUR"
+     },
+     "card": {
+      "amount": "86.00",
+      "currency": "EUR"
+     },
+     "voucher": {
+      "amount": "15.00",
+      "currency": "EUR"
+     }
+    }
+   },
+   "expected": "ERROR"
+  }
+ ]
+}

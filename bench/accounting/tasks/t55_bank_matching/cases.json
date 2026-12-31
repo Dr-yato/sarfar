@@ -1,0 +1,4717 @@
+{
+ "public": [
+  {
+   "why": "one payment for two invoices, 3.00 short, and a bank fee",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "1000.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "397.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "3.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [],
+      "unapplied": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "3.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a part payment without a reference",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2750.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-2",
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-5",
+      "customer_id": "C-2",
+      "due_on": "2026-03-12",
+      "original": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-5",
+        "paid": {
+         "amount": "250.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-5",
+      "open": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the balances do not fit the lines: refused",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2760.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-2",
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-5",
+      "customer_id": "C-2",
+      "due_on": "2026-03-12",
+      "original": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "the invoices are paid by due date, not in the order in which the payer names them",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3200.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-01",
+      "original": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "500.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "200.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "no reference, but exactly the amount of the later invoice (tempting: the earliest first)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2950.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "450.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "no reference and no such amount: the earliest first, the rest on the next",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "300.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "200.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the tolerance is the lesser of 5.00 and 1% of 300.00: 3.01 stays open, 3.00 is written off (tempting: up to 5.00)",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3093.99",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "296.99",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "297.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-3"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "customer_id": "C-3",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "296.99",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "R-3",
+        "paid": {
+         "amount": "297.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "3.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "3.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "3.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the percentage is of the original amount, not of what is open: 4.50 is written off (tempting: 1% of 200.00)",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2695.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "195.50",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "195.50",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "4.50",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "4.50",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the money ends exactly with the first invoice; the 3.00 open on the second are not written off (tempting: within the tolerance)",
+   "group": "business",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2600.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "3.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "100.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "3.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "overpaid with a reference: the surplus stays unapplied, large or small (tempting: on to the next invoice, or a gain)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3000.40",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "380.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-3",
+      "amount": {
+       "amount": "120.40",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-3"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "customer_id": "C-3",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "120.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "300.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "R-3",
+        "paid": {
+         "amount": "120.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.40",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "80.40",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an invoice paid twice: the second payment stays unapplied (tempting: use it for the customer's other invoice)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2900.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "700.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "200.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [],
+      "unapplied": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "700.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "200.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the rest of an invoice was written off; what comes in for it later stays unapplied",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2950.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "446.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "4.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-2"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "446.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "4.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [],
+      "unapplied": {
+       "amount": "4.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "4.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "4.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an invoice paid in two lines, the last 4.00 written off",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3496.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "396.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "600.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "396.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "4.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "4.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "somebody else pays, and names the invoice (tempting: only the customer's own)",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2900.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-9",
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-2"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "300.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "100.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "unknown numbers: ignored next to a known one; alone, the line goes by the customer",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3260.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "310.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "4500012",
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-20"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "300.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "450.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "10.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "short by exactly 1% of 250.50, 2.505 rounded to 2.51; short by exactly 5.00, and by 5.01 (boundary)",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "4337.98",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "247.99",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "795.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L3",
+      "customer_id": null,
+      "amount": {
+       "amount": "794.99",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-3"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "250.50",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "250.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-2",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "customer_id": "C-3",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "247.99",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "2.51",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "795.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "5.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L3",
+      "payments": [
+       {
+        "number": "R-3",
+        "paid": {
+         "amount": "794.99",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "open": {
+       "amount": "5.01",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "7.51",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "nobody knows who paid, and nothing is named: all unapplied; money out with a reference pays nothing",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R6"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "550.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "-300.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L3",
+      "customer_id": "C-7",
+      "amount": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [],
+      "unapplied": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [],
+      "unapplied": {
+       "amount": "-300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L3",
+      "payments": [],
+      "unapplied": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "750.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "three invoices of the same amount: the earliest due, on the same day the first in the request",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R7"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2660.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "Z-3",
+      "customer_id": "C-1",
+      "due_on": "2026-04-02",
+      "original": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "Z-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-15",
+      "original": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "Z-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-15",
+      "original": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "Z-2",
+        "paid": {
+         "amount": "80.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "Z-1",
+        "paid": {
+         "amount": "80.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "Z-3",
+      "open": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "Z-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "Z-1",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "exactly the amount still open after an earlier line, not of the original (tempting: compare the original amount)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2950.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "350.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "customer_id": "C-1",
+      "due_on": "2026-03-30",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "299.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "150.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [
+       {
+        "number": "R-2",
+        "paid": {
+         "amount": "300.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-3",
+      "open": {
+       "amount": "299.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "no tolerance: a cent short stays open",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2799.99",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "299.99",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [
+       {
+        "number": "R-1",
+        "paid": {
+         "amount": "299.99",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "open": {
+       "amount": "0.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the account is overdrawn, no invoices",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "-10.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "-80.00",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "L2",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     }
+    ],
+    "invoices": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "L1",
+      "payments": [],
+      "unapplied": {
+       "amount": "-80.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "L2",
+      "payments": [],
+      "unapplied": {
+       "amount": "20.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [],
+    "total_written_off": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "20.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a morning with 26 lines and 20 invoices",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "opening_balance": {
+     "amount": "18250.75",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "30578.84",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "4.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "0.5",
+    "lines": [
+     {
+      "line_id": "B00",
+      "customer_id": "C-0",
+      "amount": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B01",
+      "customer_id": null,
+      "amount": {
+       "amount": "651.37",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-707"
+      ]
+     },
+     {
+      "line_id": "B02",
+      "customer_id": null,
+      "amount": {
+       "amount": "-19.35",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B03",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "733.10",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-701",
+       "R-706"
+      ]
+     },
+     {
+      "line_id": "B04",
+      "customer_id": "C-3",
+      "amount": {
+       "amount": "346.07",
+       "currency": "EUR"
+      },
+      "references": [
+       "2026/14"
+      ]
+     },
+     {
+      "line_id": "B05",
+      "customer_id": "C-0",
+      "amount": {
+       "amount": "340.85",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-715"
+      ]
+     },
+     {
+      "line_id": "B06",
+      "customer_id": null,
+      "amount": {
+       "amount": "96.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "PO 4711"
+      ]
+     },
+     {
+      "line_id": "B07",
+      "customer_id": "C-4",
+      "amount": {
+       "amount": "887.40",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B08",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "362.96",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B09",
+      "customer_id": null,
+      "amount": {
+       "amount": "358.13",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-703"
+      ]
+     },
+     {
+      "line_id": "B10",
+      "customer_id": null,
+      "amount": {
+       "amount": "-27.35",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B11",
+      "customer_id": "C-2",
+      "amount": {
+       "amount": "712.10",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-717",
+       "R-702"
+      ]
+     },
+     {
+      "line_id": "B12",
+      "customer_id": "C-4",
+      "amount": {
+       "amount": "418.07",
+       "currency": "EUR"
+      },
+      "references": [
+       "2026/14"
+      ]
+     },
+     {
+      "line_id": "B13",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "947.61",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-711"
+      ]
+     },
+     {
+      "line_id": "B14",
+      "customer_id": null,
+      "amount": {
+       "amount": "104.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "PO 4711"
+      ]
+     },
+     {
+      "line_id": "B15",
+      "customer_id": "C-0",
+      "amount": {
+       "amount": "895.40",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B16",
+      "customer_id": "C-2",
+      "amount": {
+       "amount": "969.72",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B17",
+      "customer_id": null,
+      "amount": {
+       "amount": "631.09",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-719"
+      ]
+     },
+     {
+      "line_id": "B18",
+      "customer_id": null,
+      "amount": {
+       "amount": "-35.35",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B19",
+      "customer_id": "C-3",
+      "amount": {
+       "amount": "692.10",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-713",
+       "R-718"
+      ]
+     },
+     {
+      "line_id": "B20",
+      "customer_id": "C-0",
+      "amount": {
+       "amount": "490.07",
+       "currency": "EUR"
+      },
+      "references": [
+       "2026/14"
+      ]
+     },
+     {
+      "line_id": "B21",
+      "customer_id": "C-2",
+      "amount": {
+       "amount": "654.37",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-707"
+      ]
+     },
+     {
+      "line_id": "B22",
+      "customer_id": null,
+      "amount": {
+       "amount": "112.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "PO 4711"
+      ]
+     },
+     {
+      "line_id": "B23",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "903.40",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B24",
+      "customer_id": "C-3",
+      "amount": {
+       "amount": "676.48",
+       "currency": "EUR"
+      },
+      "references": []
+     },
+     {
+      "line_id": "B25",
+      "customer_id": null,
+      "amount": {
+       "amount": "337.85",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-715"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-700",
+      "customer_id": "C-0",
+      "due_on": "2026-01-01",
+      "original": {
+       "amount": "140.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "90.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-701",
+      "customer_id": "C-1",
+      "due_on": "2026-04-12",
+      "original": {
+       "amount": "213.31",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "213.31",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-702",
+      "customer_id": "C-2",
+      "due_on": "2026-03-23",
+      "original": {
+       "amount": "286.62",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "286.62",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-703",
+      "customer_id": "C-3",
+      "due_on": "2026-02-06",
+      "original": {
+       "amount": "359.93",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "359.93",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-704",
+      "customer_id": "C-4",
+      "due_on": "2026-01-17",
+      "original": {
+       "amount": "433.24",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "383.24",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-705",
+      "customer_id": "C-0",
+      "due_on": "2026-04-28",
+      "original": {
+       "amount": "506.55",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "506.55",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-706",
+      "customer_id": "C-1",
+      "due_on": "2026-03-11",
+      "original": {
+       "amount": "579.86",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "579.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-707",
+      "customer_id": "C-2",
+      "due_on": "2026-02-22",
+      "original": {
+       "amount": "653.17",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "653.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-708",
+      "customer_id": "C-3",
+      "due_on": "2026-01-05",
+      "original": {
+       "amount": "726.48",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "676.48",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-709",
+      "customer_id": "C-4",
+      "due_on": "2026-04-16",
+      "original": {
+       "amount": "799.79",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "799.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-710",
+      "customer_id": "C-0",
+      "due_on": "2026-03-27",
+      "original": {
+       "amount": "873.10",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "873.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-711",
+      "customer_id": "C-1",
+      "due_on": "2026-02-10",
+      "original": {
+       "amount": "946.41",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "946.41",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-712",
+      "customer_id": "C-2",
+      "due_on": "2026-01-21",
+      "original": {
+       "amount": "1019.72",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "969.72",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-713",
+      "customer_id": "C-3",
+      "due_on": "2026-04-04",
+      "original": {
+       "amount": "193.03",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "193.03",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-714",
+      "customer_id": "C-4",
+      "due_on": "2026-03-15",
+      "original": {
+       "amount": "266.34",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "266.34",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-715",
+      "customer_id": "C-0",
+      "due_on": "2026-02-26",
+      "original": {
+       "amount": "339.65",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "339.65",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-716",
+      "customer_id": "C-1",
+      "due_on": "2026-01-09",
+      "original": {
+       "amount": "412.96",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "362.96",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-717",
+      "customer_id": "C-2",
+      "due_on": "2026-04-20",
+      "original": {
+       "amount": "486.27",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "486.27",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-718",
+      "customer_id": "C-3",
+      "due_on": "2026-03-03",
+      "original": {
+       "amount": "559.58",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "559.58",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-719",
+      "customer_id": "C-4",
+      "due_on": "2026-02-14",
+      "original": {
+       "amount": "632.89",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "632.89",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "line_id": "B00",
+      "payments": [
+       {
+        "number": "R-700",
+        "paid": {
+         "amount": "90.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B01",
+      "payments": [
+       {
+        "number": "R-707",
+        "paid": {
+         "amount": "651.37",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "1.80",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B02",
+      "payments": [],
+      "unapplied": {
+       "amount": "-19.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B03",
+      "payments": [
+       {
+        "number": "R-706",
+        "paid": {
+         "amount": "579.86",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-701",
+        "paid": {
+         "amount": "153.24",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B04",
+      "payments": [
+       {
+        "number": "R-708",
+        "paid": {
+         "amount": "346.07",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B05",
+      "payments": [
+       {
+        "number": "R-715",
+        "paid": {
+         "amount": "339.65",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "1.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B06",
+      "payments": [],
+      "unapplied": {
+       "amount": "96.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B07",
+      "payments": [
+       {
+        "number": "R-704",
+        "paid": {
+         "amount": "383.24",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-719",
+        "paid": {
+         "amount": "504.16",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B08",
+      "payments": [
+       {
+        "number": "R-716",
+        "paid": {
+         "amount": "362.96",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B09",
+      "payments": [
+       {
+        "number": "R-703",
+        "paid": {
+         "amount": "358.13",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "1.80",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B10",
+      "payments": [],
+      "unapplied": {
+       "amount": "-27.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B11",
+      "payments": [
+       {
+        "number": "R-702",
+        "paid": {
+         "amount": "286.62",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-717",
+        "paid": {
+         "amount": "425.48",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B12",
+      "payments": [
+       {
+        "number": "R-719",
+        "paid": {
+         "amount": "128.73",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-714",
+        "paid": {
+         "amount": "266.34",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-709",
+        "paid": {
+         "amount": "23.00",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B13",
+      "payments": [
+       {
+        "number": "R-711",
+        "paid": {
+         "amount": "946.41",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "1.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B14",
+      "payments": [],
+      "unapplied": {
+       "amount": "104.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B15",
+      "payments": [
+       {
+        "number": "R-710",
+        "paid": {
+         "amount": "873.10",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-705",
+        "paid": {
+         "amount": "22.30",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B16",
+      "payments": [
+       {
+        "number": "R-712",
+        "paid": {
+         "amount": "969.72",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B17",
+      "payments": [],
+      "unapplied": {
+       "amount": "631.09",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B18",
+      "payments": [],
+      "unapplied": {
+       "amount": "-35.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B19",
+      "payments": [
+       {
+        "number": "R-718",
+        "paid": {
+         "amount": "559.58",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-713",
+        "paid": {
+         "amount": "132.52",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B20",
+      "payments": [
+       {
+        "number": "R-705",
+        "paid": {
+         "amount": "484.25",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "5.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B21",
+      "payments": [],
+      "unapplied": {
+       "amount": "654.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B22",
+      "payments": [],
+      "unapplied": {
+       "amount": "112.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B23",
+      "payments": [
+       {
+        "number": "R-701",
+        "paid": {
+         "amount": "60.07",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "843.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B24",
+      "payments": [
+       {
+        "number": "R-708",
+        "paid": {
+         "amount": "330.41",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       },
+       {
+        "number": "R-713",
+        "paid": {
+         "amount": "60.51",
+         "currency": "EUR"
+        },
+        "written_off": {
+         "amount": "0.00",
+         "currency": "EUR"
+        }
+       }
+      ],
+      "unapplied": {
+       "amount": "285.56",
+       "currency": "EUR"
+      }
+     },
+     {
+      "line_id": "B25",
+      "payments": [],
+      "unapplied": {
+       "amount": "337.85",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-700",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-701",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-702",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-703",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-704",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-705",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-706",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-707",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-708",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-709",
+      "open": {
+       "amount": "776.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-710",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-711",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-712",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-713",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-714",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-715",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-716",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-717",
+      "open": {
+       "amount": "60.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-718",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-719",
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_written_off": {
+     "amount": "3.60",
+     "currency": "EUR"
+    },
+    "total_unapplied": {
+     "amount": "3072.42",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the open amount of an invoice written as a number",
+   "group": "bad",
+   "kind": "amount as number",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": 400,
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a bank fee finer than a cent",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.495",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.505",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a text on a line, which the document does not have",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ],
+      "purpose": "invoices March"
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the tolerance percentage written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"opening_balance\": {\n  \"amount\": \"2500.00\",\n  \"currency\": \"EUR\"\n },\n \"closing_balance\": {\n  \"amount\": \"3884.50\",\n  \"currency\": \"EUR\"\n },\n \"tolerance_amount\": {\n  \"amount\": \"5.00\",\n  \"currency\": \"EUR\"\n },\n \"tolerance_pct\": \"1\",\n \"tolerance_pct\": \"2\",\n \"lines\": [\n  {\n   \"line_id\": \"L1\",\n   \"customer_id\": \"C-1\",\n   \"amount\": {\n    \"amount\": \"1397.00\",\n    \"currency\": \"EUR\"\n   },\n   \"references\": [\n    \"R-1\",\n    \"R-2\"\n   ]\n  },\n  {\n   \"line_id\": \"L2\",\n   \"customer_id\": null,\n   \"amount\": {\n    \"amount\": \"-12.50\",\n    \"currency\": \"EUR\"\n   },\n   \"references\": []\n  }\n ],\n \"invoices\": [\n  {\n   \"number\": \"R-1\",\n   \"customer_id\": \"C-1\",\n   \"due_on\": \"2026-03-10\",\n   \"original\": {\n    \"amount\": \"1000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"open\": {\n    \"amount\": \"1000.00\",\n    \"currency\": \"EUR\"\n   }\n  },\n  {\n   \"number\": \"R-2\",\n   \"customer_id\": \"C-1\",\n   \"due_on\": \"2026-03-20\",\n   \"original\": {\n    \"amount\": \"400.00\",\n    \"currency\": \"EUR\"\n   },\n   \"open\": {\n    \"amount\": \"400.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "an invoice in Swiss francs",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "CHF"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a line without its list of references",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the balances are a cent apart from the lines",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.51",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a line that is there twice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2700.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     },
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a line that names an invoice twice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "2600.00",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": null,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-1"
+      ]
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "more open than the invoice was for",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an invoice with nothing open",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a negative tolerance amount",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "-5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-03-10",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "due on 31 April",
+   "group": "bad",
+   "kind": "impossible date",
+   "input": {
+    "opening_balance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing_balance": {
+     "amount": "3884.50",
+     "currency": "EUR"
+    },
+    "tolerance_amount": {
+     "amount": "5.00",
+     "currency": "EUR"
+    },
+    "tolerance_pct": "1",
+    "lines": [
+     {
+      "line_id": "L1",
+      "customer_id": "C-1",
+      "amount": {
+       "amount": "1397.00",
+       "currency": "EUR"
+      },
+      "references": [
+       "R-1",
+       "R-2"
+      ]
+     },
+     {
+      "line_id": "L2",
+      "customer_id": null,
+      "amount": {
+       "amount": "-12.50",
+       "currency": "EUR"
+      },
+      "references": []
+     }
+    ],
+    "invoices": [
+     {
+      "number": "R-1",
+      "customer_id": "C-1",
+      "due_on": "2026-04-31",
+      "original": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "R-2",
+      "customer_id": "C-1",
+      "due_on": "2026-03-20",
+      "original": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "open": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a line without an amount: null",
+   "group": "bad",
+   "kind": "null",
+   "text": "{\n \"opening_balance\": {\n  \"amount\": \"2500.00\",\n  \"currency\": \"EUR\"\n },\n \"closing_balance\": {\n  \"amount\": \"2500.00\",\n  \"currency\": \"EUR\"\n },\n \"tolerance_amount\": {\n  \"amount\": \"5.00\",\n  \"currency\": \"EUR\"\n },\n \"tolerance_pct\": \"1\",\n \"lines\": [\n  {\n   \"line_id\": \"L1\",\n   \"customer_id\": null,\n   \"amount\": null,\n   \"references\": []\n  }\n ],\n \"invoices\": [\n  {\n   \"number\": \"R-1\",\n   \"customer_id\": \"C-1\",\n   \"due_on\": \"2026-03-10\",\n   \"original\": {\n    \"amount\": \"300.00\",\n    \"currency\": \"EUR\"\n   },\n   \"open\": {\n    \"amount\": \"300.00\",\n    \"currency\": \"EUR\"\n   }\n  },\n  {\n   \"number\": \"R-2\",\n   \"customer_id\": \"C-1\",\n   \"due_on\": \"2026-03-20\",\n   \"original\": {\n    \"amount\": \"450.00\",\n    \"currency\": \"EUR\"\n   },\n   \"open\": {\n    \"amount\": \"450.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ]\n}",
+   "expected": "ERROR"
+  }
+ ]
+}

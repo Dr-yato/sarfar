@@ -28,10 +28,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SARFAR = os.environ.get("SARFAR_BIN", str(HERE.parent.parent / "target" / "release" / "sarfar"))
 SARFAR_CARD = Path(os.environ.get("SARFAR_CARD", str(HERE / "cards" / "sarfar.md")))   # the card must match SARFAR_BIN
+PYTHON_CARD = Path(os.environ.get("PYTHON_CARD", str(HERE / "cards" / "python.md")))
 MODEL = os.environ.get("BENCH_MODEL", "claude-sonnet-5-5")   # the main runs use Sonnet 5.5
 MAX_ATTEMPTS = 5
 CASE_TIMEOUT = 10
-SCRATCH = Path(os.environ.get("BENCH_SCRATCH", tempfile.gettempdir())) / "sarfar-acct-bench"
+SCRATCH = Path(os.environ.get("BENCH_SCRATCH", tempfile.gettempdir())) / f"sarfar-acct-bench-{os.getpid()}"   # one for each harness, so that two can run side by side
 LANGS = {"sarfar": {"name": "SARFAR", "ext": "sfr", "fence": "sfr"},
          "python": {"name": "Python", "ext": "py", "fence": "python"}}
 
@@ -59,6 +60,20 @@ def task_meta(task):
     if task not in _META:
         _META[task] = json.loads((HERE / "tasks" / task / "meta.json").read_text())
     return _META[task]
+
+
+RULES_REFUSE = {
+    "sarfar": "A request that must be refused is refused by the declarations before your code runs, or by your code: return `Result.Err` with any message, where the function returns a `Result`. ",
+    "python": "A request that must be refused is refused by a `ValueError` with any message, from the given checks or from your code. "}
+
+
+def card_of(lang):
+    return SARFAR_CARD if lang == "sarfar" else PYTHON_CARD
+
+
+def is_rules(task):
+    """A task of round 5: rules in the declarations, and hidden tests in two groups."""
+    return task_meta(task).get("suite") == "rules"
 
 
 def is_json(task):
@@ -125,14 +140,21 @@ def run_json_case(lang, task, code, case, workdir, raw=False):
             p = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=CASE_TIMEOUT)
         except subprocess.TimeoutExpired:
             return "crash", f"timed out after {CASE_TIMEOUT} s"
+        rules = is_rules(task)
         if lang == "sarfar" and p.returncode == 4:     # the function returned the Err of its Result
+            out, rc = "ERROR", 0
+        elif rules and lang == "sarfar" and p.returncode == 5 and "SFR-E0122" in p.stderr:   # arguments or a `requires` refused
             out, rc = "ERROR", 0
         else:
             out, rc = p.stdout, p.returncode
         if rc != 0:
             return "crash", p.stdout + p.stderr
         if out.strip() == "ERROR":
-            return ("error", "ERROR") if raw else (("pass" if case["expected"] == "ERROR" else "wrong"), "ERROR")
+            if raw:
+                return "error", "ERROR"
+            if rules and case["expected"] != "ERROR":   # refused a good request: somebody notices (PLAN-ROUND5.md)
+                return "crash", "refused a request that is in order:\n" + (p.stderr or p.stdout)
+            return ("pass" if case["expected"] == "ERROR" else "wrong"), "ERROR"
         try:
             got = parse_result(out)
         except ValueError:
@@ -236,7 +258,7 @@ def load_task(task):
 
 
 def evaluate(lang, task, code, cases, workdir):
-    return [dict(why=c["why"], **dict(zip(("status", "output"), run_case(lang, task, code, c, workdir)))) for c in cases]
+    return [dict(why=c["why"], group=c.get("group", "business"), **dict(zip(("status", "output"), run_case(lang, task, code, c, workdir)))) for c in cases]
 
 
 # ---------- the model ----------
@@ -262,30 +284,31 @@ def json_examples(t):
     out = ["## The example documents\n"]
     for i, c in enumerate(t["cases"]["public"], 1):
         res = "the request is rejected (an error)" if c["expected"] == "ERROR" else "```json\n" + pretty(c["expected"]) + "\n```"
-        out.append(f"Example {i}, the document that comes in:\n\n```json\n{pretty(c['input'])}\n```\n\nExample {i}, the result:\n\n{res}\n")
+        out.append(f"Example {i}, the document that comes in:\n\n```json\n{c['text'].rstrip() if 'text' in c else pretty(c['input'])}\n```\n\nExample {i}, the result:\n\n{res}\n")
     return "\n".join(out)
 
 
 def json_prompt(lang, task, t, prev=None, feedback=None):
     L = LANGS[lang]
     fn = task_meta(task)["function"]
-    card = (SARFAR_CARD if lang == "sarfar" else HERE / "cards" / f"{lang}.md").read_text()
+    card = card_of(lang).read_text()
     extra = "and types " if lang == "sarfar" else ", classes "
     if lang == "sarfar":
         how = (f"The file is saved as `solution.sfr`. A test program calls it with `sarfar call solution.sfr {fn} --args-file document.json`: "
                f"the fields of the document are the arguments of `{fn}`, and what it returns is written as the result document. "
-               + ("When the request must be rejected, return `Result.Err` with any message. " if task_meta(task).get("rejects") else "")
+               + (RULES_REFUSE["sarfar"] if is_rules(task) else "When the request must be rejected, return `Result.Err` with any message. " if task_meta(task).get("rejects") else "")
                + "Do not write a `main` block.")
     else:
         how = (f"The file is saved as `solution.py`. A test program calls `{fn}(text)` with the document as one string "
                f"and reads the string it returns as the result document. "
-               + ("When the request must be rejected, raise `ValueError` with any message. " if task_meta(task).get("rejects") else "")
+               + (RULES_REFUSE["python"] if is_rules(task) else "When the request must be rejected, raise `ValueError` with any message. " if task_meta(task).get("rejects") else "")
                + "Do not write code that runs on import (no tests, no `if __name__ == ...`).")
+    given = ("The rules in the declarations are checked on every call. Keep every one of them as it is. " if is_rules(task) else "")
     p = (f"You will write a {L['name']} function to a specification. It receives one JSON document from an ERP system and returns one JSON document.\n\n"
          f"# {L['name']} reference\n\n{card}\n\n"
          f"# Specification\n\n{t['spec'].rstrip()}\n\n{json_examples(t)}\n# Required declarations\n\n"
          f"Your file must contain these declarations exactly as written, with the function body filled in. "
-         f"You may add helper functions {extra}and imports.\n\n```{L['fence']}\n{t['sig'][lang]}```\n\n"
+         f"{given}You may add helper functions {extra}and imports.\n\n```{L['fence']}\n{t['sig'][lang]}```\n\n"
          f"{how}\n\nReply with the complete file in one fenced code block.\n")
     if prev is not None:
         p += (f"\n# Your previous file\n\n```{L['fence']}\n{prev}\n```\n\n# What happened when the examples were run\n\n"
@@ -297,7 +320,7 @@ def prompt(lang, task, t, prev=None, feedback=None):
     if is_json(task):
         return json_prompt(lang, task, t, prev, feedback)
     L = LANGS[lang]
-    card = (SARFAR_CARD if lang == "sarfar" else HERE / "cards" / f"{lang}.md").read_text()
+    card = card_of(lang).read_text()
     extra = "and types " if lang == "sarfar" else ", classes "
     no_main = "Do not write a `main` block." if lang == "sarfar" else "Do not write code that runs on import (no tests, no `if __name__ == ...`)."
     p = (f"You will write a {L['name']} function to a specification.\n\n# {L['name']} reference\n\n{card}\n\n"
@@ -361,6 +384,26 @@ def feedback_of(results, cases, as_json=False):
     return "\n\n".join(parts)
 
 
+def caught(output):
+    """A rule about the result stopped the program: a broken `ensures` or `invariant`, or `CheckFailed`."""
+    return "SFR-E0105" in output or "CheckFailed" in output
+
+
+def check_freeze():
+    """Every file that FREEZE-ROUND5.txt lists still has its hash."""
+    import hashlib
+    listed = HERE / "FREEZE-ROUND5.txt"
+    if not listed.exists():
+        sys.exit("FREEZE-ROUND5.txt is missing: round 5 runs only on frozen tasks (PLAN-ROUND5.md)")
+    for line in listed.read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        want, name = line.split("  ", 1)
+        file = Path(SARFAR) if name == "SARFAR_BIN" else HERE / name
+        if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != want:
+            sys.exit(f"{name} is not as it was frozen: nothing was run")
+
+
 def one_run(lang, task, rep, outdir):
     t = load_task(task)
     work = SCRATCH / f"{task}-{lang}-{rep}"
@@ -376,7 +419,7 @@ def one_run(lang, task, rep, outdir):
              "files_written": m["files_written"], "model_error": m["is_error"],
              "compiles": compiles(lang, task, code, t["cases"]["public"][0], work),
              "public": [r["status"] for r in pub], "public_output": [r["output"][-1500:] for r in pub],
-             "hidden": [{"why": r["why"], "status": r["status"], "output": r["output"][-600:]} for r in hid]}
+             "hidden": [{"why": r["why"], "group": r["group"], "caught": r["status"] == "crash" and caught(r["output"]), "status": r["status"], "output": r["output"][-600:]} for r in hid]}
         attempts.append(a)
         if all(r["status"] == "pass" for r in pub):
             break
@@ -418,11 +461,15 @@ def main():
                         print(f"FAIL {task} {lang} {r['why']}: {r['status']} {r['output'][:400]}")
                 print(f"{task} {lang}: {sum(r['status'] == 'pass' for r in res)}/{len(res)}")
         sys.exit(1 if bad else 0)
+    if any(is_rules(task) for task in tasks):
+        if (SARFAR_CARD.name, PYTHON_CARD.name) != ("sarfar-0.91.md", "python-5.md"):
+            sys.exit("round 5 uses SARFAR_CARD=cards/sarfar-0.91.md and PYTHON_CARD=cards/python-5.md")
+        check_freeze()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     outdir = Path(a.out) if a.out else HERE / "results" / f"run-{stamp}"
     (outdir / "code").mkdir(parents=True, exist_ok=True)
     (outdir / "config.json").write_text(json.dumps({"model": MODEL, "max_attempts": MAX_ATTEMPTS, "reps": a.reps,
-                                                    "tasks": tasks, "langs": a.langs.split(","), "sarfar_card": SARFAR_CARD.name, "sarfar": subprocess.run([SARFAR, "--version"], capture_output=True, text=True).stdout.strip(),
+                                                    "tasks": tasks, "langs": a.langs.split(","), "sarfar_card": SARFAR_CARD.name, "python_card": PYTHON_CARD.name, "sarfar": subprocess.run([SARFAR, "--version"], capture_output=True, text=True).stdout.strip(),
                                                     "python": sys.version.split()[0]}, indent=1))
     jobs = [(lang, task, rep) for rep in range(1, a.reps + 1) for task in tasks for lang in a.langs.split(",")]
     if (outdir / "runs.jsonl").exists():   # resume: keep finished runs, redo the ones that hit a harness error

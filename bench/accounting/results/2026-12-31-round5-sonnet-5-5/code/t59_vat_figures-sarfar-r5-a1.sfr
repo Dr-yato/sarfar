@@ -1,0 +1,230 @@
+enum DocumentKind {
+    SalesInvoice,
+    SalesCreditNote,
+    PurchaseInvoice,
+    PurchaseCreditNote
+}
+
+struct Document {
+    number: string,
+    kind: DocumentKind,       // "SalesInvoice", ... in the document
+    supplied: date,           // the day of the supply
+    dated: date,              // the day we issued it; for a purchase, the day we received it
+    net: money[EUR],          // never negative, also for a credit note
+    rate: decimal,            // percent
+    vat: money[EUR]           // as printed
+    invariant sign(net) >= 0 && sign(vat) >= 0
+}
+
+struct BadDebt {
+    invoice: string,
+    due: date,
+    written_off: date,
+    unpaid: money[EUR],       // VAT included
+    rate: decimal             // percent
+    invariant sign(unpaid) > 0
+    invariant written_off >= due
+}
+
+struct Correction {
+    period_end: date,         // the last day of the earlier period
+    amount: money[EUR]        // above zero when we still owe VAT, below zero when we paid too much
+}
+
+struct RateLine {
+    rate: decimal,
+    base: money[EUR],         // whole euros
+    tax: money[EUR]
+}
+
+struct VatReturn {
+    rates: [RateLine],        // one for each rate of the request, in that order
+    output_tax: money[EUR],
+    input_tax: money[EUR],
+    corrections: money[EUR],
+    payable: money[EUR],      // negative when the tax office owes us
+    reported: [string],       // numbers of the documents of this period
+    left_out: [string],       // numbers of the other documents
+    debts_relieved: [string],
+    debts_waiting: [string]
+}
+
+distinct(names: [string]) -> bool {
+    mut seen: Map[string, bool] := {}
+    for n in &names {
+        if seen.has(n) {
+            return false
+        }
+        seen.insert(n, true)
+    }
+    return true
+}
+
+no_rate_twice(rates: &[decimal]) -> bool {
+    for i, r in rates {
+        for j in 0..i {
+            if rates[j] == r {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+rates_listed(documents: &[Document], bad_debts: &[BadDebt], rates: &[decimal]) -> bool {
+    for d in documents {
+        if !contains(rates, d.rate) {
+            return false
+        }
+    }
+    for b in bad_debts {
+        if !contains(rates, b.rate) {
+            return false
+        }
+    }
+    return true
+}
+
+// Every name of `all_names` is in exactly one of the two lists, and both keep the order of `all_names`.
+shared_out(all_names: [string], first: &[string], second: &[string]) -> bool {
+    mut i := 0
+    mut j := 0
+    for n in &all_names {
+        if i < len(first) && first[i] == n {
+            i = i + 1
+        } else if j < len(second) && second[j] == n {
+            j = j + 1
+        } else {
+            return false
+        }
+    }
+    return i == len(first) && j == len(second)
+}
+
+whole_euros(m: money[EUR]) -> bool {
+    return amount(m) % 1d == 0d
+}
+
+deciding_day(d: &Document) -> date {
+    mut day := d.dated
+    match d.kind {
+        SalesInvoice { day = d.supplied }
+        SalesCreditNote { day = d.dated }
+        PurchaseInvoice {
+            if d.supplied > d.dated {
+                day = d.supplied
+            } else {
+                day = d.dated
+            }
+        }
+        PurchaseCreditNote { day = d.dated }
+    }
+    return day
+}
+
+debt_relieved(b: &BadDebt, period_end: date) -> bool {
+    if b.written_off > period_end {
+        return false
+    }
+    limit_day := add_months(b.due, 6, MonthEnd.Clamp)
+    return period_end >= limit_day
+}
+
+// The fields of the request are the parameters. `rates` are the VAT rates in force, in percent.
+@entry
+vat_return(period_start: date, period_end: date, rates: [decimal], documents: [Document], bad_debts: [BadDebt], corrections: [Correction], correction_limit: money[EUR]) -> Result[VatReturn, string]
+    requires period_start <= period_end
+    requires len(rates) >= 1 && all(&rates, fn(r) { r >= 0d && r <= 100d })
+    requires no_rate_twice(&rates)
+    requires distinct(map(&documents, fn(d) { d.number }))
+    requires distinct(map(&bad_debts, fn(b) { b.invoice }))
+    requires rates_listed(&documents, &bad_debts, &rates)
+    requires all(&corrections, fn(c) { c.period_end < period_start })
+    requires sign(correction_limit) >= 0
+    ensures map(&result.rates, fn(r) { r.rate }) == rates
+    ensures all(&result.rates, fn(r) { whole_euros(r.base) })
+    ensures all(&result.rates, fn(r) { sign(r.tax) == 0 || sign(r.tax) == sign(r.base) })
+    ensures result.output_tax == sum(map(&result.rates, fn(r) { r.tax }))
+    ensures result.corrections == sum(map(&corrections, fn(c) { c.amount }), money(0d, "EUR"))
+    ensures result.payable == result.output_tax - result.input_tax + result.corrections
+    ensures shared_out(map(&documents, fn(d) { d.number }), &result.reported, &result.left_out)
+    ensures shared_out(map(&bad_debts, fn(b) { b.invoice }), &result.debts_relieved, &result.debts_waiting)
+{
+    mut corr: money[EUR] := money(0d, "EUR")
+    for c in &corrections {
+        corr = corr + c.amount
+    }
+    if abs(corr) > correction_limit {
+        return Result.Err(error: "corrections exceed the limit")
+    }
+
+    mut reported: [string] := []
+    mut left_out: [string] := []
+    mut input_tax: money[EUR] := money(0d, "EUR")
+    for d in &documents {
+        day := deciding_day(d)
+        inside := day >= period_start && day <= period_end
+        if inside {
+            reported.push(d.number)
+            match d.kind {
+                SalesInvoice { }
+                SalesCreditNote { }
+                PurchaseInvoice { input_tax = input_tax + d.vat }
+                PurchaseCreditNote { input_tax = input_tax - d.vat }
+            }
+        } else {
+            left_out.push(d.number)
+        }
+    }
+
+    mut relieved: [string] := []
+    mut waiting: [string] := []
+    for b in &bad_debts {
+        if debt_relieved(b, period_end) {
+            relieved.push(b.invoice)
+        } else {
+            waiting.push(b.invoice)
+        }
+    }
+
+    mut lines: [RateLine] := []
+    mut output_tax: money[EUR] := money(0d, "EUR")
+    for r in &rates {
+        mut raw: money[EUR] := money(0d, "EUR")
+        for d in &documents {
+            day := deciding_day(d)
+            inside := day >= period_start && day <= period_end
+            if inside && d.rate == r {
+                match d.kind {
+                    SalesInvoice { raw = raw + d.net }
+                    SalesCreditNote { raw = raw - d.net }
+                    PurchaseInvoice { }
+                    PurchaseCreditNote { }
+                }
+            }
+        }
+        for b in &bad_debts {
+            if b.rate == r && debt_relieved(b, period_end) {
+                relief := prorate(b.unpaid, 100d, 100d + b.rate, Rounding.HalfUp)
+                raw = raw - relief
+            }
+        }
+        base := round_to(raw, 0, Rounding.Down)
+        tax := mul(base, r / 100d, Rounding.HalfUp)
+        output_tax = output_tax + tax
+        lines.push(RateLine(rate: r, base: base, tax: tax))
+    }
+
+    payable := output_tax - input_tax + corr
+    return Result.Ok(value: VatReturn(
+        rates: lines,
+        output_tax: output_tax,
+        input_tax: input_tax,
+        corrections: corr,
+        payable: payable,
+        reported: reported,
+        left_out: left_out,
+        debts_relieved: relieved,
+        debts_waiting: waiting
+    ))
+}

@@ -26,6 +26,17 @@ This benchmark measures how safely an AI model writes money and accounting logic
 
 Results and the analysis are in `RESULTS.md`.
 
+## The fifth round (SARFAR 0.91.1, contracts against equivalent checks)
+
+`RESULTS-ROUND5.md` reports it, `PLAN-ROUND5.md` was committed before its tasks existed, and `FREEZE-ROUND5.txt`
+holds the SHA-256 of all it uses: the harness runs it only as it was frozen. Tasks t51 to t60 (suite `rules`) are
+called like those of round 4. Their declarations carry a reviewer's rules on both sides, as contracts in SARFAR and as
+checks that are already called in Python. They are in `tasks/` and not in `TASKS.md`.
+
+    export SARFAR_BIN=/path/to/sarfar-0.91.1 SARFAR_CARD=$PWD/cards/sarfar-0.91.md PYTHON_CARD=$PWD/cards/python-5.md
+    python3 -I harness.py run --reps 5 --tasks t51_shipment_invoices,... --out results/<run>
+    python3 -I report_rules.py results/<run>
+
 ## The fourth round (SARFAR 0.78, ERP tasks that read and write JSON)
 
 `RESULTS-ROUND4.md` reports it. Tasks t41 to t50 (suite `erp`) were written for it. They are called in a
