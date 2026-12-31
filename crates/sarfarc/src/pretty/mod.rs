@@ -980,6 +980,13 @@ fn fmt_expr(expr: &Expr, min: u8) -> String {
         // Never in source; shown like the borrow it stands for.
         Expr::TempRef { expr, .. } => format!("&{}", fmt_expr(expr, UNARY_PREC + 1)),
         Expr::Clone { expr, .. } => format!("clone({})", fmt_expr(expr, 0)),
+        // A place that is lent without a written `&` (v0.72): the borrow has
+        // its span, and the text is the one in the source.
+        Expr::Borrow {
+            mutable: false,
+            expr,
+            span,
+        } if *span == expr.span() => return fmt_expr(expr, min),
         Expr::Borrow { mutable, expr, .. } => {
             let symbol = if *mutable { "&mut " } else { "&" };
             format!("{symbol}{}", fmt_expr(expr, UNARY_PREC + 1))

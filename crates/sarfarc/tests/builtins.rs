@@ -188,7 +188,7 @@ fn nested_index_assignment_keeps_the_existing_rules() {
         "SFR-E0035",
     );
     assert_static(
-        "drop(g: [[int]]) -> int {\n    return 0\n}\n\nmain {\n    mut grid := [[1]]\n    grid[drop(grid)][0] = 2\n}\n",
+        "drop(g: [[int]]) -> int {\n    return len([g]) - 1\n}\n\nmain {\n    mut grid := [[1]]\n    grid[drop(grid)][0] = 2\n}\n",
         "SFR-E0028",
     );
 }

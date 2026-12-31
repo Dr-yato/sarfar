@@ -486,7 +486,7 @@ fn an_implicit_loan_gets_every_check_a_written_one_gets() {
     // Lent and moved in one call (rule 4).
     let moved = "\
 pair(xs: &[int], ys: [int]) -> int {
-    return len(xs) + len(ys)
+    return len(xs) + len([ys][0])
 }
 
 main {
@@ -515,7 +515,7 @@ size(xs: &[int]) -> int {
 }
 
 take(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 main {
@@ -1518,7 +1518,7 @@ fn a_borrow_read_by_a_built_in_is_checked_as_a_read() {
     // A moved value cannot be read through `&` either.
     let src = "\
 take(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 main {
@@ -1578,7 +1578,7 @@ struct Tier {
 }
 
 keep(t: Tier) -> int {
-    return t.limit
+    return [t][0].limit
 }
 
 ";
@@ -2082,7 +2082,7 @@ size(xs: &[int]) -> int {
 }
 
 take(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 first(xs: &[int]) -> &int {

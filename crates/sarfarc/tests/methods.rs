@@ -47,7 +47,8 @@ impl Point {
     }
 
     into_pair(self: Point) -> [int] {
-        return [self.x, self.y]
+        Point(x, y) := self
+        return [x, y]
     }
 }
 ";

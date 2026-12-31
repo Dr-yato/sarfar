@@ -84,7 +84,7 @@ fn values_of_a_borrowed_map_are_borrowed() {
     assert_static(
         "\
 take(xs: [int]) -> int {
-    return len(xs)
+    return len([xs][0])
 }
 
 main {

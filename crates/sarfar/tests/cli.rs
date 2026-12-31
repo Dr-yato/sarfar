@@ -136,7 +136,7 @@ fn version_and_help() {
     assert!(version.status.success());
     assert_eq!(
         String::from_utf8_lossy(&version.stdout).trim(),
-        "sarfar 0.91.0"
+        "sarfar 0.91.1"
     );
     let help = sarfar().arg("--help").output().unwrap();
     assert!(help.status.success());
@@ -1522,7 +1522,7 @@ fn run_helpers_example() {
 }
 
 #[test]
-fn check_names_the_declaration_that_lends_a_list() {
+fn check_names_the_line_where_a_helper_took_a_list() {
     let file = workspace()
         .join("examples")
         .join("errors")
@@ -1538,7 +1538,7 @@ fn check_names_the_declaration_that_lends_a_list() {
     let diagnostics = report["diagnostics"].as_array().unwrap();
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0]["id"], "SFR-E0028");
-    let fix = "`spread` only reads `weights`, so let it be borrowed: on line 1 write `spread(total: money[EUR], weights: &[decimal]) -> [money[EUR]]`. The calls stay as they are: each lends `weights`.";
+    let fix = "`weights` is moved on line 13. Write `clone(weights)` there in place of `weights`: a copy is moved, and `weights` stays.";
     assert_eq!(diagnostics[0]["suggested_fix"], fix);
     let human = sarfar().arg("check").arg(&file).output().unwrap();
     let text = String::from_utf8_lossy(&human.stdout).to_string()

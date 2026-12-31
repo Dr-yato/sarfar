@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
+use crate::lend::Lent;
 
 mod approvals;
 mod bound_methods;
@@ -106,7 +107,13 @@ pub fn check_program(file: &str, source: &str, program: &Program) -> Vec<Diagnos
 /// The program needs `main` unless the file is a test file (v0.47): one
 /// that declares `test` blocks itself, not only in files it imports.
 pub fn typecheck(file: &str, source: &str, program: &Program) -> TypeCheck {
-    typecheck_with(file, source, program, MainRule::UnlessTestFile)
+    typecheck_with(
+        file,
+        source,
+        program,
+        MainRule::UnlessTestFile,
+        &Lent::default(),
+    )
 }
 
 /// [`typecheck`] for running the program (v0.47), which always needs
@@ -118,19 +125,31 @@ pub fn typecheck_run(
     program: &Program,
     interface: Interface,
 ) -> TypeCheck {
-    typecheck_with(file, source, program, MainRule::Always(interface))
+    typecheck_with(
+        file,
+        source,
+        program,
+        MainRule::Always(interface),
+        &Lent::default(),
+    )
 }
 
 /// [`typecheck`] for an editor (v0.54): a file with no `main` that declares
 /// items is a library, and needs no `main` either.
 pub fn typecheck_editor(file: &str, source: &str, program: &Program) -> TypeCheck {
-    typecheck_with(file, source, program, MainRule::UnlessTestFileOrLibrary)
+    typecheck_with(
+        file,
+        source,
+        program,
+        MainRule::UnlessTestFileOrLibrary,
+        &Lent::default(),
+    )
 }
 
 /// [`typecheck`] for `sarfar test` (v0.24), where a program made only of
 /// declarations and `test` blocks needs no `main`.
 pub fn typecheck_tests(file: &str, source: &str, program: &Program) -> TypeCheck {
-    typecheck_with(file, source, program, MainRule::Never)
+    typecheck_with(file, source, program, MainRule::Never, &Lent::default())
 }
 
 /// Whether the file itself (not one it imports) declares a function,
@@ -165,8 +184,28 @@ enum MainRule {
     Never,
 }
 
-fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRule) -> TypeCheck {
+/// [`typecheck_tests`] with the parameters of `lent` as borrows in the
+/// bodies of their functions, and lent by the calls that `lent` says
+/// (v0.91.1). The program was type-checked before as its mode asks, so
+/// whether it needs a `main` is settled.
+pub(crate) fn typecheck_lending(
+    file: &str,
+    source: &str,
+    program: &Program,
+    lent: &Lent,
+) -> TypeCheck {
+    typecheck_with(file, source, program, MainRule::Never, lent)
+}
+
+fn typecheck_with(
+    file: &str,
+    source: &str,
+    program: &Program,
+    main_rule: MainRule,
+    lent: &Lent,
+) -> TypeCheck {
     let mut cx = Checker {
+        lent: lent.clone(),
         file: file.to_string(),
         source: source.to_string(),
         diagnostics: Vec::new(),
@@ -284,7 +323,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
     for (span, ty) in std::mem::take(&mut cx.fn_value_types) {
         cx.types_by_span.insert(span, ty);
     }
-    let rewritten = desugar::rewrite_program(
+    let mut rewritten = desugar::rewrite_program(
         program,
         &cx.rewrites,
         &cx.unit_patterns,
@@ -294,6 +333,7 @@ fn typecheck_with(file: &str, source: &str, program: &Program, main_rule: MainRu
         &cx.read_options,
         &cx.read_borrows,
     );
+    lent.declare(&mut rewritten);
     let lowered = cx.lower(&rewritten);
     TypeCheck {
         diagnostics: cx.diagnostics,
@@ -562,6 +602,9 @@ struct Checker {
     /// What the fixes of `SFR-E0099` need (v0.71): constants that are
     /// decimal literals, and locals that are only a refused quotient.
     division: division::Division,
+    /// The parameters that are lent though they are declared by value
+    /// (v0.91.1, `lend.rs`).
+    lent: Lent,
     /// Places lent without a written `&` (v0.72), by span: an argument of
     /// type `T` where the parameter is `&T`, and the source of a `for`
     /// loop over a borrow. The rewrite writes the `&`, so the move checker
@@ -822,7 +865,7 @@ impl Checker {
     fn check_function_body(&mut self, func: &Function) {
         self.scopes.push(HashMap::new());
         let mut resolved = Vec::with_capacity(func.params.len());
-        for param in &func.params {
+        for (at, param) in func.params.iter().enumerate() {
             let nested = if param.ty.is_ref() {
                 param.ty.referent().contains_ref()
             } else {
@@ -833,6 +876,12 @@ impl Checker {
             }
             let ty = self.resolve_type(&param.ty, param.span);
             resolved.push(ty.clone());
+            // The body reads a lent parameter as the borrow it is (v0.91.1).
+            let ty = if self.lent.holds(&func.name, at) {
+                Type::Ref(Box::new(ty))
+            } else {
+                ty
+            };
             self.define(&param.name, ty, false, param.name_span);
         }
         // A function may return `&T` / `&mut T` (v0.6), but not a type that

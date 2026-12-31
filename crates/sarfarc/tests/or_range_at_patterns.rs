@@ -598,7 +598,7 @@ fn moving_an_at_binding_twice_is_sfr_e0028() {
     assert_static(
         "\
 take(o: Option[string]) -> int {
-    return 1
+    return len([o])
 }
 
 main {
@@ -628,7 +628,7 @@ enum Msg {
 }
 
 take(s: [string]) -> int {
-    return len(s)
+    return len([s][0])
 }
 
 main {

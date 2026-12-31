@@ -1,7 +1,7 @@
 //! Loans: who holds a borrow of a binding, and conflicts between the
 //! arguments of one call.
 
-use super::{Checker, Mention, Mode, Touch};
+use super::{Checker, Mention, Mode, Taken, Taker, Touch, Want};
 use crate::ast::*;
 use crate::diagnostics::ErrorId;
 use crate::span::Span;
@@ -35,13 +35,24 @@ impl Checker<'_> {
                 span,
                 by_closure: self.closure_loan,
                 ended,
+                to: if touch == Touch::Move {
+                    self.into.clone()
+                } else {
+                    Taker::Other
+                },
             });
         }
     }
 
     /// Two arguments of one call conflict when one lends `x` exclusively and the
     /// other mentions `x` at all, or one lends `x` and the other moves it.
-    pub(super) fn call_conflicts(&mut self, mentions: &[Mention], args: &[Expr]) {
+    /// `callee` names the declared function called.
+    pub(super) fn call_conflicts(
+        &mut self,
+        mentions: &[Mention],
+        args: &[Expr],
+        callee: Option<&str>,
+    ) {
         let mut reported: Vec<(usize, &str)> = Vec::new();
         for (i, a) in mentions.iter().enumerate() {
             for b in &mentions[i + 1..] {
@@ -117,6 +128,21 @@ impl Checker<'_> {
                     None,
                     Some("borrowed".into()),
                 );
+                for mention in [a, b] {
+                    if let Some(func) = callee {
+                        self.blocked.push(Want {
+                            at: b.span,
+                            call: mention.span,
+                            func: func.to_string(),
+                            index: mention.arg,
+                        });
+                    }
+                }
+                if lent_and_moved {
+                    let moved = if a.touch == Touch::Move { a } else { b };
+                    let (span, to) = (moved.span, moved.to.clone());
+                    self.want(b.span, &[Taken { span, to }]);
+                }
             }
         }
     }

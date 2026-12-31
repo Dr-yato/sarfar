@@ -548,9 +548,9 @@ fn check_names_one_edit_for_the_errors_agents_make() {
     let mut server = Server::ready();
     for (source, id, fix) in [
         (
-            "size(xs: [int]) -> int {\n    return len(xs)\n}\n\nmain {\n    a := [1]\n    echo(size(a))\n    echo(size(a))\n}\n",
+            "keep(xs: [int]) -> [int] {\n    return xs\n}\n\nmain {\n    a := [1]\n    echo(keep(a))\n    echo(keep(a))\n}\n",
             "SFR-E0028",
-            "on line 1 write `size(xs: &[int]) -> int`",
+            "`a` is moved on line 7. Write `clone(a)` there",
         ),
         (
             "main {\n    m: Map[int, int] := {}\n    mut m = m\n    echo(m)\n}\n",
@@ -573,6 +573,10 @@ fn check_names_one_edit_for_the_errors_agents_make() {
     let accepted = "f(xs: &mut [int], o: &Option[int]) -> int {\n    push(xs, o.unwrap_or(0))\n    return match o {\n        Some(n) { n }\n        None { 0 }\n    }\n}\n\nmain {\n    mut xs := [1]\n    o := Option.Some(value: 4)\n    echo(f(&mut xs, o))\n    echo(xs)\n}\n";
     let result = server.call("sarfar_run", json!({"source": accepted}));
     assert_eq!(structured(&result)["stdout"], "4\n[1, 4]\n");
+    // A function that only reads a list leaves it to its caller (v0.91.1).
+    let lent = "size(xs: [int]) -> int {\n    return len(xs)\n}\n\nmain {\n    a := [1]\n    echo(size(a))\n    echo(size(a))\n}\n";
+    let result = server.call("sarfar_run", json!({"source": lent}));
+    assert_eq!(structured(&result)["stdout"], "1\n1\n");
     server.finish();
 }
 

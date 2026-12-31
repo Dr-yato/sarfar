@@ -711,7 +711,7 @@ fn the_move_checker_covers_test_bodies() {
     assert_static(
         "\
 take(s: [string]) -> int {
-    return len(s)
+    return len([s][0])
 }
 
 main {

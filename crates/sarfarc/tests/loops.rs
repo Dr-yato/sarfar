@@ -194,7 +194,7 @@ fn while_checks_its_condition_and_loop_rules() {
     assert_static(
         "\
 take(s: [string]) -> bool {
-    return true
+    return len([s]) == 1
 }
 
 main {

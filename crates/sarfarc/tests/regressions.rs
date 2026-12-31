@@ -31,11 +31,11 @@ fn assert_run(src: &str, expected: &str) {
 
 const DROP: &str = "\
 drop(a: [int]) -> int {
-    return 0
+    return len([a]) - 1
 }
 
 drop_grid(g: [[int]]) -> int {
-    return 0
+    return len([g]) - 1
 }
 
 show(n: &int) -> int {

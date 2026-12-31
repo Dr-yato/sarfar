@@ -328,7 +328,35 @@ xs.push(xs.len())                                         (* [10, 20, 2] *)
 28. **A `&mut` borrow handed to a built-in is lent again for that call.** `push(rows, v)` with `rows: &mut [T]` is checked and run as `push(&mut rows, v)`, so every rule above holds for it unchanged: `push(rows, pop(rows))`, `for x in rows { push(rows, x) }`, and a use while another borrow of `rows` is alive are `SFR-E0035`. Nothing changes that no `&mut` was written for: the caller wrote one to lend the array to `rows`, or the line that made the borrow local did. An owned array still needs its `&mut` (`SFR-E0008`), and a function of the program is still called with `&mut rows`.
 29. **`l.paid.unwrap_or(zero)` reads a copied payload.** Rule 2 refuses it because `unwrap_or` takes its option whole. Where everything in the option is of a copied type, a copy of it shares nothing with the place, so the call gets one, exactly as `clone(l.paid).unwrap_or(zero)` does, and the place keeps its value. A payload that moves keeps `SFR-E0029`. So does a function value: a contract clause must see where one comes from.
 
-**What the fix of a moved value says.** `SFR-E0028` and `SFR-E0030` look at what took the value. When it was an argument, by value, of a function declared in the same file, the checker declares that parameter as a borrow in a copy of the program and checks the copy. If the error is gone and there is no new one, the fix is that declaration, `spread(total: money[EUR], weights: &[decimal])`, and the calls stay as they are. The body then only reads the parameter, since it could not move it, and a parameter is never assigned, so the function computes the same. Otherwise, and for a value moved into a struct, a list, or a closure, the fix is a `clone` and the line it goes on. A function that calls another changed one was only checked together with it, so both declarations are written. All of a program's edits are tried together first, then one by one; a trial checks only the bodies that name a changed function, and all trials together may check no more statements and expressions, and no more of their squares, than the program has (or a small fixed number), at most 6 times. So a program with these errors takes at most about twice as long to check as one without, and gets the same fixes on every machine.
+**What the fix of a moved value says.** The fix of `SFR-E0028` and `SFR-E0030` is a `clone` and the line it goes on. From v0.81 to v0.91 it could also be to declare the parameter of a function that only reads the value as a borrow. Rule 30 made that unnecessary.
+
+### What a function only reads stays (v0.91.1)
+
+30. **A by-value parameter that its function only reads is lent.** A function that takes `weights: [decimal]` and only reads it leaves the list to its caller:
+
+```sfr
+spread(total: money[EUR], weights: [decimal]) -> [money[EUR]] {
+    return allocate(total, weights)
+}
+
+main {
+    weights := [1d, 2d]
+    echo(spread(money(90.00d, "EUR"), weights))
+    echo(spread(money(9.00d, "EUR"), weights))    // SFR-E0028 until v0.91
+}
+```
+
+**No rule above is weaker for it, and the two checkers decide.** When a program is refused because functions took a value that is used again, or that is not the caller's to give (`SFR-E0028`, `SFR-E0029`, `SFR-E0030`, `SFR-E0034`, `SFR-E0035`), it is type-checked and move-checked once more, with those parameters as borrows: each body is checked as if the parameter were written `&[decimal]`, and each call lends the place it is given. If both checkers accept the program that way, that is the program, and it runs with the loans they checked. If not, the parameter that a body does more than read with is taken by value again, and so is every one that is handed on to it. A program that is accepted as it is written is never looked at again, so it means and costs what it did.
+
+So these still use the value up, and a later use is still refused: returning the parameter, on any path; storing it in a struct, a list, a map, or a variant; binding it to another name; capturing it in a closure; handing it to a function value, or to a function that does one of these; and taking its elements apart for good, `for row in rows { kept.push(row) }`. What only reads is what a borrow allows: `len`, an index, a field of a copied type, a loop, a comparison, `match`, `clone`, a contract's clause, and a call of a function that only reads. A `match` copies what it binds, so an arm may keep or return that copy. A loop over the parameter itself, `for x in xs`, is one over a borrow then, so the function may use `xs` after it, too.
+
+**While the function runs the value is lent,** with every rule of a loan: another argument of the call may not change it (`f(xs, &mut xs)` is refused), and the body cannot write to it, as it never could to a parameter.
+
+**It holds in one file.** A call from another file moves what the declaration says, since that file sees the declaration and not the body, and a change in the body must not break it. The same goes for a method of a trait. A function that returns a borrow keeps its parameters as they are declared. A value without a name, `spread(total, [1d, 2d])`, goes in as before, and so does an argument of a function used as a value (`f := spread`).
+
+**What to declare.** `&[decimal]` still says more: it holds for every caller, and a later change of the body that keeps the list is an error in the body, not at the calls. A by-value parameter does not promise that a value is used once; a function that has to use one up must keep it or change it.
+
+**Limits.** The program is checked at most 16 more times, and one that would take more is refused as it was, or for the function whose parameters could not be told apart in that time. Most take one: what a function hands on is followed first. The worst program found takes about ten times as long to check as it did.
 
 ### Element borrows and `&mut` loops (v0.5)
 

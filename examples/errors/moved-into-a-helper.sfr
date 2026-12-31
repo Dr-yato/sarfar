@@ -1,5 +1,11 @@
-spread(total: money[EUR], weights: [decimal]) -> [money[EUR]] {
-    return allocate(total, weights)
+struct Split {
+    weights: [decimal],
+    shares: [money[EUR]]
+}
+
+spread(total: money[EUR], weights: [decimal]) -> Split {
+    shares := allocate(total, weights)
+    return Split(weights: weights, shares: shares)
 }
 
 main {

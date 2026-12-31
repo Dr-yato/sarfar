@@ -312,6 +312,8 @@ Structured concurrency, and permissions such as `@allow(read: "data/")` enforced
 - *The rules of the run, and all problems at once.* One piece of code compares columns and types, so the two cannot come to differ. A run stops at the first problem, the check tells up to 20 for a statement, since each round costs an agent a call.
 - *A grant to read is enough, by the person, on the command line.* No tool of `sarfar mcp` takes an address, as in v0.86.
 
+**v0.91.1:** a list handed to a helper that only reads it stays with its caller. The largest single cause of a first attempt that did not compile, in the saved programs of the accounting benchmark, was a helper such as `spread(total: money[EUR], weights: [decimal])` called twice with one list. Until now the error named the edit, `weights: &[decimal]`; the compiler now makes it for the calls in the same file, by checking the program again with the parameter lent. The two checkers are unchanged and decide, so a value that is really used up is refused as before (`docs/memory-safety.md`, rule 30). A program that was accepted is not touched. No new ids. What remains: a parameter that a closure in the body captures, one bound to another name, and a helper in another file.
+
 ### 12. Benchmarking
 
 A reproducible suite against optimized Rust. Publish a result only after the suite has actually run.

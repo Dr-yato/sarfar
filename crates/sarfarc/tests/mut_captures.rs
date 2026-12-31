@@ -776,7 +776,7 @@ fn a_changed_capture_cannot_be_moved_out_of_the_closure() {
     only(
         "\
 take(s: [string]) -> int {
-    return len(s)
+    return len([s][0])
 }
 
 main {
