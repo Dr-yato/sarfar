@@ -5,6 +5,7 @@
 //! a real PostgreSQL is in `databases_real.rs`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use sarfarc::db::check::{DatabaseReport, Status};
@@ -546,7 +547,7 @@ fn a_server_that_cannot_answer_is_not_the_programs_fault() {
     // Each answer to the second statement; the first is taken.
     let cases: [(Reply, &str); 5] = [
         (Reply::Gone, "the connection"),
-        (Reply::Silence, "took more than 1 second"),
+        (Reply::Silence, "the server took more than"),
         (
             Reply::Unread("57014", "canceling statement", "", 0),
             "did not read the statement within its time",
@@ -561,23 +562,61 @@ fn a_server_that_cannot_answer_is_not_the_programs_fault() {
         ),
     ];
     for (reply, says) in cases {
-        let shop = server(move |sql, _| match sql {
-            "select 0" => described(columns(&[("n", INT4)])),
-            "select 1" => reply.clone(),
-            _ => catalogue(sql, &[], &[]).unwrap(),
-        });
-        let mut options = options(&shop);
-        options.databases.seconds = Some(1);
-        let started = Instant::now();
-        let report = check_databases("t.sfr", &source, &options);
-        // One wait, not one for each statement that is left.
-        assert!(started.elapsed().as_secs() < 7, "{:?}", started.elapsed());
+        // Only a silent server uses its time up, so only there it is short.
+        // On a busy machine it may be over before the second statement is
+        // sent; then nothing was silent yet, and the test takes more time.
+        // And such a machine may wake the client late: that happens now and
+        // then, while a client that waits too long does so in every try.
+        // Everything else has to hold in the one try that is looked at.
+        let silent = matches!(reply, Reply::Silence);
+        let mut seconds = if silent { 1 } else { 60 };
+        let mut late = Vec::new();
+        let (report, asked, waited) = loop {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let sent = Arc::new(Mutex::new(None));
+            let (reply, seen, start) = (reply.clone(), Arc::clone(&asked), Arc::clone(&sent));
+            let shop = server(move |sql, _| {
+                if let Some(reply) = catalogue(sql, &[], &[]) {
+                    return reply;
+                }
+                seen.lock().unwrap().push(sql.to_string());
+                match sql {
+                    "select 1" => {
+                        *start.lock().unwrap() = Some(Instant::now());
+                        reply.clone()
+                    }
+                    _ => described(columns(&[("n", INT4)])),
+                }
+            });
+            let mut options = options(&shop);
+            options.databases.seconds = Some(seconds);
+            let report = check_databases("t.sfr", &source, &options);
+            let waited = sent.lock().unwrap().map(|at: Instant| at.elapsed());
+            let asked = asked.lock().unwrap().clone();
+            match waited {
+                None if silent && seconds < 32 => seconds *= 2,
+                // Its time, a second for the server's own timeout, and some.
+                Some(took) if took.as_secs() >= seconds + 6 && late.len() < 4 => late.push(took),
+                _ => break (report, asked, waited),
+            }
+        };
+        let waited = waited.expect("the second statement was sent");
+        assert!(waited.as_secs() < seconds + 6, "{waited:?}, {late:?}");
+        assert!(!silent || waited.as_secs() >= seconds, "{waited:?}");
+        // One wait, not one for each statement that is left: none of them
+        // is sent.
+        assert_eq!(asked, ["select 0", "select 1"], "{}", shown(&report));
         assert_eq!(report.exit_code(), 3);
         let [found] = &report.diagnostics[..] else {
             panic!("{}", shown(&report));
         };
         assert_eq!(found.id, "SFR-E0137");
         assert!(found.message.contains(says), "{}", found.message);
+        if silent {
+            let unit = if seconds == 1 { "second" } else { "seconds" };
+            let time = format!("more than {seconds} {unit} (");
+            assert!(found.message.contains(&time), "{}", found.message);
+        }
         assert!(found.message.contains("the 3 after it were not checked"));
         let checked: Vec<_> = report.statements.iter().map(|s| s.status).collect();
         assert_eq!(checked[0], Status::Fits);
