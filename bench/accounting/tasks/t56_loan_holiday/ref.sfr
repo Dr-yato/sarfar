@@ -1,0 +1,163 @@
+struct ExtraRepayment {
+    number: int,              // paid on the due date of this instalment
+    amount: money[EUR]
+    invariant number >= 1
+    invariant sign(amount) > 0
+}
+
+struct ScheduleLine {
+    number: int,              // 1, 2, 3, ...
+    due_date: date,
+    interest: money[EUR],     // the interest of this month
+    payment: money[EUR],      // the instalment paid; 0.00 in a holiday month
+    interest_paid: money[EUR],   // the part of `payment` that is interest
+    principal: money[EUR],    // the part of `payment` that repays the loan
+    extra: money[EUR],        // the extra repayment on this day, else 0.00
+    interest_set_aside: money[EUR],   // interest charged and not yet paid, after this day
+    balance: money[EUR]       // what is left of the loan, after this day
+}
+
+struct Schedule {
+    lines: [ScheduleLine],
+    total_interest: money[EUR],
+    total_paid: money[EUR]    // instalments and extra repayments
+}
+
+distinct(numbers: [int]) -> bool {
+    for i, n in &numbers {
+        for j in 0..i {
+            if numbers[j] == n {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+// The lines are numbered 1, 2, 3, ... and each is due later than the one before.
+in_sequence(lines: &[ScheduleLine]) -> bool {
+    for i, l in lines {
+        if l.number != i + 1 {
+            return false
+        }
+        if i > 0 && l.due_date <= lines[i - 1].due_date {
+            return false
+        }
+    }
+    return true
+}
+
+// Each balance is the one before, less the principal and the extra repayment of the line.
+balances_follow(loan: money[EUR], lines: &[ScheduleLine]) -> bool {
+    mut left := loan
+    for l in lines {
+        left = left - l.principal - l.extra
+        if l.balance != left {
+            return false
+        }
+    }
+    return true
+}
+
+nothing_paid_in(holidays: &[int], lines: &[ScheduleLine]) -> bool {
+    for l in lines {
+        if contains(holidays, l.number) && sign(l.payment) != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// The extra repayments due in one calendar year may come to a tenth of the loan.
+year_limit_passed(loan: money[EUR], first_due: date, extras: &[ExtraRepayment]) -> bool {
+    mut years: Map[int, money[EUR]] := {}
+    for e in extras {
+        y := year(add_months(first_due, e.number - 1, MonthEnd.Clamp))
+        so_far := years.get(y).unwrap_or(money(0d, "EUR"))
+        years.insert(y, so_far + e.amount)
+    }
+    totals := years.values()
+    return any(&totals, fn(paid) { paid * 10 > loan })
+}
+
+extra_with(number: int, extras: &[ExtraRepayment]) -> money[EUR] {
+    for e in extras {
+        if e.number == number {
+            return e.amount
+        }
+    }
+    return money(0d, "EUR")
+}
+
+// The fields of the request are the parameters. `annual_rate` is in percent: 3.6 means 3.6% a year.
+// `months` is the agreed number of instalments; `holidays` are numbers of instalments that are not paid.
+@entry
+loan_schedule(loan: money[EUR], annual_rate: decimal, months: int, instalment: money[EUR], first_due: date, holidays: [int], extra_repayments: [ExtraRepayment]) -> Result[Schedule, string]
+    requires sign(loan) > 0
+    requires annual_rate >= 0d && annual_rate <= 25d
+    requires months >= 2 && months <= 480
+    requires sign(instalment) > 0
+    requires len(holidays) <= 3
+    requires all(&holidays, fn(n) { n >= 1 && n < months })
+    requires distinct(clone(holidays))
+    requires all(&extra_repayments, fn(e) { e.number <= months })
+    requires distinct(map(&extra_repayments, fn(e) { e.number }))
+    ensures len(result.lines) >= 1 && len(result.lines) <= months
+    ensures in_sequence(&result.lines)
+    ensures result.lines[0].due_date == first_due
+    ensures all(&result.lines, fn(l) { sign(l.interest) >= 0 && sign(l.interest_paid) >= 0 && sign(l.principal) >= 0 && sign(l.interest_set_aside) >= 0 })
+    ensures all(&result.lines, fn(l) { l.payment == l.interest_paid + l.principal })
+    ensures nothing_paid_in(&holidays, &result.lines)
+    ensures balances_follow(loan, &result.lines)
+    ensures sign(result.lines[len(result.lines) - 1].balance) == 0
+    ensures sign(result.lines[len(result.lines) - 1].interest_set_aside) == 0
+    ensures result.total_interest == sum(map(&result.lines, fn(l) { l.interest }))
+    ensures result.total_interest == sum(map(&result.lines, fn(l) { l.interest_paid }))
+    ensures result.total_paid == sum(map(&result.lines, fn(l) { l.payment + l.extra }))
+    ensures sum(map(&result.lines, fn(l) { l.extra })) == sum(map(&extra_repayments, fn(e) { e.amount }), money(0d, "EUR"))
+{
+    zero := money(0d, "EUR")
+    if year_limit_passed(loan, first_due, &extra_repayments) {
+        return Result.Err(error: "extra repayments above 10% of the loan in one calendar year")
+    }
+    mut left := loan
+    mut waiting := zero          // interest set aside
+    mut lines: [ScheduleLine] := []
+    mut n := 0
+    while sign(left) > 0 {
+        n = n + 1
+        month_interest := prorate(left, annual_rate, 1200d, Rounding.HalfUp)
+        waiting = waiting + month_interest
+        mut to_interest := zero
+        mut to_loan := zero
+        if !contains(holidays, n) {
+            to_interest = min(instalment, waiting)
+            to_loan = min(instalment - to_interest, left)
+            if n == months {
+                to_interest = waiting
+                to_loan = left
+            }
+        }
+        waiting = waiting - to_interest
+        left = left - to_loan
+        extra := extra_with(n, &extra_repayments)
+        if sign(extra) > 0 {
+            if left <= extra {
+                return Result.Err(error: "extra repayment {n} would settle the loan")
+            }
+            left = left - extra
+        }
+        lines.push(ScheduleLine(number: n, due_date: add_months(first_due, n - 1, MonthEnd.Clamp),
+                                interest: month_interest, payment: to_interest + to_loan, interest_paid: to_interest,
+                                principal: to_loan, extra: extra, interest_set_aside: waiting, balance: left))
+    }
+    for e in &extra_repayments {
+        if e.number > n {
+            return Result.Err(error: "the loan is settled before instalment {e.number}")
+        }
+    }
+    return Result.Ok(value: Schedule(
+        total_interest: sum(map(&lines, fn(l) { l.interest })),
+        total_paid: sum(map(&lines, fn(l) { l.payment + l.extra })),
+        lines: lines))
+}

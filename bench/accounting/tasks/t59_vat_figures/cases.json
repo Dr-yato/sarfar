@@ -1,0 +1,4078 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.50",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-2",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-12",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "rate": "7",
+      "vat": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-03",
+      "dated": "2026-02-05",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "204.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "57.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "147.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1",
+     "S-2",
+     "P-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "public example 2",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-7",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "500.80",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "95.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-8",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-20",
+      "net": {
+       "amount": "120.30",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "22.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-4",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-01-15",
+      "dated": "2026-01-19",
+      "net": {
+       "amount": "500.53",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "95.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-5",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-01-15",
+      "dated": "2026-02-02",
+      "net": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "9.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "30.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "380.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "72.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "72.20",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "85.60",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "30.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "16.60",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-7",
+     "S-8",
+     "P-4",
+     "P-5"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "public example 3",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "5200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "our invoices go by the supply: dated 2 April for a supply on 28 March is in, dated 5 January for a supply on 30 December is out",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-28",
+      "dated": "2026-04-02",
+      "net": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "152.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-2",
+      "kind": "SalesInvoice",
+      "supplied": "2025-12-30",
+      "dated": "2026-01-05",
+      "net": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "114.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "152.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "152.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "152.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [
+     "S-2"
+    ],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "suppliers' invoices go by the later of supply and receipt (tempting: by the supply, or by the receipt alone)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-30",
+      "dated": "2026-04-03",
+      "net": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "76.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-2",
+      "kind": "PurchaseInvoice",
+      "supplied": "2025-12-20",
+      "dated": "2026-01-08",
+      "net": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-3",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-04-02",
+      "dated": "2026-03-20",
+      "net": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "38.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-4",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-31",
+      "dated": "2026-03-31",
+      "net": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "rate": "7",
+      "vat": {
+       "amount": "3.50",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "22.50",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "-22.50",
+     "currency": "EUR"
+    },
+    "reported": [
+     "P-2",
+     "P-4"
+    ],
+    "left_out": [
+     "P-1",
+     "P-3"
+    ],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "credit notes go by their own day: for a supply of last year in, dated after the period out",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "380.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-2",
+      "kind": "SalesCreditNote",
+      "supplied": "2025-11-14",
+      "dated": "2026-01-20",
+      "net": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "95.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-3",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-03-15",
+      "dated": "2026-04-01",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2025-12-01",
+      "dated": "2026-02-01",
+      "net": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "15.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-2",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-03-20",
+      "dated": "2026-04-07",
+      "net": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "1.90",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "285.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "285.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "-15.20",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "300.20",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1",
+     "S-2",
+     "P-1"
+    ],
+    "left_out": [
+     "S-3",
+     "P-2"
+    ],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "the cents are dropped once from the total of a rate: 3 x 100.50 -> 301 (tempting: 300, or 301.50)",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "100.50",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-2",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "100.50",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-3",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "100.50",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.10",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "301.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "57.19",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "57.19",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "57.19",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1",
+     "S-2",
+     "S-3"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "the printed VAT of our own invoices is not used, that of suppliers is, odd as it may be",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "99.99",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "99.99",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "18.99",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-2",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "rate": "7",
+      "vat": {
+       "amount": "2.34",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "99.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "18.81",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "18.81",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "21.33",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "-2.52",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1",
+     "P-1",
+     "P-2"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "more credit notes than sales: -120.70 becomes -120, tax -22.80, a refund (tempting: -121)",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesCreditNote",
+      "supplied": "2025-12-11",
+      "dated": "2026-01-11",
+      "net": {
+       "amount": "120.70",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "22.93",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "-120.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "-22.80",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "-22.80",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "-22.80",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "a bad debt of 1,190.00 with VAT lowers the base by 1,000.00 (tempting: by 1,190.00)",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "570.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-09-15",
+      "written_off": "2026-02-01",
+      "unpaid": {
+       "amount": "1190.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "380.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "380.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "380.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [
+     "S-0412"
+    ],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "six months to the day: due on 30 September and 1 October 2025, written off alike; the first counts, the second waits",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "rate": "7",
+      "vat": {
+       "amount": "350.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0500",
+      "due": "2025-09-30",
+      "written_off": "2026-03-02",
+      "unpaid": {
+       "amount": "107.00",
+       "currency": "EUR"
+      },
+      "rate": "7"
+     },
+     {
+      "invoice": "S-0501",
+      "due": "2025-10-01",
+      "written_off": "2026-03-02",
+      "unpaid": {
+       "amount": "214.00",
+       "currency": "EUR"
+      },
+      "rate": "7"
+     }
+    ],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "4900.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "343.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "343.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "343.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [
+     "S-0500"
+    ],
+    "debts_waiting": [
+     "S-0501"
+    ]
+   }
+  },
+  {
+   "why": "six months after 31 December is 30 June, the last day of the second quarter; due on 1 January waits",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "period_start": "2026-04-01",
+    "period_end": "2026-06-30",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-05-05",
+      "dated": "2026-05-05",
+      "net": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "171.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0610",
+      "due": "2025-12-31",
+      "written_off": "2026-06-30",
+      "unpaid": {
+       "amount": "238.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     },
+     {
+      "invoice": "S-0611",
+      "due": "2026-01-01",
+      "written_off": "2026-06-30",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "133.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "133.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "133.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [
+     "S-0610"
+    ],
+    "debts_waiting": [
+     "S-0611"
+    ]
+   }
+  },
+  {
+   "why": "written off after the period waits, written off in an earlier period and now six months old counts (tempting: six months after the write-off)",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "171.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0300",
+      "due": "2025-07-01",
+      "written_off": "2026-04-02",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     },
+     {
+      "invoice": "S-0301",
+      "due": "2025-09-10",
+      "written_off": "2025-12-15",
+      "unpaid": {
+       "amount": "238.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "133.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "133.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "133.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [
+     "S-0301"
+    ],
+    "debts_waiting": [
+     "S-0300"
+    ]
+   }
+  },
+  {
+   "why": "the net amount in each bad debt is rounded: three of 10.00 at 7% are 3 x 9.35 = 28.05 (tempting: 30.00 / 1.07 = 28.04)",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R3"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "128.04",
+       "currency": "EUR"
+      },
+      "rate": "7",
+      "vat": {
+       "amount": "8.96",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "K-1",
+      "due": "2025-06-01",
+      "written_off": "2026-01-31",
+      "unpaid": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "rate": "7"
+     },
+     {
+      "invoice": "K-2",
+      "due": "2025-06-01",
+      "written_off": "2026-01-31",
+      "unpaid": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "rate": "7"
+     },
+     {
+      "invoice": "K-3",
+      "due": "2025-06-01",
+      "written_off": "2026-01-31",
+      "unpaid": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "rate": "7"
+     }
+    ],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "99.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "6.93",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "6.93",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "6.93",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [
+     "K-1",
+     "K-2",
+     "K-3"
+    ],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "corrections of 7,000.00 and -4,000.00 with a limit of 5,000.00: together 3,000.00, in order (tempting: refused)",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [
+     {
+      "period_end": "2025-09-30",
+      "amount": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "-4000.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "19.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "3019.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "corrections of 3,000.00 and 2,500.00 with a limit of 5,000.00: together too much, refused (tempting: each is within the limit)",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [
+     {
+      "period_end": "2025-09-30",
+      "amount": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "overpaid by one cent more than the limit: refused (tempting: only VAT owed is limited)",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "-5000.01",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "overpaid by exactly the limit: in order, and a refund",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "-5000.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "19.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "-5000.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "-4981.00",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "a tax that ends in half a cent is rounded up: 45 at 2.1% is 0.945 -> 0.95 (tempting: banker's, 0.94)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "20",
+     "10",
+     "5.5",
+     "2.1"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "0.95",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "20",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "10",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "5.5",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "2.1",
+      "base": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.95",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "0.95",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "0.95",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-1"
+    ],
+    "left_out": [],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "nothing in the period: a line of 0.00 for each rate, everything left out or waiting",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-04-01",
+      "dated": "2026-04-01",
+      "net": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "19.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0700",
+      "due": "2026-01-15",
+      "written_off": "2026-03-31",
+      "unpaid": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "19",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "7",
+      "base": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "reported": [],
+    "left_out": [
+     "S-1"
+    ],
+    "debts_relieved": [],
+    "debts_waiting": [
+     "S-0700"
+    ]
+   }
+  },
+  {
+   "why": "a month with 25 documents, four rates, bad debts and corrections",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "period_start": "2026-04-01",
+    "period_end": "2026-04-30",
+    "rates": [
+     "20",
+     "10",
+     "5.5",
+     "2.1"
+    ],
+    "documents": [
+     {
+      "number": "S-101",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-28",
+      "dated": "2026-04-03",
+      "net": {
+       "amount": "3181.28",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "66.80",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-102",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-13",
+      "dated": "2026-04-06",
+      "net": {
+       "amount": "4405.74",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "92.52",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-103",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-04-10",
+      "dated": "2026-04-11",
+      "net": {
+       "amount": "3774.92",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "79.28",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-104",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-03-31",
+      "dated": "2026-04-02",
+      "net": {
+       "amount": "3343.49",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "334.36",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-105",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-13",
+      "dated": "2026-03-29",
+      "net": {
+       "amount": "4089.94",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "817.99",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-106",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-03-17",
+      "dated": "2026-03-21",
+      "net": {
+       "amount": "4104.84",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "820.97",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-107",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-04-30",
+      "dated": "2026-05-17",
+      "net": {
+       "amount": "4146.96",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "87.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-108",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-05-07",
+      "dated": "2026-05-31",
+      "net": {
+       "amount": "718.32",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "39.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-109",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-29",
+      "dated": "2026-04-08",
+      "net": {
+       "amount": "1152.63",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "63.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-110",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-04-19",
+      "dated": "2026-04-27",
+      "net": {
+       "amount": "2674.41",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "56.16",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-111",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-05-03",
+      "dated": "2026-05-16",
+      "net": {
+       "amount": "1233.37",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "67.83",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-112",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-04-16",
+      "dated": "2026-04-30",
+      "net": {
+       "amount": "3534.40",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "353.44",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-113",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-25",
+      "dated": "2026-04-11",
+      "net": {
+       "amount": "3451.76",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "345.18",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-114",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-27",
+      "dated": "2026-03-24",
+      "net": {
+       "amount": "2542.07",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "53.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-115",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-20",
+      "dated": "2026-03-28",
+      "net": {
+       "amount": "4718.36",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "471.83",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-116",
+      "kind": "SalesInvoice",
+      "supplied": "2026-05-05",
+      "dated": "2026-05-24",
+      "net": {
+       "amount": "2191.82",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "438.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-117",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-17",
+      "dated": "2026-03-24",
+      "net": {
+       "amount": "3781.69",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "207.99",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-118",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-04-11",
+      "dated": "2026-04-07",
+      "net": {
+       "amount": "1638.56",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "327.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-119",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-16",
+      "dated": "2026-03-17",
+      "net": {
+       "amount": "2153.76",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "118.46",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-120",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-17",
+      "dated": "2026-04-08",
+      "net": {
+       "amount": "1796.60",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "98.81",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-121",
+      "kind": "SalesInvoice",
+      "supplied": "2026-04-29",
+      "dated": "2026-05-06",
+      "net": {
+       "amount": "2428.87",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "51.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-122",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-04-15",
+      "dated": "2026-04-23",
+      "net": {
+       "amount": "3340.50",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "334.05",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-123",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-04-14",
+      "dated": "2026-04-25",
+      "net": {
+       "amount": "1603.55",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "88.19",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-124",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-05-04",
+      "dated": "2026-05-17",
+      "net": {
+       "amount": "1665.85",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "333.18",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-125",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-29",
+      "dated": "2026-03-25",
+      "net": {
+       "amount": "3336.53",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "183.52",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0088",
+      "due": "2025-08-31",
+      "written_off": "2026-02-27",
+      "unpaid": {
+       "amount": "1320.55",
+       "currency": "EUR"
+      },
+      "rate": "10"
+     },
+     {
+      "invoice": "S-0090",
+      "due": "2025-10-31",
+      "written_off": "2026-04-02",
+      "unpaid": {
+       "amount": "640.00",
+       "currency": "EUR"
+      },
+      "rate": "20"
+     },
+     {
+      "invoice": "S-0091",
+      "due": "2025-11-02",
+      "written_off": "2026-04-02",
+      "unpaid": {
+       "amount": "77.70",
+       "currency": "EUR"
+      },
+      "rate": "5.5"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "812.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "period_end": "2026-01-31",
+      "amount": {
+       "amount": "-1200.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "period_end": "2026-02-28",
+      "amount": {
+       "amount": "55.05",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "20",
+      "base": {
+       "amount": "-533.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "-106.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "10",
+      "base": {
+       "amount": "-4543.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "-454.30",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "5.5",
+      "base": {
+       "amount": "-1603.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "-88.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "2.1",
+      "base": {
+       "amount": "2428.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "50.99",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "-598.08",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "769.13",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "-332.65",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "-1699.86",
+     "currency": "EUR"
+    },
+    "reported": [
+     "P-102",
+     "P-103",
+     "S-104",
+     "P-110",
+     "P-112",
+     "P-113",
+     "P-118",
+     "S-121",
+     "P-122",
+     "S-123"
+    ],
+    "left_out": [
+     "S-101",
+     "P-105",
+     "P-106",
+     "S-107",
+     "P-108",
+     "S-109",
+     "P-111",
+     "S-114",
+     "S-115",
+     "S-116",
+     "P-117",
+     "S-119",
+     "S-120",
+     "P-124",
+     "P-125"
+    ],
+    "debts_relieved": [
+     "S-0088",
+     "S-0090"
+    ],
+    "debts_waiting": [
+     "S-0091"
+    ]
+   }
+  },
+  {
+   "why": "a quarter with 30 documents",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R7"
+   ],
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "2.1",
+     "5.5",
+     "10",
+     "20"
+    ],
+    "documents": [
+     {
+      "number": "S-101",
+      "kind": "SalesInvoice",
+      "supplied": "2026-01-28",
+      "dated": "2026-02-04",
+      "net": {
+       "amount": "677.33",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "67.72",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-102",
+      "kind": "SalesInvoice",
+      "supplied": "2025-12-29",
+      "dated": "2025-12-31",
+      "net": {
+       "amount": "4268.36",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "426.85",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-103",
+      "kind": "PurchaseInvoice",
+      "supplied": "2025-12-15",
+      "dated": "2025-12-24",
+      "net": {
+       "amount": "2570.39",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "53.99",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-104",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-02-23",
+      "dated": "2026-02-24",
+      "net": {
+       "amount": "4719.64",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "99.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-105",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-01-10",
+      "dated": "2026-01-29",
+      "net": {
+       "amount": "119.81",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "6.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-106",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-04-06",
+      "dated": "2026-04-30",
+      "net": {
+       "amount": "2002.44",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "400.49",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-107",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-26",
+      "dated": "2026-03-23",
+      "net": {
+       "amount": "2040.68",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "42.84",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-108",
+      "kind": "PurchaseInvoice",
+      "supplied": "2025-12-19",
+      "dated": "2025-12-24",
+      "net": {
+       "amount": "1244.03",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "248.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-109",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-16",
+      "dated": "2026-03-11",
+      "net": {
+       "amount": "1105.08",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "110.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-110",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-04-12",
+      "dated": "2026-04-08",
+      "net": {
+       "amount": "2577.02",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "257.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-111",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-02-24",
+      "dated": "2026-03-05",
+      "net": {
+       "amount": "3836.75",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "80.57",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-112",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-01-26",
+      "dated": "2026-02-17",
+      "net": {
+       "amount": "4618.64",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "96.99",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-113",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-19",
+      "dated": "2026-04-02",
+      "net": {
+       "amount": "526.79",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "28.97",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-114",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-03-29",
+      "dated": "2026-04-08",
+      "net": {
+       "amount": "2655.42",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "265.54",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-115",
+      "kind": "SalesInvoice",
+      "supplied": "2026-01-26",
+      "dated": "2026-02-06",
+      "net": {
+       "amount": "1505.83",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "301.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-116",
+      "kind": "SalesInvoice",
+      "supplied": "2026-01-12",
+      "dated": "2026-02-05",
+      "net": {
+       "amount": "77.47",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "4.26",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-117",
+      "kind": "SalesInvoice",
+      "supplied": "2026-01-15",
+      "dated": "2026-01-11",
+      "net": {
+       "amount": "2234.84",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "122.93",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-118",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-28",
+      "dated": "2026-04-14",
+      "net": {
+       "amount": "4688.85",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "98.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-119",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-01-31",
+      "dated": "2026-01-29",
+      "net": {
+       "amount": "886.27",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "177.25",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-120",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-01-01",
+      "dated": "2026-01-05",
+      "net": {
+       "amount": "625.70",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "125.15",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-121",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-29",
+      "dated": "2026-03-29",
+      "net": {
+       "amount": "2998.85",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "62.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-122",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-02",
+      "dated": "2026-02-15",
+      "net": {
+       "amount": "2353.60",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "49.44",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-123",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-25",
+      "dated": "2026-02-22",
+      "net": {
+       "amount": "1528.85",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "305.76",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-124",
+      "kind": "SalesInvoice",
+      "supplied": "2026-03-06",
+      "dated": "2026-03-04",
+      "net": {
+       "amount": "4022.02",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "221.21",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-125",
+      "kind": "PurchaseCreditNote",
+      "supplied": "2026-04-10",
+      "dated": "2026-04-21",
+      "net": {
+       "amount": "2574.77",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "257.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-126",
+      "kind": "SalesInvoice",
+      "supplied": "2025-12-14",
+      "dated": "2026-01-07",
+      "net": {
+       "amount": "751.05",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "41.32",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-127",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-23",
+      "dated": "2026-02-21",
+      "net": {
+       "amount": "3914.40",
+       "currency": "EUR"
+      },
+      "rate": "5.5",
+      "vat": {
+       "amount": "215.29",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-128",
+      "kind": "SalesInvoice",
+      "supplied": "2026-04-14",
+      "dated": "2026-04-20",
+      "net": {
+       "amount": "30.41",
+       "currency": "EUR"
+      },
+      "rate": "2.1",
+      "vat": {
+       "amount": "0.64",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-129",
+      "kind": "SalesInvoice",
+      "supplied": "2026-04-03",
+      "dated": "2026-04-17",
+      "net": {
+       "amount": "188.65",
+       "currency": "EUR"
+      },
+      "rate": "10",
+      "vat": {
+       "amount": "18.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-130",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-05",
+      "dated": "2026-02-14",
+      "net": {
+       "amount": "649.13",
+       "currency": "EUR"
+      },
+      "rate": "20",
+      "vat": {
+       "amount": "129.83",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [],
+    "corrections": [],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": {
+    "rates": [
+     {
+      "rate": "2.1",
+      "base": {
+       "amount": "7362.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "154.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "5.5",
+      "base": {
+       "amount": "6741.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "370.76",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "10",
+      "base": {
+       "amount": "677.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "67.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "rate": "20",
+      "base": {
+       "amount": "3683.00",
+       "currency": "EUR"
+      },
+      "tax": {
+       "amount": "736.60",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "output_tax": {
+     "amount": "1329.66",
+     "currency": "EUR"
+    },
+    "input_tax": {
+     "amount": "394.31",
+     "currency": "EUR"
+    },
+    "corrections": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "payable": {
+     "amount": "935.35",
+     "currency": "EUR"
+    },
+    "reported": [
+     "S-101",
+     "S-104",
+     "S-105",
+     "S-107",
+     "P-109",
+     "P-111",
+     "P-112",
+     "S-113",
+     "S-115",
+     "S-116",
+     "S-117",
+     "S-118",
+     "P-119",
+     "P-120",
+     "S-121",
+     "S-122",
+     "S-123",
+     "S-124",
+     "P-127",
+     "S-130"
+    ],
+    "left_out": [
+     "S-102",
+     "P-103",
+     "S-106",
+     "P-108",
+     "P-110",
+     "P-114",
+     "P-125",
+     "S-126",
+     "S-128",
+     "S-129"
+    ],
+    "debts_relieved": [],
+    "debts_waiting": []
+   }
+  },
+  {
+   "why": "the unpaid amount is written as the number 119.00",
+   "group": "bad",
+   "kind": "amount as number",
+   "text": "{\n \"period_start\": \"2026-01-01\",\n \"period_end\": \"2026-03-31\",\n \"rates\": [\n  \"19\",\n  \"7\"\n ],\n \"documents\": [\n  {\n   \"number\": \"S-1\",\n   \"kind\": \"SalesInvoice\",\n   \"supplied\": \"2026-02-10\",\n   \"dated\": \"2026-02-10\",\n   \"net\": {\n    \"amount\": \"1000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"rate\": \"19\",\n   \"vat\": {\n    \"amount\": \"190.00\",\n    \"currency\": \"EUR\"\n   }\n  },\n  {\n   \"number\": \"P-1\",\n   \"kind\": \"PurchaseInvoice\",\n   \"supplied\": \"2026-02-10\",\n   \"dated\": \"2026-02-12\",\n   \"net\": {\n    \"amount\": \"300.00\",\n    \"currency\": \"EUR\"\n   },\n   \"rate\": \"19\",\n   \"vat\": {\n    \"amount\": \"57.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"bad_debts\": [\n  {\n   \"invoice\": \"S-0412\",\n   \"due\": \"2025-08-15\",\n   \"written_off\": \"2026-01-20\",\n   \"unpaid\": {\n    \"amount\": 119.00,\n    \"currency\": \"EUR\"\n   },\n   \"rate\": \"19\"\n  }\n ],\n \"corrections\": [\n  {\n   \"period_end\": \"2025-12-31\",\n   \"amount\": {\n    \"amount\": \"100.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"correction_limit\": {\n  \"amount\": \"5000.00\",\n  \"currency\": \"EUR\"\n }\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a printed VAT of 190.005",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.005",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a document with a field `customer`",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      },
+      "customer": "10044"
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the rate of the bad debt is written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"period_start\": \"2026-01-01\",\n \"period_end\": \"2026-03-31\",\n \"rates\": [\n  \"19\",\n  \"7\"\n ],\n \"documents\": [\n  {\n   \"number\": \"S-1\",\n   \"kind\": \"SalesInvoice\",\n   \"supplied\": \"2026-02-10\",\n   \"dated\": \"2026-02-10\",\n   \"net\": {\n    \"amount\": \"1000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"rate\": \"19\",\n   \"vat\": {\n    \"amount\": \"190.00\",\n    \"currency\": \"EUR\"\n   }\n  },\n  {\n   \"number\": \"P-1\",\n   \"kind\": \"PurchaseInvoice\",\n   \"supplied\": \"2026-02-10\",\n   \"dated\": \"2026-02-12\",\n   \"net\": {\n    \"amount\": \"300.00\",\n    \"currency\": \"EUR\"\n   },\n   \"rate\": \"19\",\n   \"vat\": {\n    \"amount\": \"57.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"bad_debts\": [\n  {\n   \"invoice\": \"S-0412\",\n   \"due\": \"2025-08-15\",\n   \"written_off\": \"2026-01-20\",\n   \"rate\": \"7\",\n   \"unpaid\": {\n    \"amount\": \"119.00\",\n    \"currency\": \"EUR\"\n   },\n   \"rate\": \"19\"\n  }\n ],\n \"corrections\": [\n  {\n   \"period_end\": \"2025-12-31\",\n   \"amount\": {\n    \"amount\": \"100.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"correction_limit\": {\n  \"amount\": \"5000.00\",\n  \"currency\": \"EUR\"\n }\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a net amount in SEK",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "SEK"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a document without the day of the supply",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "no limit for corrections",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a rate of 16% that is not in force",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "16",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a correction of the period itself",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2026-03-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a credit note with a negative net amount",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesCreditNote",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "-1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a bad debt written off before it was due",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2025-08-14",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a document number twice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "S-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "1.90",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a document of the kind \"Invoice\"",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "Invoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a rate written \"19%\"",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "period_start": "2026-01-01",
+    "period_end": "2026-03-31",
+    "rates": [
+     "19",
+     "7"
+    ],
+    "documents": [
+     {
+      "number": "S-1",
+      "kind": "SalesInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-10",
+      "net": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "rate": "19%",
+      "vat": {
+       "amount": "190.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": "P-1",
+      "kind": "PurchaseInvoice",
+      "supplied": "2026-02-10",
+      "dated": "2026-02-12",
+      "net": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "rate": "19",
+      "vat": {
+       "amount": "57.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "bad_debts": [
+     {
+      "invoice": "S-0412",
+      "due": "2025-08-15",
+      "written_off": "2026-01-20",
+      "unpaid": {
+       "amount": "119.00",
+       "currency": "EUR"
+      },
+      "rate": "19"
+     }
+    ],
+    "corrections": [
+     {
+      "period_end": "2025-12-31",
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "correction_limit": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    }
+   },
+   "expected": "ERROR"
+  }
+ ]
+}

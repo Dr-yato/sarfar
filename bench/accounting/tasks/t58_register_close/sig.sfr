@@ -1,0 +1,82 @@
+enum PaymentKind {
+    Cash,
+    Card,
+    Voucher
+}
+
+struct Receipt {
+    number: string,
+    kind: PaymentKind,        // "Cash", "Card" or "Voucher" in the document
+    sales: money[EUR],        // negative for a refund
+    tip: money[EUR],
+    voided: bool
+    invariant sign(tip) >= 0
+    invariant sign(tip) == 0 || sign(sales) > 0 && kind != PaymentKind.Voucher
+}
+
+struct PaidOut {
+    reason: string,
+    amount: money[EUR]        // taken from the drawer in cash
+    invariant sign(amount) > 0
+}
+
+struct Counted {
+    cash: money[EUR],         // everything in the drawer, the float included
+    card: money[EUR],         // the total of the card terminal
+    voucher: money[EUR]       // the vouchers in the drawer
+    invariant sign(cash) >= 0
+}
+
+struct KindTotal {
+    kind: PaymentKind,
+    expected: money[EUR],
+    counted: money[EUR],
+    difference: money[EUR]    // counted less expected: negative when something is missing
+}
+
+struct Closing {
+    kinds: [KindTotal],       // Cash, Card, Voucher, always all three
+    sales: money[EUR],
+    tips: money[EUR],
+    cash_rounding: money[EUR],   // cash taken less the exact amounts: negative when we took less
+    surplus: money[EUR],
+    shortage: money[EUR],     // not negative
+    deposit: money[EUR],
+    next_float: money[EUR]
+}
+
+distinct(numbers: [string]) -> bool {
+    mut seen: Map[string, bool] := {}
+    for n in &numbers {
+        if seen.has(n) {
+            return false
+        }
+        seen.insert(n, true)
+    }
+    return true
+}
+
+// A whole number of 5-euro notes.
+in_notes(m: money[EUR]) -> bool {
+    return amount(m) % 5d == 0d
+}
+
+// The fields of the request are the parameters.
+@entry
+close_register(register: string, day: date, opening_float: money[EUR], float_target: money[EUR], difference_limit: money[EUR], receipts: [Receipt], paid_out: [PaidOut], counted: Counted) -> Result[Closing, string]
+    requires sign(opening_float) >= 0
+    requires sign(float_target) >= 0
+    requires sign(difference_limit) >= 0
+    requires distinct(map(&receipts, fn(r) { r.number }))
+    ensures map(&result.kinds, fn(k) { clone(k.kind) }) == [PaymentKind.Cash, PaymentKind.Card, PaymentKind.Voucher]
+    ensures map(&result.kinds, fn(k) { k.counted }) == [counted.cash, counted.card, counted.voucher]
+    ensures all(&result.kinds, fn(k) { k.difference == k.counted - k.expected })
+    ensures all(&result.kinds, fn(k) { abs(k.difference) <= difference_limit })
+    ensures sign(result.surplus) >= 0 && sign(result.shortage) >= 0 && sign(result.tips) >= 0
+    ensures result.surplus - result.shortage == sum(map(&result.kinds, fn(k) { k.difference }))
+    ensures sign(result.deposit) >= 0 && in_notes(result.deposit)
+    ensures result.deposit + result.next_float == counted.cash
+    ensures sign(result.deposit) == 0 || result.next_float >= float_target
+{
+    // your code
+}

@@ -1,0 +1,6525 @@
+{
+ "public": [
+  {
+   "why": "public example 1",
+   "input": {
+    "loan": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "12",
+    "months": 4,
+    "instalment": {
+     "amount": "260.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-03-15",
+      "interest": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "260.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "750.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-04-15",
+      "interest": {
+       "amount": "7.50",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "260.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "7.50",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "252.50",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "417.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-05-15",
+      "interest": {
+       "amount": "4.18",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "260.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "4.18",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "255.82",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "161.68",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-06-15",
+      "interest": {
+       "amount": "1.62",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "163.30",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "1.62",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "161.68",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "23.30",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "1023.30",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 2",
+   "input": {
+    "loan": {
+     "amount": "600.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "6",
+    "months": 12,
+    "instalment": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-09-01",
+    "holidays": [],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-09-01",
+      "interest": {
+       "amount": "3.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "247.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "353.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-10-01",
+      "interest": {
+       "amount": "1.77",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "1.77",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "248.23",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "104.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-11-01",
+      "interest": {
+       "amount": "0.52",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "105.29",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.52",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "104.77",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "5.29",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "605.29",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "public example 3",
+   "input": {
+    "loan": {
+     "amount": "5000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "4",
+    "months": 24,
+    "instalment": {
+     "amount": "220.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-10",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a holiday: its interest is set aside without interest on it, 8.10 again in the next month (tempting: added to the loan, 8.18); the last instalment is larger",
+   "group": "business",
+   "rules": [
+    "R4",
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "loan": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "12",
+    "months": 5,
+    "instalment": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-10",
+    "holidays": [
+     2
+    ],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-01-10",
+      "interest": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "190.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "810.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-02-10",
+      "interest": {
+       "amount": "8.10",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "8.10",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "810.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-03-10",
+      "interest": {
+       "amount": "8.10",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "16.20",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "183.80",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "626.20",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-04-10",
+      "interest": {
+       "amount": "6.26",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "6.26",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "193.74",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "432.46",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-05-10",
+      "interest": {
+       "amount": "4.32",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "436.78",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "4.32",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "432.46",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "36.78",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "1036.78",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a holiday does not move the end: the 4th and last instalment settles everything (tempting: a 5th month)",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "loan": {
+     "amount": "900.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "0",
+    "months": 4,
+    "instalment": {
+     "amount": "225.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-05-05",
+    "holidays": [
+     3
+    ],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-05-05",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "225.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "225.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "675.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-06-05",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "225.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "225.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-07-05",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "450.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-08-05",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "450.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "900.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an extra repayment in a holiday month goes to the loan in full (tempting: first to the interest set aside)",
+   "group": "business",
+   "rules": [
+    "R4",
+    "R6"
+   ],
+   "input": {
+    "loan": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "12",
+    "months": 4,
+    "instalment": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-10",
+    "holidays": [
+     2
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "50.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-01-10",
+      "interest": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "290.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "710.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-02-10",
+      "interest": {
+       "amount": "7.10",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "7.10",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "660.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-03-10",
+      "interest": {
+       "amount": "6.60",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "13.70",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "286.30",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "373.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-04-10",
+      "interest": {
+       "amount": "3.74",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "377.44",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.74",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "373.70",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "27.44",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "1027.44",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "due on the 31st: 28 February, then again 31 March (tempting: 28 March, counted from the date before)",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "loan": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "0",
+    "months": 5,
+    "instalment": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-31",
+    "holidays": [],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-01-31",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-02-28",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-03-31",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-04-30",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-05-31",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "due on the 30th in a leap year, over the turn of the year",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "loan": {
+     "amount": "2400.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5.5",
+    "months": 6,
+    "instalment": {
+     "amount": "405.00",
+     "currency": "EUR"
+    },
+    "first_due": "2027-10-30",
+    "holidays": [],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2027-10-30",
+      "interest": {
+       "amount": "11.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "405.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "11.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "394.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2006.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2027-11-30",
+      "interest": {
+       "amount": "9.19",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "405.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "9.19",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "395.81",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1610.19",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2027-12-30",
+      "interest": {
+       "amount": "7.38",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "405.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "7.38",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "397.62",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1212.57",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2028-01-30",
+      "interest": {
+       "amount": "5.56",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "405.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "5.56",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "399.44",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "813.13",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2028-02-29",
+      "interest": {
+       "amount": "3.73",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "405.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.73",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "401.27",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "411.86",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2028-03-30",
+      "interest": {
+       "amount": "1.89",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "413.75",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "1.89",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "411.86",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "38.75",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "2438.75",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an instalment below the interest: the uncovered interest stays set aside, nothing is repaid, and the last instalment settles it all (tempting: a negative repayment)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "loan": {
+     "amount": "10000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "12",
+    "months": 3,
+    "instalment": {
+     "amount": "90.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-02-01",
+    "holidays": [],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-02-01",
+      "interest": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-03-01",
+      "interest": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-04-01",
+      "interest": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "10120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "300.00",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "10300.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "two holidays in a row: the next instalment pays three months of interest first",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "loan": {
+     "amount": "6000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "8",
+    "months": 12,
+    "instalment": {
+     "amount": "530.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-04-15",
+    "holidays": [
+     4,
+     5
+    ],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-04-15",
+      "interest": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "490.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "5510.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-05-15",
+      "interest": {
+       "amount": "36.73",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "36.73",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "493.27",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "5016.73",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-06-15",
+      "interest": {
+       "amount": "33.44",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "33.44",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "496.56",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4520.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-07-15",
+      "interest": {
+       "amount": "30.13",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "30.13",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4520.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-08-15",
+      "interest": {
+       "amount": "30.13",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "60.26",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4520.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2026-09-15",
+      "interest": {
+       "amount": "30.13",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "90.39",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "439.61",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4080.56",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2026-10-15",
+      "interest": {
+       "amount": "27.20",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "27.20",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "502.80",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "3577.76",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2026-11-15",
+      "interest": {
+       "amount": "23.85",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "23.85",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "506.15",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "3071.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "due_date": "2026-12-15",
+      "interest": {
+       "amount": "20.48",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "20.48",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "509.52",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2562.09",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "due_date": "2027-01-15",
+      "interest": {
+       "amount": "17.08",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "17.08",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "512.92",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2049.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 11,
+      "due_date": "2027-02-15",
+      "interest": {
+       "amount": "13.66",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "530.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "13.66",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "516.34",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1532.83",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 12,
+      "due_date": "2027-03-15",
+      "interest": {
+       "amount": "10.22",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1543.05",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "10.22",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1532.83",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "313.05",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "6313.05",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "two holidays and a small instalment: the interest set aside is paid off over several months",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "loan": {
+     "amount": "12000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "9",
+    "months": 10,
+    "instalment": {
+     "amount": "120.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-04-15",
+    "holidays": [
+     1,
+     2
+    ],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-04-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-05-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "180.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-06-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-07-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-08-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2026-09-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2026-10-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "30.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2026-11-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "due_date": "2026-12-15",
+      "interest": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "30.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "11970.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "due_date": "2027-01-15",
+      "interest": {
+       "amount": "89.78",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "12059.78",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "89.78",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "11970.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "899.78",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "12899.78",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "extra repayments in November and January: two calendar years, each within its 10% (tempting: 12 months from the start)",
+   "group": "business",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "loan": {
+     "amount": "8000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "3",
+    "months": 18,
+    "instalment": {
+     "amount": "460.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-10-05",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "amount": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-10-05",
+      "interest": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "440.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "7560.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-11-05",
+      "interest": {
+       "amount": "18.90",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "18.90",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "441.10",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "6318.90",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-12-05",
+      "interest": {
+       "amount": "15.80",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "15.80",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "444.20",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "5874.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2027-01-05",
+      "interest": {
+       "amount": "14.69",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "14.69",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "445.31",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4629.39",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2027-02-05",
+      "interest": {
+       "amount": "11.57",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "11.57",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "448.43",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4180.96",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2027-03-05",
+      "interest": {
+       "amount": "10.45",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "10.45",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "449.55",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "3731.41",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2027-04-05",
+      "interest": {
+       "amount": "9.33",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "9.33",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "450.67",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "3280.74",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2027-05-05",
+      "interest": {
+       "amount": "8.20",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "8.20",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "451.80",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2828.94",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "due_date": "2027-06-05",
+      "interest": {
+       "amount": "7.07",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "7.07",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "452.93",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2376.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "due_date": "2027-07-05",
+      "interest": {
+       "amount": "5.94",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "5.94",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "454.06",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1921.95",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 11,
+      "due_date": "2027-08-05",
+      "interest": {
+       "amount": "4.80",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "4.80",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "455.20",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1466.75",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 12,
+      "due_date": "2027-09-05",
+      "interest": {
+       "amount": "3.67",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.67",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "456.33",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1010.42",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 13,
+      "due_date": "2027-10-05",
+      "interest": {
+       "amount": "2.53",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "2.53",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "457.47",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "552.95",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 14,
+      "due_date": "2027-11-05",
+      "interest": {
+       "amount": "1.38",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "460.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "1.38",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "458.62",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "94.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 15,
+      "due_date": "2027-12-05",
+      "interest": {
+       "amount": "0.24",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "94.57",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.24",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "94.33",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "134.57",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "8134.57",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "extra repayments in instalments 3 and 14, both due in 2027: together above 10%, refused (tempting: two loan years, so in order)",
+   "group": "business",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "loan": {
+     "amount": "8000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "3",
+    "months": 24,
+    "instalment": {
+     "amount": "350.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-11-05",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 3,
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 14,
+      "amount": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "late extra repayment of exactly 10% of the original loan, far more than 10% of the rest: in order (tempting: refused)",
+   "group": "business",
+   "rules": [
+    "R8",
+    "R9"
+   ],
+   "input": {
+    "loan": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "6",
+    "months": 12,
+    "instalment": {
+     "amount": "258.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-20",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 10,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-01-20",
+      "interest": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "243.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2757.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-02-20",
+      "interest": {
+       "amount": "13.79",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "13.79",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "244.21",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2512.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-03-20",
+      "interest": {
+       "amount": "12.56",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "12.56",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "245.44",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2267.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-04-20",
+      "interest": {
+       "amount": "11.34",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "11.34",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "246.66",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2020.69",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-05-20",
+      "interest": {
+       "amount": "10.10",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "10.10",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "247.90",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1772.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2026-06-20",
+      "interest": {
+       "amount": "8.86",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "8.86",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "249.14",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1523.65",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2026-07-20",
+      "interest": {
+       "amount": "7.62",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "7.62",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "250.38",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1273.27",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2026-08-20",
+      "interest": {
+       "amount": "6.37",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "6.37",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "251.63",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1021.64",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "due_date": "2026-09-20",
+      "interest": {
+       "amount": "5.11",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "5.11",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "252.89",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "768.75",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "due_date": "2026-10-20",
+      "interest": {
+       "amount": "3.84",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "258.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.84",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "254.16",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "214.59",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 11,
+      "due_date": "2026-11-20",
+      "interest": {
+       "amount": "1.07",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "215.66",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "1.07",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "214.59",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "95.66",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "3095.66",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "one cent above 10% of the original loan: refused",
+   "group": "business",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "loan": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "6",
+    "months": 12,
+    "instalment": {
+     "amount": "258.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-20",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 3,
+      "amount": {
+       "amount": "300.01",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment that equals what is left: an early settlement, refused",
+   "group": "business",
+   "rules": [
+    "R9"
+   ],
+   "input": {
+    "loan": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "0",
+    "months": 10,
+    "instalment": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-20",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 9,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment one cent below what is left: one line of 0.01 follows",
+   "group": "business",
+   "rules": [
+    "R9",
+    "R7"
+   ],
+   "input": {
+    "loan": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "0",
+    "months": 10,
+    "instalment": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-20",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 9,
+      "amount": {
+       "amount": "99.99",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-01-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "900.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-02-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-03-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "700.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-04-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "600.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-05-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2026-06-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "400.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2026-07-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2026-08-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "due_date": "2026-09-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "99.99",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "due_date": "2026-10-20",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.01",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.01",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an extra repayment after the loan has ended by itself: refused (tempting: ignored)",
+   "group": "business",
+   "rules": [
+    "R9"
+   ],
+   "input": {
+    "loan": {
+     "amount": "600.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "6",
+    "months": 12,
+    "instalment": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-09-01",
+    "holidays": [],
+    "extra_repayments": [
+     {
+      "number": 8,
+      "amount": {
+       "amount": "20.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a holiday granted for a month after the loan has ended has no effect",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "loan": {
+     "amount": "600.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "6",
+    "months": 12,
+    "instalment": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-09-01",
+    "holidays": [
+     6
+    ],
+    "extra_repayments": [
+     {
+      "number": 1,
+      "amount": {
+       "amount": "60.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-09-01",
+      "interest": {
+       "amount": "3.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "247.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "60.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "293.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-10-01",
+      "interest": {
+       "amount": "1.47",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "1.47",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "248.53",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "44.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-11-01",
+      "interest": {
+       "amount": "0.22",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "44.69",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.22",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "44.47",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "4.69",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "604.69",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the agreed instalment is exactly the rest: the loan ends there, with no line of 0.00 after it",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "loan": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "0",
+    "months": 6,
+    "instalment": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-06-30",
+    "holidays": [],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-06-30",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "750.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-07-30",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-08-30",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-09-30",
+      "interest": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "half cents of interest are rounded up: 0.625 -> 0.63, 0.125 -> 0.13 (tempting: banker's, 0.62 and 0.12)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "loan": {
+     "amount": "250.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "3",
+    "months": 3,
+    "instalment": {
+     "amount": "200.63",
+     "currency": "EUR"
+    },
+    "first_due": "2026-06-15",
+    "holidays": [],
+    "extra_repayments": []
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-06-15",
+      "interest": {
+       "amount": "0.63",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "200.63",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.63",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "50.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-07-15",
+      "interest": {
+       "amount": "0.13",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "50.13",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.13",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "0.76",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "250.76",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the first month is a holiday",
+   "group": "business",
+   "rules": [
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "loan": {
+     "amount": "4800.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "4.8",
+    "months": 8,
+    "instalment": {
+     "amount": "620.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-08-31",
+    "holidays": [
+     1
+    ],
+    "extra_repayments": [
+     {
+      "number": 3,
+      "amount": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-08-31",
+      "interest": {
+       "amount": "19.20",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "19.20",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4800.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-09-30",
+      "interest": {
+       "amount": "19.20",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "38.40",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "581.60",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4218.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-10-31",
+      "interest": {
+       "amount": "16.87",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "16.87",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "603.13",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "3415.27",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-11-30",
+      "interest": {
+       "amount": "13.66",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "13.66",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "606.34",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2808.93",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-12-31",
+      "interest": {
+       "amount": "11.24",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "11.24",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "608.76",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2200.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2027-01-31",
+      "interest": {
+       "amount": "8.80",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "8.80",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "611.20",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "1588.97",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2027-02-28",
+      "interest": {
+       "amount": "6.36",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "620.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "6.36",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "613.64",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "975.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2027-03-31",
+      "interest": {
+       "amount": "3.90",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "979.23",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.90",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "975.33",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "99.23",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "4899.23",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a loan of 30 months with three holidays and extra repayments in three years",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "loan": {
+     "amount": "24500.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "4.35",
+    "months": 30,
+    "instalment": {
+     "amount": "870.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-01-31",
+    "holidays": [
+     7,
+     8,
+     19
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "amount": {
+       "amount": "750.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "amount": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 12,
+      "amount": {
+       "amount": "199.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 13,
+      "amount": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 19,
+      "amount": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 25,
+      "amount": {
+       "amount": "2450.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-01-31",
+      "interest": {
+       "amount": "88.81",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "88.81",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "781.19",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "23718.81",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-02-28",
+      "interest": {
+       "amount": "85.98",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "85.98",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "784.02",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "22434.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-03-31",
+      "interest": {
+       "amount": "81.33",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "81.33",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "788.67",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "21646.12",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-04-30",
+      "interest": {
+       "amount": "78.47",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "78.47",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "791.53",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "20854.59",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-05-31",
+      "interest": {
+       "amount": "75.60",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "75.60",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "794.40",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "20060.19",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2026-06-30",
+      "interest": {
+       "amount": "72.72",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "72.72",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "797.28",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "750.50",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "18512.41",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2026-07-31",
+      "interest": {
+       "amount": "67.11",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "67.11",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "17512.41",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2026-08-31",
+      "interest": {
+       "amount": "63.48",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "130.59",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "17512.41",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "due_date": "2026-09-30",
+      "interest": {
+       "amount": "63.48",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "194.07",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "675.93",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "16836.48",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "due_date": "2026-10-31",
+      "interest": {
+       "amount": "61.03",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "61.03",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "808.97",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "16027.51",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 11,
+      "due_date": "2026-11-30",
+      "interest": {
+       "amount": "58.10",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "58.10",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "811.90",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "15215.61",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 12,
+      "due_date": "2026-12-31",
+      "interest": {
+       "amount": "55.16",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "55.16",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "814.84",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "199.50",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "14201.27",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 13,
+      "due_date": "2027-01-31",
+      "interest": {
+       "amount": "51.48",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "51.48",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "818.52",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "12182.75",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 14,
+      "due_date": "2027-02-28",
+      "interest": {
+       "amount": "44.16",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "44.16",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "825.84",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "11356.91",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 15,
+      "due_date": "2027-03-31",
+      "interest": {
+       "amount": "41.17",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "41.17",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "828.83",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "10528.08",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 16,
+      "due_date": "2027-04-30",
+      "interest": {
+       "amount": "38.16",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "38.16",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "831.84",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "9696.24",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 17,
+      "due_date": "2027-05-31",
+      "interest": {
+       "amount": "35.15",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "35.15",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "834.85",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "8861.39",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 18,
+      "due_date": "2027-06-30",
+      "interest": {
+       "amount": "32.12",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "32.12",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "837.88",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "8023.51",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 19,
+      "due_date": "2027-07-31",
+      "interest": {
+       "amount": "29.09",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "29.09",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "7723.51",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 20,
+      "due_date": "2027-08-31",
+      "interest": {
+       "amount": "28.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "57.09",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "812.91",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "6910.60",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 21,
+      "due_date": "2027-09-30",
+      "interest": {
+       "amount": "25.05",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "25.05",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "844.95",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "6065.65",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 22,
+      "due_date": "2027-10-31",
+      "interest": {
+       "amount": "21.99",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "21.99",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "848.01",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "5217.64",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 23,
+      "due_date": "2027-11-30",
+      "interest": {
+       "amount": "18.91",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "18.91",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "851.09",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "4366.55",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 24,
+      "due_date": "2027-12-31",
+      "interest": {
+       "amount": "15.83",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "15.83",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "854.17",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "3512.38",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 25,
+      "due_date": "2028-01-31",
+      "interest": {
+       "amount": "12.73",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "870.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "12.73",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "857.27",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "2450.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "205.11",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 26,
+      "due_date": "2028-02-29",
+      "interest": {
+       "amount": "0.74",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "205.85",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.74",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "205.11",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "1245.85",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "25745.85",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a loan of 24 months with 16 extra repayments that end it early",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "loan": {
+     "amount": "36000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "6.9",
+    "months": 24,
+    "instalment": {
+     "amount": "1610.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-05-29",
+    "holidays": [
+     10
+    ],
+    "extra_repayments": [
+     {
+      "number": 1,
+      "amount": {
+       "amount": "162.07",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "amount": {
+       "amount": "174.14",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "amount": {
+       "amount": "186.21",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "amount": {
+       "amount": "198.28",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "amount": {
+       "amount": "210.35",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "amount": {
+       "amount": "222.42",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "amount": {
+       "amount": "234.49",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "amount": {
+       "amount": "246.56",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "amount": {
+       "amount": "258.63",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "amount": {
+       "amount": "270.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 11,
+      "amount": {
+       "amount": "282.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 12,
+      "amount": {
+       "amount": "294.84",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 13,
+      "amount": {
+       "amount": "306.91",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 14,
+      "amount": {
+       "amount": "318.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 15,
+      "amount": {
+       "amount": "330.05",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 16,
+      "amount": {
+       "amount": "342.12",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "lines": [
+     {
+      "number": 1,
+      "due_date": "2026-05-29",
+      "interest": {
+       "amount": "207.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "207.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1403.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "162.07",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "34434.93",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "due_date": "2026-06-29",
+      "interest": {
+       "amount": "198.00",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "198.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1412.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "174.14",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "32848.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 3,
+      "due_date": "2026-07-29",
+      "interest": {
+       "amount": "188.88",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "188.88",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1421.12",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "186.21",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "31241.46",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 4,
+      "due_date": "2026-08-29",
+      "interest": {
+       "amount": "179.64",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "179.64",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1430.36",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "198.28",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "29612.82",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 5,
+      "due_date": "2026-09-29",
+      "interest": {
+       "amount": "170.27",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "170.27",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1439.73",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "210.35",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "27962.74",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 6,
+      "due_date": "2026-10-29",
+      "interest": {
+       "amount": "160.79",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "160.79",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1449.21",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "222.42",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "26291.11",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 7,
+      "due_date": "2026-11-29",
+      "interest": {
+       "amount": "151.17",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "151.17",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1458.83",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "234.49",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "24597.79",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 8,
+      "due_date": "2026-12-29",
+      "interest": {
+       "amount": "141.44",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "141.44",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1468.56",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "246.56",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "22882.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 9,
+      "due_date": "2027-01-29",
+      "interest": {
+       "amount": "131.58",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "131.58",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1478.42",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "258.63",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "21145.62",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 10,
+      "due_date": "2027-02-28",
+      "interest": {
+       "amount": "121.59",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "270.70",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "121.59",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "20874.92",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 11,
+      "due_date": "2027-03-29",
+      "interest": {
+       "amount": "120.03",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "241.62",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1368.38",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "282.77",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "19223.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 12,
+      "due_date": "2027-04-29",
+      "interest": {
+       "amount": "110.54",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "110.54",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1499.46",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "294.84",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "17429.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 13,
+      "due_date": "2027-05-29",
+      "interest": {
+       "amount": "100.22",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "100.22",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1509.78",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "306.91",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "15612.78",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 14,
+      "due_date": "2027-06-29",
+      "interest": {
+       "amount": "89.77",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "89.77",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1520.23",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "318.98",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "13773.57",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 15,
+      "due_date": "2027-07-29",
+      "interest": {
+       "amount": "79.20",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "79.20",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1530.80",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "330.05",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "11912.72",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 16,
+      "due_date": "2027-08-29",
+      "interest": {
+       "amount": "68.50",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "68.50",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1541.50",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "342.12",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "10029.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 17,
+      "due_date": "2027-09-29",
+      "interest": {
+       "amount": "57.67",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "57.67",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1552.33",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "8476.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 18,
+      "due_date": "2027-10-29",
+      "interest": {
+       "amount": "48.74",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "48.74",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1561.26",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "6915.51",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 19,
+      "due_date": "2027-11-29",
+      "interest": {
+       "amount": "39.76",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "39.76",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1570.24",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "5345.27",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 20,
+      "due_date": "2027-12-29",
+      "interest": {
+       "amount": "30.74",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "30.74",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1579.26",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "3766.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 21,
+      "due_date": "2028-01-29",
+      "interest": {
+       "amount": "21.65",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "21.65",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1588.35",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "2177.66",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 22,
+      "due_date": "2028-02-29",
+      "interest": {
+       "amount": "12.52",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "1610.00",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "12.52",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "1597.48",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "580.18",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 23,
+      "due_date": "2028-03-29",
+      "interest": {
+       "amount": "3.34",
+       "currency": "EUR"
+      },
+      "payment": {
+       "amount": "583.52",
+       "currency": "EUR"
+      },
+      "interest_paid": {
+       "amount": "3.34",
+       "currency": "EUR"
+      },
+      "principal": {
+       "amount": "580.18",
+       "currency": "EUR"
+      },
+      "extra": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "interest_set_aside": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "balance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_interest": {
+     "amount": "2433.04",
+     "currency": "EUR"
+    },
+    "total_paid": {
+     "amount": "38433.04",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the loan is written as the number 9000.00",
+   "group": "bad",
+   "kind": "amount as number",
+   "text": "{\n \"loan\": {\n  \"amount\": 9000.00,\n  \"currency\": \"EUR\"\n },\n \"annual_rate\": \"5\",\n \"months\": 12,\n \"instalment\": {\n  \"amount\": \"780.00\",\n  \"currency\": \"EUR\"\n },\n \"first_due\": \"2026-03-15\",\n \"holidays\": [\n  4\n ],\n \"extra_repayments\": [\n  {\n   \"number\": 2,\n   \"amount\": {\n    \"amount\": \"250.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment of 250.005",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.005",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment with a field `note`",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "note": "bonus"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the instalment is written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"loan\": {\n  \"amount\": \"9000.00\",\n  \"currency\": \"EUR\"\n },\n \"annual_rate\": \"5\",\n \"months\": 12,\n \"instalment\": {\n  \"amount\": \"780.00\",\n  \"currency\": \"EUR\"\n },\n \"instalment\": {\"amount\": \"700.00\", \"currency\": \"EUR\"},\n \"first_due\": \"2026-03-15\",\n \"holidays\": [\n  4\n ],\n \"extra_repayments\": [\n  {\n   \"number\": 2,\n   \"amount\": {\n    \"amount\": \"250.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "the instalment is in CHF",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "CHF"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "no list of holidays",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment without its number",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an extra repayment of 0.00",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the last instalment as a holiday",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     12
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the same holiday twice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4,
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "two extra repayments with instalment 2",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "number": 2,
+      "amount": {
+       "amount": "50.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a rate of 25.1%",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "25.1",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the number of instalments is the text \"12\"",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": "12",
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-03-15",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the first due date is 2026-02-30",
+   "group": "bad",
+   "kind": "wrong kind",
+   "input": {
+    "loan": {
+     "amount": "9000.00",
+     "currency": "EUR"
+    },
+    "annual_rate": "5",
+    "months": 12,
+    "instalment": {
+     "amount": "780.00",
+     "currency": "EUR"
+    },
+    "first_due": "2026-02-30",
+    "holidays": [
+     4
+    ],
+    "extra_repayments": [
+     {
+      "number": 2,
+      "amount": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ]
+}
