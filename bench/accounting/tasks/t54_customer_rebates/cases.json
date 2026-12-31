@@ -1,0 +1,4168 @@
+{
+ "public": [
+  {
+   "why": "two invoices and a return, part of the rebate already paid",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-10",
+      "turnover": {
+       "amount": "60000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "400.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the guaranteed minimum is more than the tiers give",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-20",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4010",
+      "customer_id": "K-20",
+      "kind": "invoice",
+      "dated": "2025-03-05",
+      "amount": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-20",
+      "turnover": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "150.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "more returned than was invoiced: refused",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-30",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4020",
+      "customer_id": "K-30",
+      "kind": "invoice",
+      "dated": "2025-05-05",
+      "amount": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9010",
+      "customer_id": "K-30",
+      "kind": "return",
+      "dated": "2025-05-12",
+      "amount": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4020"
+     },
+     {
+      "number": "9011",
+      "customer_id": "K-30",
+      "kind": "return",
+      "dated": "2025-05-19",
+      "amount": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4020"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a return next January for an invoice of the year counts, a return in the year for an older invoice does not (tempting: by the date of the return)",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2024-11-30",
+      "amount": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-1",
+      "kind": "return",
+      "dated": "2025-02-01",
+      "amount": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "1"
+     },
+     {
+      "number": "3",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-12-10",
+      "amount": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4",
+      "customer_id": "K-1",
+      "kind": "return",
+      "dated": "2026-01-15",
+      "amount": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "3"
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "two parts of 0.45 of a cent each: the rebate is rounded once, 40.01 (tempting: each tier rounded, 40.00)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "pct": "1.5"
+     },
+     {
+      "start": {
+       "amount": "1000.30",
+       "currency": "EUR"
+      },
+      "pct": "2.5"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-01-10",
+      "amount": {
+       "amount": "2000.48",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "2000.48",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "40.01",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "40.01",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "40.01",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "40.01",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "exactly half a cent is rounded up: 0.505 -> 0.51 (tempting: banker's rounding)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-01-10",
+      "amount": {
+       "amount": "10050.50",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "10050.50",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.51",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "0.51",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.51",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "0.51",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "joined on 20 May: earlier invoices do not count, and the minimum is for 8 months (tempting: count them; 7 months; the full minimum)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2025-05-20",
+      "guaranteed_minimum": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-05-19",
+      "amount": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-05-20",
+      "amount": {
+       "amount": "11000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "11000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "666.67",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "666.67",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "666.67",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "everything was returned: no rebate in spite of the minimum, the payment on account is carried forward (tempting: the minimum)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-04-01",
+      "amount": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-1",
+      "kind": "return",
+      "dated": "2025-04-20",
+      "amount": {
+       "amount": "8000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "1"
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "100.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the minimum is compared before the payment on account is taken off: 10.00 to pay (tempting: 150.00)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "140.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-04-01",
+      "amount": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "more paid on account than the rebate: the excess is carried forward",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "450.25",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-04-01",
+      "amount": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-2",
+      "kind": "invoice",
+      "dated": "2025-04-01",
+      "amount": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "50.25",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "turnover": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "50.25",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "turnover exactly at the start of a tier, a euro above it, and a euro below the first (boundary)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-3",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-01-01",
+      "amount": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-2",
+      "kind": "invoice",
+      "dated": "2025-12-31",
+      "amount": {
+       "amount": "50001.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "3",
+      "customer_id": "K-3",
+      "kind": "invoice",
+      "dated": "2025-06-30",
+      "amount": {
+       "amount": "9999.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "turnover": {
+       "amount": "50001.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "400.03",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "400.03",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "400.03",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-3",
+      "turnover": {
+       "amount": "9999.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "800.03",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "joined in June of an earlier year: the full minimum (tempting: 7 twelfths)",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2024-06-14",
+      "guaranteed_minimum": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-01-02",
+      "amount": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "1200.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "joined in October, in December, and in January: 3, 1, and 12 twelfths, rounded to the cent",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2025-10-31",
+      "guaranteed_minimum": {
+       "amount": "100.02",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "joined_on": "2025-12-31",
+      "guaranteed_minimum": {
+       "amount": "100.02",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-3",
+      "joined_on": "2025-01-31",
+      "guaranteed_minimum": {
+       "amount": "100.02",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-10-31",
+      "amount": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-2",
+      "kind": "invoice",
+      "dated": "2025-12-31",
+      "amount": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "3",
+      "customer_id": "K-3",
+      "kind": "invoice",
+      "dated": "2025-02-01",
+      "amount": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "25.01",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "25.01",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "turnover": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "8.34",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "8.34",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-3",
+      "turnover": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "100.02",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "100.02",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "133.37",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "customers without any document, not in order of their numbers",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-9",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "75.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-5",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-5",
+      "kind": "invoice",
+      "dated": "2025-08-08",
+      "amount": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-9",
+      "turnover": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "75.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "turnover": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-5",
+      "turnover": {
+       "amount": "10.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "20.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "75.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a tier of 0 percent in the middle, and one that starts at zero",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "pct": "2"
+     },
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "0"
+     },
+     {
+      "start": {
+       "amount": "40000.00",
+       "currency": "EUR"
+      },
+      "pct": "5"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-08-08",
+      "amount": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-09-09",
+      "amount": {
+       "amount": "12345.67",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "42345.67",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "317.28",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "317.28",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "317.28",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "317.28",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a return for an invoice from before the customer joined changes nothing",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2025-03-01",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-02-15",
+      "amount": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-03-01",
+      "amount": {
+       "amount": "18000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "3",
+      "customer_id": "K-1",
+      "kind": "return",
+      "dated": "2025-03-10",
+      "amount": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "1"
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "18000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "80.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the return is listed before its invoice",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "2",
+      "customer_id": "K-1",
+      "kind": "return",
+      "dated": "2025-05-20",
+      "amount": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "1"
+     },
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-05-01",
+      "amount": {
+       "amount": "21500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-1",
+      "turnover": {
+       "amount": "20000.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "7 customers, 32 documents, 4 tiers",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "pct": "0.75"
+     },
+     {
+      "start": {
+       "amount": "12500.00",
+       "currency": "EUR"
+      },
+      "pct": "1.5"
+     },
+     {
+      "start": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "pct": "2.25"
+     },
+     {
+      "start": {
+       "amount": "45000.00",
+       "currency": "EUR"
+      },
+      "pct": "4"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-70",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-12",
+      "joined_on": "2025-03-31",
+      "guaranteed_minimum": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-55",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-03",
+      "joined_on": "2025-07-01",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-41",
+      "joined_on": "2024-12-31",
+      "guaranteed_minimum": {
+       "amount": "750.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-29",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-88",
+      "joined_on": "2025-12-31",
+      "guaranteed_minimum": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "90.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "9100",
+      "customer_id": "K-70",
+      "kind": "return",
+      "dated": "2026-01-20",
+      "amount": {
+       "amount": "180.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "5000"
+     },
+     {
+      "number": "5000",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2025-09-01",
+      "amount": {
+       "amount": "1900.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5001",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-12-06",
+      "amount": {
+       "amount": "9819.41",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9101",
+      "customer_id": "K-55",
+      "kind": "return",
+      "dated": "2025-07-15",
+      "amount": {
+       "amount": "277.13",
+       "currency": "EUR"
+      },
+      "invoice_number": "5002"
+     },
+     {
+      "number": "5002",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2025-01-11",
+      "amount": {
+       "amount": "17738.82",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5003",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-04-16",
+      "amount": {
+       "amount": "2657.23",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9102",
+      "customer_id": "K-41",
+      "kind": "return",
+      "dated": "2026-01-22",
+      "amount": {
+       "amount": "374.26",
+       "currency": "EUR"
+      },
+      "invoice_number": "5004"
+     },
+     {
+      "number": "5004",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-07-21",
+      "amount": {
+       "amount": "10576.64",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5005",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2025-10-26",
+      "amount": {
+       "amount": "18495.05",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9103",
+      "customer_id": "K-70",
+      "kind": "return",
+      "dated": "2025-09-15",
+      "amount": {
+       "amount": "471.39",
+       "currency": "EUR"
+      },
+      "invoice_number": "5006"
+     },
+     {
+      "number": "5006",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2024-11-03",
+      "amount": {
+       "amount": "3414.46",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5007",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-02-08",
+      "amount": {
+       "amount": "11333.87",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9104",
+      "customer_id": "K-55",
+      "kind": "return",
+      "dated": "2025-10-15",
+      "amount": {
+       "amount": "568.52",
+       "currency": "EUR"
+      },
+      "invoice_number": "5008"
+     },
+     {
+      "number": "5008",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2025-05-13",
+      "amount": {
+       "amount": "19252.28",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5009",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-08-18",
+      "amount": {
+       "amount": "4171.69",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9105",
+      "customer_id": "K-41",
+      "kind": "return",
+      "dated": "2026-02-25",
+      "amount": {
+       "amount": "665.65",
+       "currency": "EUR"
+      },
+      "invoice_number": "5010"
+     },
+     {
+      "number": "5010",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-11-23",
+      "amount": {
+       "amount": "12090.10",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5011",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2024-12-28",
+      "amount": {
+       "amount": "20009.51",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9106",
+      "customer_id": "K-70",
+      "kind": "return",
+      "dated": "2025-12-15",
+      "amount": {
+       "amount": "762.78",
+       "currency": "EUR"
+      },
+      "invoice_number": "5012"
+     },
+     {
+      "number": "5012",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2025-03-05",
+      "amount": {
+       "amount": "4928.92",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5013",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-06-10",
+      "amount": {
+       "amount": "12847.33",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9107",
+      "customer_id": "K-55",
+      "kind": "return",
+      "dated": "2026-02-27",
+      "amount": {
+       "amount": "859.91",
+       "currency": "EUR"
+      },
+      "invoice_number": "5014"
+     },
+     {
+      "number": "5014",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2025-09-15",
+      "amount": {
+       "amount": "20766.74",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5015",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-12-20",
+      "amount": {
+       "amount": "5685.15",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5016",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-01-25",
+      "amount": {
+       "amount": "13604.56",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5017",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2025-04-02",
+      "amount": {
+       "amount": "21523.97",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5018",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2025-07-07",
+      "amount": {
+       "amount": "6442.38",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5019",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-10-12",
+      "amount": {
+       "amount": "14361.79",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5020",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2024-11-17",
+      "amount": {
+       "amount": "22280.20",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5021",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-02-22",
+      "amount": {
+       "amount": "7199.61",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5022",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-05-27",
+      "amount": {
+       "amount": "15118.02",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5023",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2025-08-04",
+      "amount": {
+       "amount": "23037.43",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-70",
+      "turnover": {
+       "amount": "12328.52",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "54.96",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "54.96",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "195.04",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-12",
+      "turnover": {
+       "amount": "37028.53",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "476.89",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "476.89",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "476.89",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-55",
+      "turnover": {
+       "amount": "56052.28",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "1098.34",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "1098.34",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "598.34",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-03",
+      "turnover": {
+       "amount": "9856.84",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "36.43",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "36.43",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "36.43",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-41",
+      "turnover": {
+       "amount": "50349.41",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "870.23",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "870.23",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "770.23",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-29",
+      "turnover": {
+       "amount": "63056.45",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "1378.51",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "1378.51",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "1378.51",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-88",
+      "turnover": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "90.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "3260.40",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "285.04",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the same documents without the minimum and the payments",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R5"
+   ],
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "pct": "0.75"
+     },
+     {
+      "start": {
+       "amount": "12500.00",
+       "currency": "EUR"
+      },
+      "pct": "1.5"
+     },
+     {
+      "start": {
+       "amount": "30000.00",
+       "currency": "EUR"
+      },
+      "pct": "2.25"
+     },
+     {
+      "start": {
+       "amount": "45000.00",
+       "currency": "EUR"
+      },
+      "pct": "4"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-70",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-12",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-55",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-03",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-41",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-29",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-88",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "9100",
+      "customer_id": "K-70",
+      "kind": "return",
+      "dated": "2026-01-20",
+      "amount": {
+       "amount": "180.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "5000"
+     },
+     {
+      "number": "5000",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2025-09-01",
+      "amount": {
+       "amount": "1900.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5001",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-12-06",
+      "amount": {
+       "amount": "9819.41",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9101",
+      "customer_id": "K-55",
+      "kind": "return",
+      "dated": "2025-07-15",
+      "amount": {
+       "amount": "277.13",
+       "currency": "EUR"
+      },
+      "invoice_number": "5002"
+     },
+     {
+      "number": "5002",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2025-01-11",
+      "amount": {
+       "amount": "17738.82",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5003",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-04-16",
+      "amount": {
+       "amount": "2657.23",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9102",
+      "customer_id": "K-41",
+      "kind": "return",
+      "dated": "2026-01-22",
+      "amount": {
+       "amount": "374.26",
+       "currency": "EUR"
+      },
+      "invoice_number": "5004"
+     },
+     {
+      "number": "5004",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-07-21",
+      "amount": {
+       "amount": "10576.64",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5005",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2025-10-26",
+      "amount": {
+       "amount": "18495.05",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9103",
+      "customer_id": "K-70",
+      "kind": "return",
+      "dated": "2025-09-15",
+      "amount": {
+       "amount": "471.39",
+       "currency": "EUR"
+      },
+      "invoice_number": "5006"
+     },
+     {
+      "number": "5006",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2024-11-03",
+      "amount": {
+       "amount": "3414.46",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5007",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-02-08",
+      "amount": {
+       "amount": "11333.87",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9104",
+      "customer_id": "K-55",
+      "kind": "return",
+      "dated": "2025-10-15",
+      "amount": {
+       "amount": "568.52",
+       "currency": "EUR"
+      },
+      "invoice_number": "5008"
+     },
+     {
+      "number": "5008",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2025-05-13",
+      "amount": {
+       "amount": "19252.28",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5009",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-08-18",
+      "amount": {
+       "amount": "4171.69",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9105",
+      "customer_id": "K-41",
+      "kind": "return",
+      "dated": "2026-02-25",
+      "amount": {
+       "amount": "665.65",
+       "currency": "EUR"
+      },
+      "invoice_number": "5010"
+     },
+     {
+      "number": "5010",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-11-23",
+      "amount": {
+       "amount": "12090.10",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5011",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2024-12-28",
+      "amount": {
+       "amount": "20009.51",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9106",
+      "customer_id": "K-70",
+      "kind": "return",
+      "dated": "2025-12-15",
+      "amount": {
+       "amount": "762.78",
+       "currency": "EUR"
+      },
+      "invoice_number": "5012"
+     },
+     {
+      "number": "5012",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2025-03-05",
+      "amount": {
+       "amount": "4928.92",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5013",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-06-10",
+      "amount": {
+       "amount": "12847.33",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9107",
+      "customer_id": "K-55",
+      "kind": "return",
+      "dated": "2026-02-27",
+      "amount": {
+       "amount": "859.91",
+       "currency": "EUR"
+      },
+      "invoice_number": "5014"
+     },
+     {
+      "number": "5014",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2025-09-15",
+      "amount": {
+       "amount": "20766.74",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5015",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-12-20",
+      "amount": {
+       "amount": "5685.15",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5016",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-01-25",
+      "amount": {
+       "amount": "13604.56",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5017",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2025-04-02",
+      "amount": {
+       "amount": "21523.97",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5018",
+      "customer_id": "K-70",
+      "kind": "invoice",
+      "dated": "2025-07-07",
+      "amount": {
+       "amount": "6442.38",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5019",
+      "customer_id": "K-12",
+      "kind": "invoice",
+      "dated": "2025-10-12",
+      "amount": {
+       "amount": "14361.79",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5020",
+      "customer_id": "K-55",
+      "kind": "invoice",
+      "dated": "2024-11-17",
+      "amount": {
+       "amount": "22280.20",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5021",
+      "customer_id": "K-03",
+      "kind": "invoice",
+      "dated": "2025-02-22",
+      "amount": {
+       "amount": "7199.61",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5022",
+      "customer_id": "K-41",
+      "kind": "invoice",
+      "dated": "2025-05-27",
+      "amount": {
+       "amount": "15118.02",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "5023",
+      "customer_id": "K-29",
+      "kind": "invoice",
+      "dated": "2025-08-04",
+      "amount": {
+       "amount": "23037.43",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "customer_id": "K-70",
+      "turnover": {
+       "amount": "12328.52",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "54.96",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "54.96",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "54.96",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-12",
+      "turnover": {
+       "amount": "48362.40",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "790.75",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "790.75",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "790.75",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-55",
+      "turnover": {
+       "amount": "56052.28",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "1098.34",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "1098.34",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "1098.34",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-03",
+      "turnover": {
+       "amount": "19713.68",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "164.46",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "164.46",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "164.46",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-41",
+      "turnover": {
+       "amount": "50349.41",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "870.23",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "870.23",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "870.23",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-29",
+      "turnover": {
+       "amount": "63056.45",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "1378.51",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "1378.51",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "1378.51",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-88",
+      "turnover": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "tier_rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "rebate": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "carried_forward": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total_to_pay": {
+     "amount": "4357.25",
+     "currency": "EUR"
+    },
+    "total_carried_forward": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "an invoice amount written as a number",
+   "group": "bad",
+   "kind": "amount as number",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": 48000,
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a guaranteed minimum finer than a cent",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "99.999",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a name of a customer, which the document does not have",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "name": "Meyer KG"
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the percentage of a tier written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"for_year\": 2025,\n \"tiers\": [\n  {\n   \"start\": {\n    \"amount\": \"10000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"pct\": \"1\"\n  },\n  {\n   \"start\": {\n    \"amount\": \"50000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"pct\": \"3\",\n   \"pct\": \"2\"\n  }\n ],\n \"customers\": [\n  {\n   \"customer_id\": \"K-10\",\n   \"joined_on\": \"2019-06-14\",\n   \"guaranteed_minimum\": {\n    \"amount\": \"0.00\",\n    \"currency\": \"EUR\"\n   },\n   \"paid_on_account\": {\n    \"amount\": \"300.00\",\n    \"currency\": \"EUR\"\n   }\n  }\n ],\n \"documents\": [\n  {\n   \"number\": \"4001\",\n   \"customer_id\": \"K-10\",\n   \"kind\": \"invoice\",\n   \"dated\": \"2025-02-11\",\n   \"amount\": {\n    \"amount\": \"48000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"invoice_number\": null\n  },\n  {\n   \"number\": \"4002\",\n   \"customer_id\": \"K-10\",\n   \"kind\": \"invoice\",\n   \"dated\": \"2025-06-03\",\n   \"amount\": {\n    \"amount\": \"14500.00\",\n    \"currency\": \"EUR\"\n   },\n   \"invoice_number\": null\n  },\n  {\n   \"number\": \"9001\",\n   \"customer_id\": \"K-10\",\n   \"kind\": \"return\",\n   \"dated\": \"2025-06-20\",\n   \"amount\": {\n    \"amount\": \"2500.00\",\n    \"currency\": \"EUR\"\n   },\n   \"invoice_number\": \"4002\"\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "an invoice in pounds",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "GBP"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a customer without the day of joining",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "more returned than was invoiced, on an invoice of the year before (tempting: check only what counts)",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2024-10-01",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-1",
+      "kind": "return",
+      "dated": "2024-12-01",
+      "amount": {
+       "amount": "350.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "1"
+     },
+     {
+      "number": "3",
+      "customer_id": "K-1",
+      "kind": "return",
+      "dated": "2025-01-10",
+      "amount": {
+       "amount": "350.01",
+       "currency": "EUR"
+      },
+      "invoice_number": "1"
+     },
+     {
+      "number": "4",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-02-02",
+      "amount": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a return for another customer's invoice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "customer_id": "K-2",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "1",
+      "customer_id": "K-1",
+      "kind": "invoice",
+      "dated": "2025-03-01",
+      "amount": {
+       "amount": "700.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "2",
+      "customer_id": "K-2",
+      "kind": "return",
+      "dated": "2025-03-05",
+      "amount": {
+       "amount": "70.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "1"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a return dated before its invoice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-02",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a return that names no invoice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "tiers out of order",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     },
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-1",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": []
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a customer who joined after the year",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2026-01-01",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a document of a customer who is not in the request",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-11",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-03",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an invoice of 31 June",
+   "group": "bad",
+   "kind": "impossible date",
+   "input": {
+    "for_year": 2025,
+    "tiers": [
+     {
+      "start": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "pct": "1"
+     },
+     {
+      "start": {
+       "amount": "50000.00",
+       "currency": "EUR"
+      },
+      "pct": "3"
+     }
+    ],
+    "customers": [
+     {
+      "customer_id": "K-10",
+      "joined_on": "2019-06-14",
+      "guaranteed_minimum": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "paid_on_account": {
+       "amount": "300.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "documents": [
+     {
+      "number": "4001",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-02-11",
+      "amount": {
+       "amount": "48000.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "4002",
+      "customer_id": "K-10",
+      "kind": "invoice",
+      "dated": "2025-06-31",
+      "amount": {
+       "amount": "14500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": null
+     },
+     {
+      "number": "9001",
+      "customer_id": "K-10",
+      "kind": "return",
+      "dated": "2025-06-20",
+      "amount": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "invoice_number": "4002"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ]
+}

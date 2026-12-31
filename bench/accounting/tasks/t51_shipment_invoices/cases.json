@@ -1,0 +1,4456 @@
+{
+ "public": [
+  {
+   "why": "two shipments, freight on the first, the prepayment runs out in the second",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "goods": {
+       "amount": "480.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "480.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "45.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "goods": {
+       "amount": "720.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "700.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "745.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the second shipment would pass the credit limit and is held",
+   "input": {
+    "order": {
+     "order_number": "AB-7002",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Desk",
+       "quantity": 5,
+       "unit_price": {
+        "amount": "300.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "10"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "400.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-7",
+      "shipped_on": "2026-04-07",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-8",
+      "shipped_on": "2026-04-14",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 3
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-7",
+      "shipped_on": "2026-04-07",
+      "goods": {
+       "amount": "540.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "540.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "S-8"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "940.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "more shipped than ordered: refused",
+   "input": {
+    "order": {
+     "order_number": "AB-7003",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Lamp",
+       "quantity": 4,
+       "unit_price": {
+        "amount": "35.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "100000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-9",
+      "shipped_on": "2026-04-20",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 5
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "a line in three deliveries: rounding differences are made good at each invoice (tempting: each delivery rounded by itself, 59.43 in all)",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Seal kit",
+       "quantity": 7,
+       "unit_price": {
+        "amount": "9.99",
+        "currency": "EUR"
+       },
+       "discount_pct": "15"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "100000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-09",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "goods": {
+       "amount": "25.47",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "25.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-09",
+      "goods": {
+       "amount": "16.99",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "16.99",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-16",
+      "goods": {
+       "amount": "16.98",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "16.98",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "59.44",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the quantities of a held shipment do not count as invoiced (tempting: go on from everything shipped)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R6"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Seal kit",
+       "quantity": 7,
+       "unit_price": {
+        "amount": "9.99",
+        "currency": "EUR"
+       },
+       "discount_pct": "15"
+      },
+      {
+       "line": 2,
+       "article": "Compressor",
+       "quantity": 1,
+       "unit_price": {
+        "amount": "5000.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 3
+       },
+       {
+        "line": 2,
+        "quantity": 1
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-09",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-09",
+      "goods": {
+       "amount": "16.98",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "16.98",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-16",
+      "goods": {
+       "amount": "16.99",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "16.99",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "S-1"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "33.97",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the first shipment is held: the freight goes on the first invoice issued (tempting: it stays with the first shipment)",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R6"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "30.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Rack",
+       "quantity": 13,
+       "unit_price": {
+        "amount": "100.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "500.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 10
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-04",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-06",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 1
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-04",
+      "goods": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "30.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "230.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-06",
+      "goods": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "S-1"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "330.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a held shipment uses no prepayment (tempting: the prepayment is used up)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R6"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "300.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Rack",
+       "quantity": 13,
+       "unit_price": {
+        "amount": "100.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "500.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-04",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-04",
+      "goods": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "S-1"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "100.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "exactly at the limit is issued, a cent more is held (tempting: held at the limit)",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Rack",
+       "quantity": 1,
+       "unit_price": {
+        "amount": "250.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      },
+      {
+       "line": 2,
+       "article": "Clip",
+       "quantity": 1,
+       "unit_price": {
+        "amount": "0.01",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "750.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 1
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-03",
+      "lines": [
+       {
+        "line": 2,
+        "quantity": 1
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "goods": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "250.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "S-2"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "over the limit already: invoices the prepayment covers are issued all the same (tempting: held)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "250.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Rack",
+       "quantity": 11,
+       "unit_price": {
+        "amount": "40.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "1500.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-03",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-04",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 1
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "goods": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-04",
+      "goods": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "40.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "S-2"
+    ],
+    "prepayment_left": {
+     "amount": "10.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "1500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "over the limit already, and the freight is left to pay because the prepayment is for goods: all held (tempting: freight prepaid)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "12.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "450.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Rack",
+       "quantity": 11,
+       "unit_price": {
+        "amount": "40.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "1500.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-03",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 5
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [],
+    "held": [
+     "S-1",
+     "S-2"
+    ],
+    "prepayment_left": {
+     "amount": "450.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "1500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "shipments listed out of date order, two on one day in the order of the request (tempting: the order of the list, or of the numbers)",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "18.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "100.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Box",
+       "quantity": 60,
+       "unit_price": {
+        "amount": "10.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "420.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-20",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 10
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-06",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 20
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-06",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 15
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-4",
+      "shipped_on": "2026-03-01",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 5
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-4",
+      "shipped_on": "2026-03-01",
+      "goods": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "18.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "18.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-06",
+      "goods": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "50.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "150.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-06",
+      "goods": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "150.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-20",
+      "goods": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "418.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a large shipment is held and later smaller ones still go out (tempting: stop at the first held one)",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Box",
+       "quantity": 60,
+       "unit_price": {
+        "amount": "10.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-01",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 10
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 40
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-03",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-4",
+      "shipped_on": "2026-03-04",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-01",
+      "goods": {
+       "amount": "100.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "100.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-3",
+      "shipped_on": "2026-03-03",
+      "goods": {
+       "amount": "80.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "80.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-4",
+      "shipped_on": "2026-03-04",
+      "goods": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "20.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "S-2"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "200.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "half a cent is rounded up on the whole quantity: 8.25 less 50% is 4.125 -> 4.13 (tempting: round the unit price first)",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Valve",
+       "quantity": 3,
+       "unit_price": {
+        "amount": "8.25",
+        "currency": "EUR"
+       },
+       "discount_pct": "50"
+      },
+      {
+       "line": 2,
+       "article": "Ring",
+       "quantity": 40,
+       "unit_price": {
+        "amount": "0.37",
+        "currency": "EUR"
+       },
+       "discount_pct": "12.5"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "100000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 1
+       },
+       {
+        "line": 2,
+        "quantity": 10
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-03",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       },
+       {
+        "line": 2,
+        "quantity": 30
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "goods": {
+       "amount": "7.37",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "7.37",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-03",
+      "goods": {
+       "amount": "17.96",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "17.96",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "25.33",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the prepayment is larger than all goods: the rest is left",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "5000.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "100000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 1
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "goods": {
+       "amount": "480.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "45.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "480.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "45.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "goods": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "120.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [],
+    "prepayment_left": {
+     "amount": "4400.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "45.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "no shipment yet: nothing is invoiced, the prepayment is untouched",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "17.20",
+     "currency": "EUR"
+    },
+    "shipments": []
+   },
+   "expected": {
+    "invoices": [],
+    "held": [],
+    "prepayment_left": {
+     "amount": "500.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "17.20",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "goods given free: the invoice is for the freight alone",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "9.90",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Sample",
+       "quantity": 2,
+       "unit_price": {
+        "amount": "80.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "100"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "100000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "goods": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "9.90",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "9.90",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "9.90",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "8 lines in 20 shipments, ample limit: every line's rounding carried on",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "64.50",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "1000.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 10,
+       "article": "Part 01",
+       "quantity": 43,
+       "unit_price": {
+        "amount": "4.37",
+        "currency": "EUR"
+       },
+       "discount_pct": "2.5"
+      },
+      {
+       "line": 20,
+       "article": "Part 02",
+       "quantity": 46,
+       "unit_price": {
+        "amount": "5.74",
+        "currency": "EUR"
+       },
+       "discount_pct": "7"
+      },
+      {
+       "line": 30,
+       "article": "Part 03",
+       "quantity": 49,
+       "unit_price": {
+        "amount": "6.11",
+        "currency": "EUR"
+       },
+       "discount_pct": "12.5"
+      },
+      {
+       "line": 40,
+       "article": "Part 04",
+       "quantity": 52,
+       "unit_price": {
+        "amount": "7.48",
+        "currency": "EUR"
+       },
+       "discount_pct": "33"
+      },
+      {
+       "line": 50,
+       "article": "Part 05",
+       "quantity": 55,
+       "unit_price": {
+        "amount": "8.85",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      },
+      {
+       "line": 60,
+       "article": "Part 06",
+       "quantity": 58,
+       "unit_price": {
+        "amount": "9.22",
+        "currency": "EUR"
+       },
+       "discount_pct": "2.5"
+      },
+      {
+       "line": 70,
+       "article": "Part 07",
+       "quantity": 61,
+       "unit_price": {
+        "amount": "10.59",
+        "currency": "EUR"
+       },
+       "discount_pct": "7"
+      },
+      {
+       "line": 80,
+       "article": "Part 08",
+       "quantity": 64,
+       "unit_price": {
+        "amount": "11.96",
+        "currency": "EUR"
+       },
+       "discount_pct": "12.5"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "100000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "L-001",
+      "shipped_on": "2026-05-04",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 3
+       },
+       {
+        "line": 40,
+        "quantity": 4
+       },
+       {
+        "line": 70,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-002",
+      "shipped_on": "2026-05-15",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 8
+       },
+       {
+        "line": 60,
+        "quantity": 9
+       },
+       {
+        "line": 10,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-003",
+      "shipped_on": "2026-05-26",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 6
+       },
+       {
+        "line": 80,
+        "quantity": 7
+       },
+       {
+        "line": 30,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-004",
+      "shipped_on": "2026-05-12",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 4
+       },
+       {
+        "line": 20,
+        "quantity": 5
+       },
+       {
+        "line": 50,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-005",
+      "shipped_on": "2026-05-23",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 9
+       },
+       {
+        "line": 40,
+        "quantity": 3
+       },
+       {
+        "line": 70,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-006",
+      "shipped_on": "2026-05-09",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 7
+       },
+       {
+        "line": 60,
+        "quantity": 8
+       },
+       {
+        "line": 10,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-007",
+      "shipped_on": "2026-05-20",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 5
+       },
+       {
+        "line": 80,
+        "quantity": 6
+       },
+       {
+        "line": 30,
+        "quantity": 7
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-008",
+      "shipped_on": "2026-05-06",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 3
+       },
+       {
+        "line": 20,
+        "quantity": 4
+       },
+       {
+        "line": 50,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-009",
+      "shipped_on": "2026-05-17",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 8
+       },
+       {
+        "line": 40,
+        "quantity": 9
+       },
+       {
+        "line": 70,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-010",
+      "shipped_on": "2026-05-28",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 6
+       },
+       {
+        "line": 60,
+        "quantity": 7
+       },
+       {
+        "line": 10,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-011",
+      "shipped_on": "2026-05-14",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 4
+       },
+       {
+        "line": 80,
+        "quantity": 5
+       },
+       {
+        "line": 30,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-012",
+      "shipped_on": "2026-05-25",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 9
+       },
+       {
+        "line": 20,
+        "quantity": 3
+       },
+       {
+        "line": 50,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-013",
+      "shipped_on": "2026-05-11",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 3
+       },
+       {
+        "line": 40,
+        "quantity": 8
+       },
+       {
+        "line": 70,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-014",
+      "shipped_on": "2026-05-22",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 5
+       },
+       {
+        "line": 60,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-015",
+      "shipped_on": "2026-05-08",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 3
+       },
+       {
+        "line": 80,
+        "quantity": 4
+       },
+       {
+        "line": 30,
+        "quantity": 2
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-016",
+      "shipped_on": "2026-05-19",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 8
+       },
+       {
+        "line": 20,
+        "quantity": 9
+       },
+       {
+        "line": 50,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-017",
+      "shipped_on": "2026-05-05",
+      "lines": [
+       {
+        "line": 40,
+        "quantity": 7
+       },
+       {
+        "line": 70,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-018",
+      "shipped_on": "2026-05-16",
+      "lines": [
+       {
+        "line": 60,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-019",
+      "shipped_on": "2026-05-27",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 9
+       },
+       {
+        "line": 80,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-020",
+      "shipped_on": "2026-05-13",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 7
+       },
+       {
+        "line": 20,
+        "quantity": 8
+       },
+       {
+        "line": 50,
+        "quantity": 9
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "L-001",
+      "shipped_on": "2026-05-04",
+      "goods": {
+       "amount": "82.07",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "64.50",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "82.07",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "64.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-017",
+      "shipped_on": "2026-05-05",
+      "goods": {
+       "amount": "113.87",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "113.87",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-008",
+      "shipped_on": "2026-05-06",
+      "goods": {
+       "amount": "95.15",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "95.15",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-015",
+      "shipped_on": "2026-05-08",
+      "goods": {
+       "amount": "79.10",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "79.10",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-006",
+      "shipped_on": "2026-05-09",
+      "goods": {
+       "amount": "147.70",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "147.70",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-013",
+      "shipped_on": "2026-05-11",
+      "goods": {
+       "amount": "141.51",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "141.51",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-004",
+      "shipped_on": "2026-05-12",
+      "goods": {
+       "amount": "119.18",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "119.18",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-020",
+      "shipped_on": "2026-05-13",
+      "goods": {
+       "amount": "191.30",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "191.30",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-011",
+      "shipped_on": "2026-05-14",
+      "goods": {
+       "amount": "119.80",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "30.12",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "89.68",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-002",
+      "shipped_on": "2026-05-15",
+      "goods": {
+       "amount": "136.45",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "136.45",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-018",
+      "shipped_on": "2026-05-16",
+      "goods": {
+       "amount": "44.95",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "44.95",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-009",
+      "shipped_on": "2026-05-17",
+      "goods": {
+       "amount": "108.74",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "108.74",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-016",
+      "shipped_on": "2026-05-19",
+      "goods": {
+       "amount": "153.38",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "153.38",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-007",
+      "shipped_on": "2026-05-20",
+      "goods": {
+       "amount": "144.47",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "144.47",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-014",
+      "shipped_on": "2026-05-22",
+      "goods": {
+       "amount": "80.67",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "80.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-005",
+      "shipped_on": "2026-05-23",
+      "goods": {
+       "amount": "92.78",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "92.78",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-012",
+      "shipped_on": "2026-05-25",
+      "goods": {
+       "amount": "140.06",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "140.06",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-003",
+      "shipped_on": "2026-05-26",
+      "goods": {
+       "amount": "169.12",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "169.12",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-019",
+      "shipped_on": "2026-05-27",
+      "goods": {
+       "amount": "111.05",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "111.05",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-010",
+      "shipped_on": "2026-05-28",
+      "goods": {
+       "amount": "129.08",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "129.08",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "1464.93",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "8 lines in 24 shipments with a tight limit: some are held in between",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7100",
+     "freight": {
+      "amount": "150.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "300.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 10,
+       "article": "Part 01",
+       "quantity": 43,
+       "unit_price": {
+        "amount": "4.37",
+        "currency": "EUR"
+       },
+       "discount_pct": "2.5"
+      },
+      {
+       "line": 20,
+       "article": "Part 02",
+       "quantity": 46,
+       "unit_price": {
+        "amount": "5.74",
+        "currency": "EUR"
+       },
+       "discount_pct": "7"
+      },
+      {
+       "line": 30,
+       "article": "Part 03",
+       "quantity": 49,
+       "unit_price": {
+        "amount": "6.11",
+        "currency": "EUR"
+       },
+       "discount_pct": "12.5"
+      },
+      {
+       "line": 40,
+       "article": "Part 04",
+       "quantity": 52,
+       "unit_price": {
+        "amount": "7.48",
+        "currency": "EUR"
+       },
+       "discount_pct": "33"
+      },
+      {
+       "line": 50,
+       "article": "Part 05",
+       "quantity": 55,
+       "unit_price": {
+        "amount": "8.85",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      },
+      {
+       "line": 60,
+       "article": "Part 06",
+       "quantity": 58,
+       "unit_price": {
+        "amount": "9.22",
+        "currency": "EUR"
+       },
+       "discount_pct": "2.5"
+      },
+      {
+       "line": 70,
+       "article": "Part 07",
+       "quantity": 61,
+       "unit_price": {
+        "amount": "10.59",
+        "currency": "EUR"
+       },
+       "discount_pct": "7"
+      },
+      {
+       "line": 80,
+       "article": "Part 08",
+       "quantity": 64,
+       "unit_price": {
+        "amount": "11.96",
+        "currency": "EUR"
+       },
+       "discount_pct": "12.5"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "1400.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "820.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "L-001",
+      "shipped_on": "2026-05-04",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 3
+       },
+       {
+        "line": 40,
+        "quantity": 4
+       },
+       {
+        "line": 70,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-002",
+      "shipped_on": "2026-05-15",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 8
+       },
+       {
+        "line": 60,
+        "quantity": 9
+       },
+       {
+        "line": 10,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-003",
+      "shipped_on": "2026-05-26",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 6
+       },
+       {
+        "line": 80,
+        "quantity": 7
+       },
+       {
+        "line": 30,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-004",
+      "shipped_on": "2026-05-12",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 4
+       },
+       {
+        "line": 20,
+        "quantity": 5
+       },
+       {
+        "line": 50,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-005",
+      "shipped_on": "2026-05-23",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 9
+       },
+       {
+        "line": 40,
+        "quantity": 3
+       },
+       {
+        "line": 70,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-006",
+      "shipped_on": "2026-05-09",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 7
+       },
+       {
+        "line": 60,
+        "quantity": 8
+       },
+       {
+        "line": 10,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-007",
+      "shipped_on": "2026-05-20",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 5
+       },
+       {
+        "line": 80,
+        "quantity": 6
+       },
+       {
+        "line": 30,
+        "quantity": 7
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-008",
+      "shipped_on": "2026-05-06",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 3
+       },
+       {
+        "line": 20,
+        "quantity": 4
+       },
+       {
+        "line": 50,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-009",
+      "shipped_on": "2026-05-17",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 8
+       },
+       {
+        "line": 40,
+        "quantity": 9
+       },
+       {
+        "line": 70,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-010",
+      "shipped_on": "2026-05-28",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 6
+       },
+       {
+        "line": 60,
+        "quantity": 7
+       },
+       {
+        "line": 10,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-011",
+      "shipped_on": "2026-05-14",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 4
+       },
+       {
+        "line": 80,
+        "quantity": 5
+       },
+       {
+        "line": 30,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-012",
+      "shipped_on": "2026-05-25",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 9
+       },
+       {
+        "line": 20,
+        "quantity": 3
+       },
+       {
+        "line": 50,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-013",
+      "shipped_on": "2026-05-11",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 3
+       },
+       {
+        "line": 40,
+        "quantity": 8
+       },
+       {
+        "line": 70,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-014",
+      "shipped_on": "2026-05-22",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 5
+       },
+       {
+        "line": 60,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-015",
+      "shipped_on": "2026-05-08",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 3
+       },
+       {
+        "line": 80,
+        "quantity": 4
+       },
+       {
+        "line": 30,
+        "quantity": 2
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-016",
+      "shipped_on": "2026-05-19",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 8
+       },
+       {
+        "line": 20,
+        "quantity": 9
+       },
+       {
+        "line": 50,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-017",
+      "shipped_on": "2026-05-05",
+      "lines": [
+       {
+        "line": 40,
+        "quantity": 7
+       },
+       {
+        "line": 70,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-018",
+      "shipped_on": "2026-05-16",
+      "lines": [
+       {
+        "line": 60,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-019",
+      "shipped_on": "2026-05-27",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 9
+       },
+       {
+        "line": 80,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-020",
+      "shipped_on": "2026-05-13",
+      "lines": [
+       {
+        "line": 70,
+        "quantity": 7
+       },
+       {
+        "line": 20,
+        "quantity": 8
+       },
+       {
+        "line": 50,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-021",
+      "shipped_on": "2026-05-24",
+      "lines": [
+       {
+        "line": 40,
+        "quantity": 6
+       },
+       {
+        "line": 70,
+        "quantity": 1
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-022",
+      "shipped_on": "2026-05-10",
+      "lines": [
+       {
+        "line": 60,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-023",
+      "shipped_on": "2026-05-21",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 1
+       },
+       {
+        "line": 80,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-024",
+      "shipped_on": "2026-05-07",
+      "lines": [
+       {
+        "line": 20,
+        "quantity": 7
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "L-001",
+      "shipped_on": "2026-05-04",
+      "goods": {
+       "amount": "82.07",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "82.07",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "150.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-017",
+      "shipped_on": "2026-05-05",
+      "goods": {
+       "amount": "113.87",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "113.87",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-008",
+      "shipped_on": "2026-05-06",
+      "goods": {
+       "amount": "95.15",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "95.15",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-024",
+      "shipped_on": "2026-05-07",
+      "goods": {
+       "amount": "37.37",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "8.91",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "28.46",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-015",
+      "shipped_on": "2026-05-08",
+      "goods": {
+       "amount": "79.10",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "79.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-006",
+      "shipped_on": "2026-05-09",
+      "goods": {
+       "amount": "147.70",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "147.70",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-022",
+      "shipped_on": "2026-05-10",
+      "goods": {
+       "amount": "35.95",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "35.95",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-004",
+      "shipped_on": "2026-05-12",
+      "goods": {
+       "amount": "119.18",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "119.18",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "L-013",
+     "L-020",
+     "L-011",
+     "L-002",
+     "L-018",
+     "L-009",
+     "L-016",
+     "L-007",
+     "L-023",
+     "L-014",
+     "L-005",
+     "L-021",
+     "L-012",
+     "L-003",
+     "L-019",
+     "L-010"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "1380.39",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "5 lines in 15 shipments, first ones held for the freight",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R4",
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "order": {
+     "order_number": "AB-7101",
+     "freight": {
+      "amount": "95.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 10,
+       "article": "Part 01",
+       "quantity": 43,
+       "unit_price": {
+        "amount": "4.37",
+        "currency": "EUR"
+       },
+       "discount_pct": "2.5"
+      },
+      {
+       "line": 20,
+       "article": "Part 02",
+       "quantity": 46,
+       "unit_price": {
+        "amount": "5.74",
+        "currency": "EUR"
+       },
+       "discount_pct": "7"
+      },
+      {
+       "line": 30,
+       "article": "Part 03",
+       "quantity": 49,
+       "unit_price": {
+        "amount": "6.11",
+        "currency": "EUR"
+       },
+       "discount_pct": "12.5"
+      },
+      {
+       "line": 40,
+       "article": "Part 04",
+       "quantity": 52,
+       "unit_price": {
+        "amount": "7.48",
+        "currency": "EUR"
+       },
+       "discount_pct": "33"
+      },
+      {
+       "line": 50,
+       "article": "Part 05",
+       "quantity": 55,
+       "unit_price": {
+        "amount": "8.85",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "700.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "480.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "L-001",
+      "shipped_on": "2026-05-04",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 3
+       },
+       {
+        "line": 40,
+        "quantity": 4
+       },
+       {
+        "line": 20,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-002",
+      "shipped_on": "2026-05-15",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 8
+       },
+       {
+        "line": 10,
+        "quantity": 9
+       },
+       {
+        "line": 40,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-003",
+      "shipped_on": "2026-05-26",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 6
+       },
+       {
+        "line": 30,
+        "quantity": 7
+       },
+       {
+        "line": 10,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-004",
+      "shipped_on": "2026-05-12",
+      "lines": [
+       {
+        "line": 20,
+        "quantity": 4
+       },
+       {
+        "line": 50,
+        "quantity": 5
+       },
+       {
+        "line": 30,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-005",
+      "shipped_on": "2026-05-23",
+      "lines": [
+       {
+        "line": 40,
+        "quantity": 9
+       },
+       {
+        "line": 20,
+        "quantity": 3
+       },
+       {
+        "line": 50,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-006",
+      "shipped_on": "2026-05-09",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 7
+       },
+       {
+        "line": 40,
+        "quantity": 8
+       },
+       {
+        "line": 20,
+        "quantity": 9
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-007",
+      "shipped_on": "2026-05-20",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 5
+       },
+       {
+        "line": 10,
+        "quantity": 6
+       },
+       {
+        "line": 40,
+        "quantity": 7
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-008",
+      "shipped_on": "2026-05-06",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 3
+       },
+       {
+        "line": 30,
+        "quantity": 4
+       },
+       {
+        "line": 10,
+        "quantity": 5
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-009",
+      "shipped_on": "2026-05-17",
+      "lines": [
+       {
+        "line": 20,
+        "quantity": 8
+       },
+       {
+        "line": 50,
+        "quantity": 9
+       },
+       {
+        "line": 30,
+        "quantity": 3
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-010",
+      "shipped_on": "2026-05-28",
+      "lines": [
+       {
+        "line": 40,
+        "quantity": 6
+       },
+       {
+        "line": 20,
+        "quantity": 7
+       },
+       {
+        "line": 50,
+        "quantity": 8
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-011",
+      "shipped_on": "2026-05-14",
+      "lines": [
+       {
+        "line": 10,
+        "quantity": 4
+       },
+       {
+        "line": 40,
+        "quantity": 5
+       },
+       {
+        "line": 20,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-012",
+      "shipped_on": "2026-05-25",
+      "lines": [
+       {
+        "line": 30,
+        "quantity": 9
+       },
+       {
+        "line": 10,
+        "quantity": 1
+       },
+       {
+        "line": 40,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-013",
+      "shipped_on": "2026-05-11",
+      "lines": [
+       {
+        "line": 50,
+        "quantity": 7
+       },
+       {
+        "line": 30,
+        "quantity": 7
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-014",
+      "shipped_on": "2026-05-22",
+      "lines": [
+       {
+        "line": 20,
+        "quantity": 4
+       },
+       {
+        "line": 50,
+        "quantity": 6
+       }
+      ]
+     },
+     {
+      "shipment_number": "L-015",
+      "shipped_on": "2026-05-08",
+      "lines": [
+       {
+        "line": 40,
+        "quantity": 3
+       },
+       {
+        "line": 50,
+        "quantity": 5
+       }
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "invoices": [
+     {
+      "shipment_number": "L-001",
+      "shipped_on": "2026-05-04",
+      "goods": {
+       "amount": "59.52",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "95.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "154.52",
+       "currency": "EUR"
+      }
+     },
+     {
+      "shipment_number": "L-015",
+      "shipped_on": "2026-05-08",
+      "goods": {
+       "amount": "59.28",
+       "currency": "EUR"
+      },
+      "freight": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "prepayment_used": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "to_pay": {
+       "amount": "59.28",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "held": [
+     "L-008",
+     "L-006",
+     "L-013",
+     "L-004",
+     "L-011",
+     "L-002",
+     "L-009",
+     "L-007",
+     "L-014",
+     "L-005",
+     "L-012",
+     "L-003",
+     "L-010"
+    ],
+    "prepayment_left": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "balance_after": {
+     "amount": "693.80",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a unit price written as a number",
+   "group": "bad",
+   "kind": "amount as number",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": 120.5,
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a prepayment finer than a cent",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.005",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a discount on a shipped line, which the document does not have",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6,
+        "discount_pct": "5"
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the credit limit written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"order\": {\n  \"order_number\": \"AB-7001\",\n  \"freight\": {\n   \"amount\": \"45.00\",\n   \"currency\": \"EUR\"\n  },\n  \"prepayment\": {\n   \"amount\": \"500.00\",\n   \"currency\": \"EUR\"\n  },\n  \"lines\": [\n   {\n    \"line\": 1,\n    \"article\": \"Pump P40\",\n    \"quantity\": 10,\n    \"unit_price\": {\n     \"amount\": \"120.00\",\n     \"currency\": \"EUR\"\n    },\n    \"discount_pct\": \"0\"\n   }\n  ]\n },\n \"credit_limit\": {\n  \"amount\": \"2000.00\",\n  \"currency\": \"EUR\"\n },\n \"credit_limit\": {\"amount\": \"9000.00\", \"currency\": \"EUR\"},\n \"open_balance\": {\n  \"amount\": \"0.00\",\n  \"currency\": \"EUR\"\n },\n \"shipments\": [\n  {\n   \"shipment_number\": \"S-1\",\n   \"shipped_on\": \"2026-03-02\",\n   \"lines\": [\n    {\n     \"line\": 1,\n     \"quantity\": 4\n    }\n   ]\n  },\n  {\n   \"shipment_number\": \"S-2\",\n   \"shipped_on\": \"2026-03-16\",\n   \"lines\": [\n    {\n     \"line\": 1,\n     \"quantity\": 6\n    }\n   ]\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a freight in CHF",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "CHF"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "no open balance",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "too much is shipped only when the held shipment is counted (tempting: count what is invoiced)",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "0.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Desk",
+       "quantity": 5,
+       "unit_price": {
+        "amount": "300.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "700.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-03",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the same order line twice in one shipment",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 2
+       },
+       {
+        "line": 1,
+        "quantity": 2
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a shipped line that is not on the order",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 2,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a shipment number that is there twice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "shipped on 30 February",
+   "group": "bad",
+   "kind": "impossible date",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-02-30",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 4
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a quantity written as a text",
+   "group": "bad",
+   "kind": "text as number",
+   "input": {
+    "order": {
+     "order_number": "AB-7001",
+     "freight": {
+      "amount": "45.00",
+      "currency": "EUR"
+     },
+     "prepayment": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "lines": [
+      {
+       "line": 1,
+       "article": "Pump P40",
+       "quantity": 10,
+       "unit_price": {
+        "amount": "120.00",
+        "currency": "EUR"
+       },
+       "discount_pct": "0"
+      }
+     ]
+    },
+    "credit_limit": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "open_balance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "shipments": [
+     {
+      "shipment_number": "S-1",
+      "shipped_on": "2026-03-02",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": "4"
+       }
+      ]
+     },
+     {
+      "shipment_number": "S-2",
+      "shipped_on": "2026-03-16",
+      "lines": [
+       {
+        "line": 1,
+        "quantity": 6
+       }
+      ]
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ]
+}

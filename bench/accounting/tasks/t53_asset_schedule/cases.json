@@ -1,0 +1,4593 @@
+{
+ "public": [
+  {
+   "why": "a van bought in the year",
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "F-100 Van",
+      "cost": {
+       "amount": "24000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "6000.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-03-10",
+      "life_months": 60,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "F-100 Van",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "24000.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "21000.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "24000.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "21000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a press sold in the year at a loss",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "F-200 Press",
+      "opening": {
+       "amount": "7500.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "6500.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "-500.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "opening": {
+     "amount": "7500.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "1000.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "6500.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "sold before it was bought: refused",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2023-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "bought on the 15th and on the 16th: the month counts for the first only (boundary)",
+   "group": "business",
+   "rules": [
+    "R1"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-03-15",
+      "life_months": 12,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "A-2",
+      "cost": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-03-16",
+      "life_months": 12,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "200.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "A-2",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "300.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "2400.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "1900.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a third of a cent: 333.34 in the second year (tempting: a rounded monthly or yearly amount, 333.33)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-10",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "666.67",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "333.34",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "333.33",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "666.67",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "333.34",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "333.33",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a longer useful life is counted from the first month and works from 1 January (tempting: 72 months from now on, or from the month of the decision, or from the start)",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-01-05",
+      "life_months": 48,
+      "life_change": {
+       "decided_on": "2025-06-20",
+       "life_months": 72
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "6000.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1500.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "4500.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "6000.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "1500.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "4500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the year after a shorter useful life was decided: accumulation starts afresh at the change",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "10000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "999.99",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-03-28",
+      "life_months": 84,
+      "life_change": {
+       "decided_on": "2025-11-03",
+       "life_months": 60
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "5673.07",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "2076.92",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "3596.15",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "5673.07",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "2076.92",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "3596.15",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a change decided the year after does not affect the schedule yet (tempting: use it)",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-01-05",
+      "life_months": 48,
+      "life_change": {
+       "decided_on": "2026-01-02",
+       "life_months": 72
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "6000.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "6000.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a change decided in the year of purchase replaces the old life",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "8400.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-05-04",
+      "life_months": 60,
+      "life_change": {
+       "decided_on": "2025-12-30",
+       "life_months": 84
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "8400.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "800.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "7600.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "8400.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "800.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "7600.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "sold in January: no depreciation in the year (tempting: the month of the sale counts)",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "18000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-12",
+      "life_months": 60,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-01-31",
+       "proceeds": {
+        "amount": "11000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "10800.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "10800.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "opening": {
+     "amount": "10800.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "10800.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "bought and sold in one year, and bought and sold in one month",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-02-14",
+      "life_months": 30,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-07-01",
+       "proceeds": {
+        "amount": "2000.00",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "A-2",
+      "cost": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "20.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-08-01",
+      "life_months": 24,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-08-29",
+       "proceeds": {
+        "amount": "500.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "3000.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "-500.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "asset_id": "A-2",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "opening": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "3500.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "500.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "3000.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "fully depreciated and still owned: on the schedule at the residual value (tempting: left out)",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "7000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2018-04-02",
+      "life_months": 60,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "A-2",
+      "cost": {
+       "amount": "650.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-10-20",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "A-2",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "1.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "1.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "sold the year before, bought the year after: neither is on the schedule",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "4000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-01-02",
+      "life_months": 60,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2024-12-31",
+       "proceeds": {
+        "amount": "1000.00",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "A-2",
+      "cost": {
+       "amount": "5000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-02-01",
+      "life_months": 50,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "A-3",
+      "cost": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2026-01-01",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-2",
+      "opening": {
+       "amount": "3900.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "2700.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "3900.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "1200.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "2700.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "sold only after the year: on the schedule, no gain or loss yet (tempting: show it)",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R6"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "4800.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-02-01",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-02-10",
+       "proceeds": {
+        "amount": "1500.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "3700.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1200.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "3700.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "1200.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "change of life and sale in the same year",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R5"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "9600.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-02",
+      "life_months": 48,
+      "life_change": {
+       "decided_on": "2025-03-01",
+       "life_months": 36
+      },
+      "sale": {
+       "sold_on": "2025-09-12",
+       "proceeds": {
+        "amount": "5000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "7200.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "4800.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "200.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "opening": {
+     "amount": "7200.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "2400.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "4800.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "bought on 20 December: an addition without depreciation; the last months of another asset's life",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "3600.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-12-20",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "A-2",
+      "cost": {
+       "amount": "2000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-05-16",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "3600.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "3600.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "A-2",
+      "opening": {
+       "amount": "406.94",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "256.94",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "150.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "406.94",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "3600.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "256.94",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "3750.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the same asset a year later: the first month is January, a change decided then finds no month gone",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R3"
+   ],
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "3600.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-12-20",
+      "life_months": 36,
+      "life_change": {
+       "decided_on": "2026-02-02",
+       "life_months": 24
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "3600.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1800.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1800.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "3600.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "1800.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "1800.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a longer life for an asset already fully depreciated: nothing is left to spread (tempting: depreciation starts again)",
+   "group": "business",
+   "rules": [
+    "R3"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "2400.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-01-04",
+      "life_months": 24,
+      "life_change": {
+       "decided_on": "2025-05-05",
+       "life_months": 120
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "400.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "400.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "400.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "sold after the end of its life for less than the residual value",
+   "group": "business",
+   "rules": [
+    "R5"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "15000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-06-01",
+      "life_months": 60,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-10-08",
+       "proceeds": {
+        "amount": "1999.99",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "2500.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "-500.01",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "opening": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the change starts from the rounded book value of 666.67: 133.33 (tempting: go on from the exact third of a cent, 133.34)",
+   "group": "business",
+   "rules": [
+    "R2",
+    "R3"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "1000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-10",
+      "life_months": 36,
+      "life_change": {
+       "decided_on": "2025-04-01",
+       "life_months": 72
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "666.67",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "133.33",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "533.34",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "666.67",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "133.33",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "533.34",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "exactly half a cent is rounded up: 600.005 -> 600.01 (tempting: banker's rounding, 600.00)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "for_year": 2024,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "1200.01",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-10",
+      "life_months": 24,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "A-1",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "1200.01",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "600.01",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "600.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "1200.01",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "600.01",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "600.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "no assets at all",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": []
+   },
+   "expected": {
+    "rows": [],
+    "opening": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "0.00",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a register of 28 assets, schedule for 2025",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "R-001",
+      "cost": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-01-01",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-002",
+      "cost": {
+       "amount": "2633.29",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-08-12",
+      "life_months": 60,
+      "life_change": {
+       "decided_on": "2025-09-17",
+       "life_months": 121
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-003",
+      "cost": {
+       "amount": "4366.58",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-03-23",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-12-03",
+       "proceeds": {
+        "amount": "237.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-004",
+      "cost": {
+       "amount": "6099.87",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-10-06",
+      "life_months": 96,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-005",
+      "cost": {
+       "amount": "7832.16",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-05-17",
+      "life_months": 156,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-006",
+      "cost": {
+       "amount": "9565.45",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-12-28",
+      "life_months": 72,
+      "life_change": {
+       "decided_on": "2026-02-17",
+       "life_months": 125
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-007",
+      "cost": {
+       "amount": "11298.74",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-07-11",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-008",
+      "cost": {
+       "amount": "13031.03",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-02-22",
+      "life_months": 60,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-04-08",
+       "proceeds": {
+        "amount": "737.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-009",
+      "cost": {
+       "amount": "14764.32",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-09-05",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-010",
+      "cost": {
+       "amount": "16497.61",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-04-16",
+      "life_months": 96,
+      "life_change": {
+       "decided_on": "2025-05-17",
+       "life_months": 129
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-011",
+      "cost": {
+       "amount": "18230.90",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-11-27",
+      "life_months": 156,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-012",
+      "cost": {
+       "amount": "19963.19",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-06-10",
+      "life_months": 72,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-013",
+      "cost": {
+       "amount": "1685.48",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-01-21",
+      "life_months": 36,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-07-13",
+       "proceeds": {
+        "amount": "1237.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-014",
+      "cost": {
+       "amount": "3418.77",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-08-04",
+      "life_months": 60,
+      "life_change": {
+       "decided_on": "2026-09-17",
+       "life_months": 133
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-015",
+      "cost": {
+       "amount": "5151.06",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-03-15",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-016",
+      "cost": {
+       "amount": "6884.35",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-10-26",
+      "life_months": 96,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-017",
+      "cost": {
+       "amount": "8617.64",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-05-09",
+      "life_months": 156,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-018",
+      "cost": {
+       "amount": "10350.93",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-12-20",
+      "life_months": 72,
+      "life_change": {
+       "decided_on": "2025-02-17",
+       "life_months": 137
+      },
+      "sale": {
+       "sold_on": "2025-10-18",
+       "proceeds": {
+        "amount": "1737.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-019",
+      "cost": {
+       "amount": "12083.22",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-07-03",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-020",
+      "cost": {
+       "amount": "13816.51",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-02-14",
+      "life_months": 60,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-021",
+      "cost": {
+       "amount": "15549.80",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-09-25",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-022",
+      "cost": {
+       "amount": "17282.09",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-04-08",
+      "life_months": 96,
+      "life_change": {
+       "decided_on": "2026-05-17",
+       "life_months": 141
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-023",
+      "cost": {
+       "amount": "19015.38",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-11-19",
+      "life_months": 156,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-02-23",
+       "proceeds": {
+        "amount": "2237.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-024",
+      "cost": {
+       "amount": "20748.67",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-06-02",
+      "life_months": 72,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-025",
+      "cost": {
+       "amount": "2470.96",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-01-13",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-026",
+      "cost": {
+       "amount": "4203.25",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-08-24",
+      "life_months": 60,
+      "life_change": {
+       "decided_on": "2025-09-17",
+       "life_months": 145
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-027",
+      "cost": {
+       "amount": "5936.54",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-03-07",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-028",
+      "cost": {
+       "amount": "7669.83",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-10-18",
+      "life_months": 96,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-05-28",
+       "proceeds": {
+        "amount": "2737.50",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "R-001",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-002",
+      "opening": {
+       "amount": "2424.27",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "237.86",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "2186.41",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-003",
+      "opening": {
+       "amount": "1536.43",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "943.38",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "593.05",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "-355.55",
+       "currency": "EUR"
+      }
+     },
+     {
+      "asset_id": "R-004",
+      "opening": {
+       "amount": "2859.31",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "762.48",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "2096.83",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-005",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "7832.16",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "345.83",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "7486.33",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-006",
+      "opening": {
+       "amount": "8012.87",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1552.57",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "6460.30",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-007",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-008",
+      "opening": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-009",
+      "opening": {
+       "amount": "13554.79",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "3628.58",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "9926.21",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-010",
+      "opening": {
+       "amount": "10998.41",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1360.63",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "9637.78",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-011",
+      "opening": {
+       "amount": "12543.79",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1392.76",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "11151.03",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-012",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "19963.19",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1916.56",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "18046.63",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-013",
+      "opening": {
+       "amount": "608.65",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "280.92",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "327.73",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "909.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "asset_id": "R-014",
+      "opening": {
+       "amount": "1168.03",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "658.76",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "509.27",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-015",
+      "opening": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-016",
+      "opening": {
+       "amount": "6740.93",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "860.55",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "5880.38",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-017",
+      "opening": {
+       "amount": "6875.56",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "653.28",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "6222.28",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-018",
+      "opening": {
+       "amount": "3616.98",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "340.48",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "3276.50",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "-1539.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "asset_id": "R-019",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "12083.22",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "2013.87",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "10069.35",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-020",
+      "opening": {
+       "amount": "8568.10",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "2738.30",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "5829.80",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-021",
+      "opening": {
+       "amount": "3118.71",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "2868.71",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-022",
+      "opening": {
+       "amount": "4860.59",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "2160.26",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "2700.33",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-023",
+      "opening": {
+       "amount": "18894.29",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1453.11",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "17441.18",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-024",
+      "opening": {
+       "amount": "11922.85",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "3416.44",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "8506.41",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-025",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-026",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "4203.25",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "112.50",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "4090.75",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-027",
+      "opening": {
+       "amount": "3330.21",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1421.64",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1908.57",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-028",
+      "opening": {
+       "amount": "4633.86",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "319.58",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "4314.28",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "-1576.78",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "opening": {
+     "amount": "126643.63",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "44081.82",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "31439.05",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "8511.56",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "130774.84",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "the same register, schedule for 2026",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "R-001",
+      "cost": {
+       "amount": "900.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-01-01",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-002",
+      "cost": {
+       "amount": "2633.29",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-08-12",
+      "life_months": 60,
+      "life_change": {
+       "decided_on": "2025-09-17",
+       "life_months": 121
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-003",
+      "cost": {
+       "amount": "4366.58",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-03-23",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-12-03",
+       "proceeds": {
+        "amount": "237.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-004",
+      "cost": {
+       "amount": "6099.87",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-10-06",
+      "life_months": 96,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-005",
+      "cost": {
+       "amount": "7832.16",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-05-17",
+      "life_months": 156,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-006",
+      "cost": {
+       "amount": "9565.45",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-12-28",
+      "life_months": 72,
+      "life_change": {
+       "decided_on": "2026-02-17",
+       "life_months": 125
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-007",
+      "cost": {
+       "amount": "11298.74",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-07-11",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-008",
+      "cost": {
+       "amount": "13031.03",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-02-22",
+      "life_months": 60,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-04-08",
+       "proceeds": {
+        "amount": "737.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-009",
+      "cost": {
+       "amount": "14764.32",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-09-05",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-010",
+      "cost": {
+       "amount": "16497.61",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-04-16",
+      "life_months": 96,
+      "life_change": {
+       "decided_on": "2025-05-17",
+       "life_months": 129
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-011",
+      "cost": {
+       "amount": "18230.90",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-11-27",
+      "life_months": 156,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-012",
+      "cost": {
+       "amount": "19963.19",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-06-10",
+      "life_months": 72,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-013",
+      "cost": {
+       "amount": "1685.48",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-01-21",
+      "life_months": 36,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-07-13",
+       "proceeds": {
+        "amount": "1237.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-014",
+      "cost": {
+       "amount": "3418.77",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-08-04",
+      "life_months": 60,
+      "life_change": {
+       "decided_on": "2026-09-17",
+       "life_months": 133
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-015",
+      "cost": {
+       "amount": "5151.06",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-03-15",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-016",
+      "cost": {
+       "amount": "6884.35",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-10-26",
+      "life_months": 96,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-017",
+      "cost": {
+       "amount": "8617.64",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-05-09",
+      "life_months": 156,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-018",
+      "cost": {
+       "amount": "10350.93",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-12-20",
+      "life_months": 72,
+      "life_change": {
+       "decided_on": "2025-02-17",
+       "life_months": 137
+      },
+      "sale": {
+       "sold_on": "2025-10-18",
+       "proceeds": {
+        "amount": "1737.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-019",
+      "cost": {
+       "amount": "12083.22",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-07-03",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-020",
+      "cost": {
+       "amount": "13816.51",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-02-14",
+      "life_months": 60,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-021",
+      "cost": {
+       "amount": "15549.80",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-09-25",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-022",
+      "cost": {
+       "amount": "17282.09",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-04-08",
+      "life_months": 96,
+      "life_change": {
+       "decided_on": "2026-05-17",
+       "life_months": 141
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-023",
+      "cost": {
+       "amount": "19015.38",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-11-19",
+      "life_months": 156,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-02-23",
+       "proceeds": {
+        "amount": "2237.50",
+        "currency": "EUR"
+       }
+      }
+     },
+     {
+      "asset_id": "R-024",
+      "cost": {
+       "amount": "20748.67",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2022-06-02",
+      "life_months": 72,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-025",
+      "cost": {
+       "amount": "2470.96",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-01-13",
+      "life_months": 36,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-026",
+      "cost": {
+       "amount": "4203.25",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-08-24",
+      "life_months": 60,
+      "life_change": {
+       "decided_on": "2025-09-17",
+       "life_months": 145
+      },
+      "sale": null
+     },
+     {
+      "asset_id": "R-027",
+      "cost": {
+       "amount": "5936.54",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-03-07",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "R-028",
+      "cost": {
+       "amount": "7669.83",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2021-10-18",
+      "life_months": 96,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2025-05-28",
+       "proceeds": {
+        "amount": "2737.50",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": {
+    "rows": [
+     {
+      "asset_id": "R-001",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-002",
+      "opening": {
+       "amount": "2186.41",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "237.85",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1948.56",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-004",
+      "opening": {
+       "amount": "2096.83",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "762.48",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "1334.35",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-005",
+      "opening": {
+       "amount": "7486.33",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "592.86",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "6893.47",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-006",
+      "opening": {
+       "amount": "6460.30",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "737.86",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "5722.44",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-007",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-008",
+      "opening": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "125.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "612.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "asset_id": "R-009",
+      "opening": {
+       "amount": "9926.21",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "3628.58",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "6297.63",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-010",
+      "opening": {
+       "amount": "9637.78",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1360.63",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "8277.15",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-011",
+      "opening": {
+       "amount": "11151.03",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1392.76",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "9758.27",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-012",
+      "opening": {
+       "amount": "18046.63",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "3285.53",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "14761.10",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-014",
+      "opening": {
+       "amount": "509.27",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "57.64",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "451.63",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-015",
+      "opening": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-016",
+      "opening": {
+       "amount": "5880.38",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "860.54",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "5019.84",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-017",
+      "opening": {
+       "amount": "6222.28",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "653.28",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "5569.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-019",
+      "opening": {
+       "amount": "10069.35",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "4027.74",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "6041.61",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-020",
+      "opening": {
+       "amount": "5829.80",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "2738.31",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "3091.49",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-021",
+      "opening": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "250.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-022",
+      "opening": {
+       "amount": "2700.33",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "540.07",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "2160.26",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-023",
+      "opening": {
+       "amount": "17441.18",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "121.09",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "17320.09",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": {
+       "amount": "-15082.59",
+       "currency": "EUR"
+      }
+     },
+     {
+      "asset_id": "R-024",
+      "opening": {
+       "amount": "8506.41",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "3416.45",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "5089.96",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-025",
+      "opening": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-026",
+      "opening": {
+       "amount": "4090.75",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "337.51",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "3753.24",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     },
+     {
+      "asset_id": "R-027",
+      "opening": {
+       "amount": "1908.57",
+       "currency": "EUR"
+      },
+      "addition": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "depreciation": {
+       "amount": "1421.63",
+       "currency": "EUR"
+      },
+      "disposal": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "closing": {
+       "amount": "486.94",
+       "currency": "EUR"
+      },
+      "gain_or_loss": null
+     }
+    ],
+    "opening": {
+     "amount": "130774.84",
+     "currency": "EUR"
+    },
+    "addition": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "depreciation": {
+     "amount": "26172.81",
+     "currency": "EUR"
+    },
+    "disposal": {
+     "amount": "17445.09",
+     "currency": "EUR"
+    },
+    "closing": {
+     "amount": "87156.94",
+     "currency": "EUR"
+    }
+   }
+  },
+  {
+   "why": "a cost written as a number",
+   "group": "bad",
+   "kind": "amount as number",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": 12000,
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "proceeds finer than a cent",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.001",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a location, which the document does not have",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      },
+      "location": "Hall 2"
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the useful life written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"for_year\": 2026,\n \"assets\": [\n  {\n   \"asset_id\": \"F-200 Press\",\n   \"cost\": {\n    \"amount\": \"12000.00\",\n    \"currency\": \"EUR\"\n   },\n   \"residual\": {\n    \"amount\": \"0.00\",\n    \"currency\": \"EUR\"\n   },\n   \"bought_on\": \"2024-06-20\",\n   \"life_months\": 48,\n   \"life_months\": 60,\n   \"life_change\": null,\n   \"sale\": {\n    \"sold_on\": \"2026-05-05\",\n    \"proceeds\": {\n     \"amount\": \"6000.00\",\n     \"currency\": \"EUR\"\n    }\n   }\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a cost in US dollars",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "USD"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an asset without a residual value",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a new useful life of 24 months when exactly 24 have gone by",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-01-05",
+      "life_months": 48,
+      "life_change": {
+       "decided_on": "2025-06-20",
+       "life_months": 24
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a new useful life that has run out, decided only after the year of the schedule (tempting: look at it only when it takes effect)",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2022,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2020-01-05",
+      "life_months": 96,
+      "life_change": {
+       "decided_on": "2024-06-20",
+       "life_months": 36
+      },
+      "sale": null
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a new useful life that had run out, of an asset sold before the year (tempting: skip the asset first)",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-05",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "A-2",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2019-01-05",
+      "life_months": 96,
+      "life_change": {
+       "decided_on": "2023-06-20",
+       "life_months": 40
+      },
+      "sale": {
+       "sold_on": "2023-08-01",
+       "proceeds": {
+        "amount": "10.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a change of life decided after the sale",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2023-01-05",
+      "life_months": 48,
+      "life_change": {
+       "decided_on": "2025-06-20",
+       "life_months": 60
+      },
+      "sale": {
+       "sold_on": "2025-06-19",
+       "proceeds": {
+        "amount": "4000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a residual value above the cost",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "12000.01",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "an asset that is there twice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "for_year": 2025,
+    "assets": [
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-05",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     },
+     {
+      "asset_id": "A-1",
+      "cost": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-01-05",
+      "life_months": 48,
+      "life_change": null,
+      "sale": null
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "bought on 29 February 2025",
+   "group": "bad",
+   "kind": "impossible date",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2025-02-29",
+      "life_months": 48,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a useful life of 48.0 months",
+   "group": "bad",
+   "kind": "decimal point in a whole number",
+   "input": {
+    "for_year": 2026,
+    "assets": [
+     {
+      "asset_id": "F-200 Press",
+      "cost": {
+       "amount": "12000.00",
+       "currency": "EUR"
+      },
+      "residual": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "bought_on": "2024-06-20",
+      "life_months": 48.0,
+      "life_change": null,
+      "sale": {
+       "sold_on": "2026-05-05",
+       "proceeds": {
+        "amount": "6000.00",
+        "currency": "EUR"
+       }
+      }
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ]
+}

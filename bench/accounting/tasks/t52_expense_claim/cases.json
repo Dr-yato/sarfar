@@ -1,0 +1,5038 @@
+{
+ "public": [
+  {
+   "why": "three days with a train, a hotel, and one breakfast provided",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "22.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-11",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "350.30",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "150.30",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "one day, a restaurant bill that is not paid, money back to the company",
+   "input": {
+    "first_day": "2026-04-14",
+    "last_day": "2026-04-14",
+    "submitted_on": "2026-04-20",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-04-14",
+      "kind": "local",
+      "amount": {
+       "amount": "31.50",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-04-14",
+      "kind": "meal",
+      "amount": {
+       "amount": "46.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-04-14",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "31.50",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "31.50",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "46.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "46.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "45.50",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "54.50",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "a taxi the day after the trip: refused",
+   "input": {
+    "first_day": "2026-04-21",
+    "last_day": "2026-04-22",
+    "submitted_on": "2026-04-27",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-04-23",
+      "kind": "local",
+      "amount": {
+       "amount": "18.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ],
+ "hidden": [
+  {
+   "why": "meals provided on the first and the last day: the reduction is a percentage of the full rate, and not below zero (tempting: of the partial rate)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-10",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-09",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     },
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": false
+     }
+    ],
+    "receipts": []
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "8.40",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [],
+    "total": {
+     "amount": "8.40",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "41.60",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "a one-day trip with breakfast provided: one partial day (tempting: two partial days, or a full one)",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-09",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-09",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "64.10",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "8.40",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "64.10",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "64.10",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "72.50",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "72.50",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "each reduction is rounded by itself (tempting: round the sum of the day)",
+   "group": "business",
+   "rules": [
+    "R2"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-12",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.34",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.17",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": false,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-03-11",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": []
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.17",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "5.66",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-11",
+      "allowance": {
+       "amount": "22.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-12",
+      "allowance": {
+       "amount": "14.17",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [],
+    "total": {
+     "amount": "56.67",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "56.67",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "the local cap is for the day, used up in the order of the claim (tempting: the cap for each receipt)",
+   "group": "business",
+   "rules": [
+    "R4"
+   ],
+   "input": {
+    "first_day": "2026-03-10",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-10",
+      "kind": "local",
+      "amount": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-11",
+      "kind": "local",
+      "amount": {
+       "amount": "39.99",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-3",
+      "day": "2026-03-10",
+      "kind": "local",
+      "amount": {
+       "amount": "22.50",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-4",
+      "day": "2026-03-10",
+      "kind": "local",
+      "amount": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-11",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "25.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "39.99",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "39.99",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-3",
+      "claimed": {
+       "amount": "22.50",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "15.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "7.50",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-4",
+      "claimed": {
+       "amount": "6.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "6.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "107.99",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "107.99",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "the hotel cap is for each receipt: 90.00 and 260.00 for one and two nights (tempting: 350.00 against 330.00 for three nights)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-12",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "nights": 1
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-10",
+      "kind": "hotel",
+      "amount": {
+       "amount": "260.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-11",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-12",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "90.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "260.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "220.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "40.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "394.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "394.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "manager"
+   }
+  },
+  {
+   "why": "receipts we do not pay still count for the approval (tempting: approval by what is paid)",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-10",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "meal",
+      "amount": {
+       "amount": "501.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "501.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "501.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "28.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "28.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "manager"
+   }
+  },
+  {
+   "why": "the allowance does not count for the approval: 500.00 claimed is exactly the limit (tempting: add the allowances)",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-13",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-11",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-12",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-13",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "500.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "612.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "612.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "90 days before the submission is paid, 91 days is late (tempting: count to the end of the trip)",
+   "group": "business",
+   "rules": [
+    "R6"
+   ],
+   "input": {
+    "first_day": "2026-04-01",
+    "last_day": "2026-04-02",
+    "submitted_on": "2026-07-01",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-04-01",
+      "kind": "local",
+      "amount": {
+       "amount": "12.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-04-02",
+      "kind": "local",
+      "amount": {
+       "amount": "13.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-04-01",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-04-02",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "12.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "12.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "13.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "13.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "41.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "41.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "an early ticket is late though the trip is not, and still counts for the approval",
+   "group": "business",
+   "rules": [
+    "R5",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-06-15",
+    "last_day": "2026-06-16",
+    "submitted_on": "2026-06-20",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-10",
+      "kind": "ticket",
+      "amount": {
+       "amount": "480.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-06-15",
+      "kind": "ticket",
+      "amount": {
+       "amount": "35.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-06-15",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-06-16",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "480.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "480.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "35.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "35.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "63.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "63.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "manager"
+   }
+  },
+  {
+   "why": "one hotel receipt cut by a cent: the manager must approve, small as the claim is (tempting: none)",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-10",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "110.01",
+       "currency": "EUR"
+      },
+      "nights": 1
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "110.01",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "110.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.01",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "138.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "138.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "manager"
+   }
+  },
+  {
+   "why": "a late hotel receipt above the cap: nothing is paid, the manager must approve",
+   "group": "business",
+   "rules": [
+    "R3",
+    "R6",
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-01-05",
+    "last_day": "2026-01-07",
+    "submitted_on": "2026-04-30",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "150.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-01-05",
+      "kind": "hotel",
+      "amount": {
+       "amount": "230.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-01-05",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-06",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-07",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "230.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "230.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "56.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "94.00",
+     "currency": "EUR"
+    },
+    "approval": "manager"
+   }
+  },
+  {
+   "why": "above the director limit by a cent; a cut hotel does not bring it back to the manager",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "2000.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "240.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-02",
+      "kind": "ticket",
+      "amount": {
+       "amount": "1760.01",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-11",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "240.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "220.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "20.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "1760.01",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "1760.01",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "2036.01",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "36.01",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "director"
+   }
+  },
+  {
+   "why": "exactly the director limit is still for the manager (tempting: director at the limit)",
+   "group": "business",
+   "rules": [
+    "R7"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "220.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-02",
+      "kind": "ticket",
+      "amount": {
+       "amount": "1780.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "28.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-11",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "220.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "220.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "claimed": {
+       "amount": "1780.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "1780.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "2056.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "2056.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "manager"
+   }
+  },
+  {
+   "why": "the total is exactly the advance: nobody owes anything",
+   "group": "business",
+   "rules": [
+    "R8"
+   ],
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-10",
+    "submitted_on": "2026-03-10",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-10",
+      "kind": "local",
+      "amount": {
+       "amount": "22.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-03-09",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-10",
+      "allowance": {
+       "amount": "14.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "claimed": {
+       "amount": "22.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "22.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "50.00",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "all meals provided every day over the turn of the month",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2"
+   ],
+   "input": {
+    "first_day": "2026-02-26",
+    "last_day": "2026-03-02",
+    "submitted_on": "2026-03-05",
+    "rates": {
+     "full_rate": {
+      "amount": "28.01",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.01",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-02-26",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-02-27",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-02-28",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-03-01",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-03-02",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": true
+     }
+    ],
+    "receipts": []
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-02-26",
+      "allowance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-27",
+      "allowance": {
+       "amount": "0.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-28",
+      "allowance": {
+       "amount": "0.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-01",
+      "allowance": {
+       "amount": "0.01",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-03-02",
+      "allowance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [],
+    "total": {
+     "amount": "0.03",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "0.03",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "none"
+   }
+  },
+  {
+   "why": "a trip of 24 days with 30 receipts",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "first_day": "2026-01-12",
+    "last_day": "2026-02-04",
+    "submitted_on": "2026-04-01",
+    "rates": {
+     "full_rate": {
+      "amount": "33.33",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "16.67",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "3000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-01-12",
+      "breakfast": false,
+      "lunch": false,
+      "dinner": true
+     },
+     {
+      "day": "2026-01-13",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": false
+     },
+     {
+      "day": "2026-01-16",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-01-19",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     },
+     {
+      "day": "2026-01-24",
+      "breakfast": false,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-02-04",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "L-01",
+      "day": "2025-12-18",
+      "kind": "ticket",
+      "amount": {
+       "amount": "412.30",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-02",
+      "day": "2026-01-12",
+      "kind": "hotel",
+      "amount": {
+       "amount": "545.00",
+       "currency": "EUR"
+      },
+      "nights": 5
+     },
+     {
+      "receipt_id": "L-03",
+      "day": "2026-01-17",
+      "kind": "hotel",
+      "amount": {
+       "amount": "560.10",
+       "currency": "EUR"
+      },
+      "nights": 5
+     },
+     {
+      "receipt_id": "L-04",
+      "day": "2026-01-22",
+      "kind": "hotel",
+      "amount": {
+       "amount": "109.99",
+       "currency": "EUR"
+      },
+      "nights": 1
+     },
+     {
+      "receipt_id": "L-05",
+      "day": "2026-01-23",
+      "kind": "hotel",
+      "amount": {
+       "amount": "1331.00",
+       "currency": "EUR"
+      },
+      "nights": 12
+     },
+     {
+      "receipt_id": "L-06",
+      "day": "2026-01-12",
+      "kind": "local",
+      "amount": {
+       "amount": "9.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-07",
+      "day": "2026-01-26",
+      "kind": "local",
+      "amount": {
+       "amount": "22.37",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-08",
+      "day": "2026-01-16",
+      "kind": "meal",
+      "amount": {
+       "amount": "35.74",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-09",
+      "day": "2026-01-30",
+      "kind": "local",
+      "amount": {
+       "amount": "17.11",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-10",
+      "day": "2026-01-20",
+      "kind": "ticket",
+      "amount": {
+       "amount": "30.48",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-11",
+      "day": "2026-02-03",
+      "kind": "local",
+      "amount": {
+       "amount": "12.85",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-12",
+      "day": "2026-01-24",
+      "kind": "local",
+      "amount": {
+       "amount": "25.22",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-13",
+      "day": "2026-01-14",
+      "kind": "meal",
+      "amount": {
+       "amount": "38.59",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-14",
+      "day": "2026-01-28",
+      "kind": "local",
+      "amount": {
+       "amount": "20.96",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-15",
+      "day": "2026-01-18",
+      "kind": "ticket",
+      "amount": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-16",
+      "day": "2026-02-01",
+      "kind": "local",
+      "amount": {
+       "amount": "15.70",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-17",
+      "day": "2026-01-22",
+      "kind": "local",
+      "amount": {
+       "amount": "28.07",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-18",
+      "day": "2026-01-12",
+      "kind": "meal",
+      "amount": {
+       "amount": "10.44",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-19",
+      "day": "2026-01-26",
+      "kind": "local",
+      "amount": {
+       "amount": "23.81",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-20",
+      "day": "2026-01-16",
+      "kind": "ticket",
+      "amount": {
+       "amount": "36.18",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-21",
+      "day": "2026-01-30",
+      "kind": "local",
+      "amount": {
+       "amount": "18.55",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-22",
+      "day": "2026-01-20",
+      "kind": "local",
+      "amount": {
+       "amount": "31.92",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-23",
+      "day": "2026-02-03",
+      "kind": "meal",
+      "amount": {
+       "amount": "13.29",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-24",
+      "day": "2026-01-24",
+      "kind": "local",
+      "amount": {
+       "amount": "26.66",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-25",
+      "day": "2026-01-14",
+      "kind": "ticket",
+      "amount": {
+       "amount": "39.03",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-26",
+      "day": "2026-01-28",
+      "kind": "local",
+      "amount": {
+       "amount": "21.40",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-27",
+      "day": "2026-01-18",
+      "kind": "local",
+      "amount": {
+       "amount": "34.77",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-28",
+      "day": "2026-02-01",
+      "kind": "meal",
+      "amount": {
+       "amount": "16.14",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-29",
+      "day": "2026-01-22",
+      "kind": "local",
+      "amount": {
+       "amount": "29.51",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-30",
+      "day": "2026-01-12",
+      "kind": "ticket",
+      "amount": {
+       "amount": "11.88",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-01-12",
+      "allowance": {
+       "amount": "3.34",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-13",
+      "allowance": {
+       "amount": "13.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-14",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-15",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-16",
+      "allowance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-17",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-18",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-19",
+      "allowance": {
+       "amount": "26.66",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-20",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-21",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-22",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-23",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-24",
+      "allowance": {
+       "amount": "6.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-25",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-26",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-27",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-28",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-29",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-30",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-31",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-01",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-02",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-03",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-04",
+      "allowance": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "L-01",
+      "claimed": {
+       "amount": "412.30",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "412.30",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-02",
+      "claimed": {
+       "amount": "545.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "545.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-03",
+      "claimed": {
+       "amount": "560.10",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "550.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "10.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-04",
+      "claimed": {
+       "amount": "109.99",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "109.99",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-05",
+      "claimed": {
+       "amount": "1331.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "1320.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "11.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-06",
+      "claimed": {
+       "amount": "9.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "9.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-07",
+      "claimed": {
+       "amount": "22.37",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "22.37",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-08",
+      "claimed": {
+       "amount": "35.74",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "35.74",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-09",
+      "claimed": {
+       "amount": "17.11",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "17.11",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-10",
+      "claimed": {
+       "amount": "30.48",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "30.48",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-11",
+      "claimed": {
+       "amount": "12.85",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "12.85",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-12",
+      "claimed": {
+       "amount": "25.22",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "25.22",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-13",
+      "claimed": {
+       "amount": "38.59",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "38.59",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-14",
+      "claimed": {
+       "amount": "20.96",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "20.96",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-15",
+      "claimed": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-16",
+      "claimed": {
+       "amount": "15.70",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "15.70",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-17",
+      "claimed": {
+       "amount": "28.07",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "28.07",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-18",
+      "claimed": {
+       "amount": "10.44",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "10.44",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-19",
+      "claimed": {
+       "amount": "23.81",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "17.63",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "6.18",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-20",
+      "claimed": {
+       "amount": "36.18",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "36.18",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-21",
+      "claimed": {
+       "amount": "18.55",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "18.55",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-22",
+      "claimed": {
+       "amount": "31.92",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "31.92",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-23",
+      "claimed": {
+       "amount": "13.29",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "13.29",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-24",
+      "claimed": {
+       "amount": "26.66",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "14.78",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "11.88",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-25",
+      "claimed": {
+       "amount": "39.03",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "39.03",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-26",
+      "claimed": {
+       "amount": "21.40",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "19.04",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "2.36",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-27",
+      "claimed": {
+       "amount": "34.77",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "34.77",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-28",
+      "claimed": {
+       "amount": "16.14",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "16.14",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-29",
+      "claimed": {
+       "amount": "29.51",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "11.93",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "17.58",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-30",
+      "claimed": {
+       "amount": "11.88",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "11.88",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "3635.73",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "1135.73",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "approval": "director"
+   }
+  },
+  {
+   "why": "the same trip submitted three weeks later: the first weeks are late",
+   "group": "business",
+   "rules": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8"
+   ],
+   "input": {
+    "first_day": "2026-01-12",
+    "last_day": "2026-02-04",
+    "submitted_on": "2026-04-22",
+    "rates": {
+     "full_rate": {
+      "amount": "33.33",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "16.67",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "3000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "2500.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-01-12",
+      "breakfast": false,
+      "lunch": false,
+      "dinner": true
+     },
+     {
+      "day": "2026-01-13",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": false
+     },
+     {
+      "day": "2026-01-16",
+      "breakfast": true,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-01-19",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     },
+     {
+      "day": "2026-01-24",
+      "breakfast": false,
+      "lunch": true,
+      "dinner": true
+     },
+     {
+      "day": "2026-02-04",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "L-01",
+      "day": "2025-12-18",
+      "kind": "ticket",
+      "amount": {
+       "amount": "412.30",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-02",
+      "day": "2026-01-12",
+      "kind": "hotel",
+      "amount": {
+       "amount": "545.00",
+       "currency": "EUR"
+      },
+      "nights": 5
+     },
+     {
+      "receipt_id": "L-03",
+      "day": "2026-01-17",
+      "kind": "hotel",
+      "amount": {
+       "amount": "560.10",
+       "currency": "EUR"
+      },
+      "nights": 5
+     },
+     {
+      "receipt_id": "L-04",
+      "day": "2026-01-22",
+      "kind": "hotel",
+      "amount": {
+       "amount": "109.99",
+       "currency": "EUR"
+      },
+      "nights": 1
+     },
+     {
+      "receipt_id": "L-05",
+      "day": "2026-01-23",
+      "kind": "hotel",
+      "amount": {
+       "amount": "1331.00",
+       "currency": "EUR"
+      },
+      "nights": 12
+     },
+     {
+      "receipt_id": "L-06",
+      "day": "2026-01-12",
+      "kind": "local",
+      "amount": {
+       "amount": "9.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-07",
+      "day": "2026-01-26",
+      "kind": "local",
+      "amount": {
+       "amount": "22.37",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-08",
+      "day": "2026-01-16",
+      "kind": "meal",
+      "amount": {
+       "amount": "35.74",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-09",
+      "day": "2026-01-30",
+      "kind": "local",
+      "amount": {
+       "amount": "17.11",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-10",
+      "day": "2026-01-20",
+      "kind": "ticket",
+      "amount": {
+       "amount": "30.48",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-11",
+      "day": "2026-02-03",
+      "kind": "local",
+      "amount": {
+       "amount": "12.85",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-12",
+      "day": "2026-01-24",
+      "kind": "local",
+      "amount": {
+       "amount": "25.22",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-13",
+      "day": "2026-01-14",
+      "kind": "meal",
+      "amount": {
+       "amount": "38.59",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-14",
+      "day": "2026-01-28",
+      "kind": "local",
+      "amount": {
+       "amount": "20.96",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-15",
+      "day": "2026-01-18",
+      "kind": "ticket",
+      "amount": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-16",
+      "day": "2026-02-01",
+      "kind": "local",
+      "amount": {
+       "amount": "15.70",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-17",
+      "day": "2026-01-22",
+      "kind": "local",
+      "amount": {
+       "amount": "28.07",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-18",
+      "day": "2026-01-12",
+      "kind": "meal",
+      "amount": {
+       "amount": "10.44",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-19",
+      "day": "2026-01-26",
+      "kind": "local",
+      "amount": {
+       "amount": "23.81",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-20",
+      "day": "2026-01-16",
+      "kind": "ticket",
+      "amount": {
+       "amount": "36.18",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-21",
+      "day": "2026-01-30",
+      "kind": "local",
+      "amount": {
+       "amount": "18.55",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-22",
+      "day": "2026-01-20",
+      "kind": "local",
+      "amount": {
+       "amount": "31.92",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-23",
+      "day": "2026-02-03",
+      "kind": "meal",
+      "amount": {
+       "amount": "13.29",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-24",
+      "day": "2026-01-24",
+      "kind": "local",
+      "amount": {
+       "amount": "26.66",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-25",
+      "day": "2026-01-14",
+      "kind": "ticket",
+      "amount": {
+       "amount": "39.03",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-26",
+      "day": "2026-01-28",
+      "kind": "local",
+      "amount": {
+       "amount": "21.40",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-27",
+      "day": "2026-01-18",
+      "kind": "local",
+      "amount": {
+       "amount": "34.77",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-28",
+      "day": "2026-02-01",
+      "kind": "meal",
+      "amount": {
+       "amount": "16.14",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-29",
+      "day": "2026-01-22",
+      "kind": "local",
+      "amount": {
+       "amount": "29.51",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "L-30",
+      "day": "2026-01-12",
+      "kind": "ticket",
+      "amount": {
+       "amount": "11.88",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": {
+    "days": [
+     {
+      "day": "2026-01-12",
+      "allowance": {
+       "amount": "3.34",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-13",
+      "allowance": {
+       "amount": "13.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-14",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-15",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-16",
+      "allowance": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-17",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-18",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-19",
+      "allowance": {
+       "amount": "26.66",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-20",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-21",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-22",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-23",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-24",
+      "allowance": {
+       "amount": "6.67",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-25",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-26",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-27",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-28",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-29",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-30",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-01-31",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-01",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-02",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-03",
+      "allowance": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "day": "2026-02-04",
+      "allowance": {
+       "amount": "10.00",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "L-01",
+      "claimed": {
+       "amount": "412.30",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "412.30",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-02",
+      "claimed": {
+       "amount": "545.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "545.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-03",
+      "claimed": {
+       "amount": "560.10",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "560.10",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-04",
+      "claimed": {
+       "amount": "109.99",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "109.99",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-05",
+      "claimed": {
+       "amount": "1331.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "1320.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "11.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-06",
+      "claimed": {
+       "amount": "9.00",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "9.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-07",
+      "claimed": {
+       "amount": "22.37",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "22.37",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-08",
+      "claimed": {
+       "amount": "35.74",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "35.74",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-09",
+      "claimed": {
+       "amount": "17.11",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "17.11",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-10",
+      "claimed": {
+       "amount": "30.48",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "30.48",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-11",
+      "claimed": {
+       "amount": "12.85",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "12.85",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-12",
+      "claimed": {
+       "amount": "25.22",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "25.22",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-13",
+      "claimed": {
+       "amount": "38.59",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "38.59",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-14",
+      "claimed": {
+       "amount": "20.96",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "20.96",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-15",
+      "claimed": {
+       "amount": "33.33",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "33.33",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-16",
+      "claimed": {
+       "amount": "15.70",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "15.70",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-17",
+      "claimed": {
+       "amount": "28.07",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "28.07",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-18",
+      "claimed": {
+       "amount": "10.44",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "10.44",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-19",
+      "claimed": {
+       "amount": "23.81",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "17.63",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "6.18",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-20",
+      "claimed": {
+       "amount": "36.18",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "36.18",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-21",
+      "claimed": {
+       "amount": "18.55",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "18.55",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-22",
+      "claimed": {
+       "amount": "31.92",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "31.92",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-23",
+      "claimed": {
+       "amount": "13.29",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "13.29",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-24",
+      "claimed": {
+       "amount": "26.66",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "14.78",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "11.88",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-25",
+      "claimed": {
+       "amount": "39.03",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "39.03",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-26",
+      "claimed": {
+       "amount": "21.40",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "19.04",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "2.36",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-27",
+      "claimed": {
+       "amount": "34.77",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "34.77",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-28",
+      "claimed": {
+       "amount": "16.14",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "16.14",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-29",
+      "claimed": {
+       "amount": "29.51",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "11.93",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "17.58",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "L-30",
+      "claimed": {
+       "amount": "11.88",
+       "currency": "EUR"
+      },
+      "paid": {
+       "amount": "0.00",
+       "currency": "EUR"
+      },
+      "not_paid": {
+       "amount": "11.88",
+       "currency": "EUR"
+      }
+     }
+    ],
+    "total": {
+     "amount": "2314.14",
+     "currency": "EUR"
+    },
+    "to_employee": {
+     "amount": "0.00",
+     "currency": "EUR"
+    },
+    "to_company": {
+     "amount": "185.86",
+     "currency": "EUR"
+    },
+    "approval": "director"
+   }
+  },
+  {
+   "why": "a receipt amount written as a number",
+   "group": "bad",
+   "kind": "amount as number",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": 89.9,
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a receipt amount finer than a cent",
+   "group": "bad",
+   "kind": "third decimal",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.905",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a comment on a receipt, which the document does not have",
+   "group": "bad",
+   "kind": "unknown field",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 0,
+      "comment": "return trip"
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "the advance written twice",
+   "group": "bad",
+   "kind": "key twice",
+   "text": "{\n \"first_day\": \"2026-03-09\",\n \"last_day\": \"2026-03-11\",\n \"submitted_on\": \"2026-03-16\",\n \"rates\": {\n  \"full_rate\": {\n   \"amount\": \"28.00\",\n   \"currency\": \"EUR\"\n  },\n  \"partial_rate\": {\n   \"amount\": \"14.00\",\n   \"currency\": \"EUR\"\n  },\n  \"hotel_cap\": {\n   \"amount\": \"110.00\",\n   \"currency\": \"EUR\"\n  },\n  \"local_cap\": {\n   \"amount\": \"40.00\",\n   \"currency\": \"EUR\"\n  },\n  \"manager_limit\": {\n   \"amount\": \"500.00\",\n   \"currency\": \"EUR\"\n  },\n  \"director_limit\": {\n   \"amount\": \"2000.00\",\n   \"currency\": \"EUR\"\n  }\n },\n \"advance\": {\n  \"amount\": \"200.00\",\n  \"currency\": \"EUR\"\n },\n \"advance\": {\"amount\": \"0.00\", \"currency\": \"EUR\"},\n \"meals\": [\n  {\n   \"day\": \"2026-03-10\",\n   \"breakfast\": true,\n   \"lunch\": false,\n   \"dinner\": false\n  }\n ],\n \"receipts\": [\n  {\n   \"receipt_id\": \"B-1\",\n   \"day\": \"2026-03-09\",\n   \"kind\": \"ticket\",\n   \"amount\": {\n    \"amount\": \"89.90\",\n    \"currency\": \"EUR\"\n   },\n   \"nights\": 0\n  },\n  {\n   \"receipt_id\": \"B-2\",\n   \"day\": \"2026-03-09\",\n   \"kind\": \"hotel\",\n   \"amount\": {\n    \"amount\": \"210.00\",\n    \"currency\": \"EUR\"\n   },\n   \"nights\": 2\n  }\n ]\n}",
+   "expected": "ERROR"
+  },
+  {
+   "why": "a receipt in Swiss francs",
+   "group": "bad",
+   "kind": "other currency",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "CHF"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a receipt without its number of nights",
+   "group": "bad",
+   "kind": "missing field",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      }
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a hotel dated before the trip: only a ticket may be",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-08",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a ticket dated after the trip",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-12",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a ticket with nights",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 1
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "meals provided on a day after the trip",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-12",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a receipt number that is there twice",
+   "group": "bad",
+   "kind": "broken rule",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": true,
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "a claim submitted on 31 April",
+   "group": "bad",
+   "kind": "impossible date",
+   "input": {
+    "first_day": "2026-04-14",
+    "last_day": "2026-04-14",
+    "submitted_on": "2026-04-31",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "100.00",
+     "currency": "EUR"
+    },
+    "meals": [],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-04-14",
+      "kind": "local",
+      "amount": {
+       "amount": "31.50",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-04-14",
+      "kind": "meal",
+      "amount": {
+       "amount": "46.00",
+       "currency": "EUR"
+      },
+      "nights": 0
+     }
+    ]
+   },
+   "expected": "ERROR"
+  },
+  {
+   "why": "breakfast written as a text",
+   "group": "bad",
+   "kind": "text as yes or no",
+   "input": {
+    "first_day": "2026-03-09",
+    "last_day": "2026-03-11",
+    "submitted_on": "2026-03-16",
+    "rates": {
+     "full_rate": {
+      "amount": "28.00",
+      "currency": "EUR"
+     },
+     "partial_rate": {
+      "amount": "14.00",
+      "currency": "EUR"
+     },
+     "hotel_cap": {
+      "amount": "110.00",
+      "currency": "EUR"
+     },
+     "local_cap": {
+      "amount": "40.00",
+      "currency": "EUR"
+     },
+     "manager_limit": {
+      "amount": "500.00",
+      "currency": "EUR"
+     },
+     "director_limit": {
+      "amount": "2000.00",
+      "currency": "EUR"
+     }
+    },
+    "advance": {
+     "amount": "200.00",
+     "currency": "EUR"
+    },
+    "meals": [
+     {
+      "day": "2026-03-10",
+      "breakfast": "true",
+      "lunch": false,
+      "dinner": false
+     }
+    ],
+    "receipts": [
+     {
+      "receipt_id": "B-1",
+      "day": "2026-03-09",
+      "kind": "ticket",
+      "amount": {
+       "amount": "89.90",
+       "currency": "EUR"
+      },
+      "nights": 0
+     },
+     {
+      "receipt_id": "B-2",
+      "day": "2026-03-09",
+      "kind": "hotel",
+      "amount": {
+       "amount": "210.00",
+       "currency": "EUR"
+      },
+      "nights": 2
+     }
+    ]
+   },
+   "expected": "ERROR"
+  }
+ ]
+}
