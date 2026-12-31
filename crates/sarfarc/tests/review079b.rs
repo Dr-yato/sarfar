@@ -216,8 +216,11 @@ fn steps_taken(src: &str) -> u64 {
     end["steps"].as_u64().unwrap()
 }
 
-/// Nanoseconds per step of an endless program between `from` and `to`
-/// steps, the least of three tries, so a busy machine slows it less.
+/// Nanoseconds per step of an endless program from `from` steps on, the
+/// least of three tries, so a busy machine slows it less. `to` steps are run,
+/// or as many more as it takes for them to last a while: 8,000,000 steps in
+/// registers (v0.89) take 40 ms, and one pause of a busy machine in the run
+/// of `from` steps made them 0.
 fn ns_per_step(src: &str, extra: &RunOptions, from: u64, to: u64) -> f64 {
     let run = |n: u64| {
         let options = RunOptions {
@@ -236,16 +239,31 @@ fn ns_per_step(src: &str, extra: &RunOptions, from: u64, to: u64) -> f64 {
         took
     };
     let best = |n: u64| (0..3).map(|_| run(n)).fold(f64::MAX, f64::min);
-    (best(to) - best(from)).max(0.0) * 1e9 / (to - from) as f64
+    let least = best(from);
+    let mut to = to;
+    loop {
+        let took = best(to) - least;
+        if took >= 0.25 {
+            return took * 1e9 / (to - from) as f64;
+        }
+        assert!(to < 1 << 32, "{to} steps took {took} s");
+        to *= 4;
+    }
 }
 
 /// Asserts that the costly form of a program runs within `factor` of
-/// the time per step of its cheap form.
-fn same_cost(label: &str, cheap: f64, costly: f64, factor: f64) {
-    assert!(
-        costly < cheap * factor + 50.0,
-        "{label}: {costly:.0} ns per step against {cheap:.0} ns"
-    );
+/// the time per step of its cheap form. A busy machine may slow one of them
+/// down in one try; a cost that grows is there in each.
+fn same_cost(label: &str, factor: f64, cheap: impl Fn() -> f64, costly: impl Fn() -> f64) {
+    let mut tries = Vec::new();
+    for _ in 0..3 {
+        let (cheap, costly) = (cheap(), costly());
+        if costly < cheap * factor + 50.0 {
+            return;
+        }
+        tries.push(format!("{costly:.0} against {cheap:.0}"));
+    }
+    panic!("{label}, ns per step: {}", tries.join(", "));
 }
 
 #[test]
@@ -277,9 +295,12 @@ fn reading_a_constant_costs_the_same_at_any_depth_of_recursion() {
             "const K := 1\n\nspin() -> int {{\n    mut n := 0\n    while true {{\n        n = n + K\n    }}\n    return n\n}}\n\ndeep(d: int) -> int {{\n    if d == 0 {{\n        return spin()\n    }}\n    return deep(d - 1)\n}}\n\nmain {{\n    echo(deep({depth}))\n}}\n"
         )
     };
-    let shallow = ns_per_step(&program(10), &RunOptions::default(), 400_000, 1_400_000);
-    let deep = ns_per_step(&program(20_000), &RunOptions::default(), 400_000, 1_400_000);
-    same_cost("depth 20,000", shallow, deep, 8.0);
+    same_cost(
+        "depth 20,000",
+        8.0,
+        || ns_per_step(&program(10), &RunOptions::default(), 400_000, 1_400_000),
+        || ns_per_step(&program(20_000), &RunOptions::default(), 400_000, 1_400_000),
+    );
 }
 
 #[test]
@@ -306,9 +327,12 @@ fn reading_a_variable_costs_the_same_inside_many_blocks() {
     };
     // Enough steps that one pause of a busy machine is little for each
     // (v0.84: a step takes about 15 ns).
-    let flat = ns_per_step(&program(0), &RunOptions::default(), 200_000, 8_200_000);
-    let nested = ns_per_step(&program(400), &RunOptions::default(), 200_000, 8_200_000);
-    same_cost("400 blocks", flat, nested, 8.0);
+    same_cost(
+        "400 blocks",
+        8.0,
+        || ns_per_step(&program(0), &RunOptions::default(), 200_000, 8_200_000),
+        || ns_per_step(&program(400), &RunOptions::default(), 200_000, 8_200_000),
+    );
 }
 
 #[test]
@@ -329,9 +353,12 @@ fn reading_the_last_of_many_fields_costs_what_the_first_does() {
     // Reading the 5,000 long names takes about 900 ms before the first step,
     // and the 1,000,000 steps that were timed until v0.89 take 16 ms now, so
     // what was measured was how evenly a busy machine reads.
-    let few = ns_per_step(&program(4), &RunOptions::default(), 200_000, 20_200_000);
-    let many = ns_per_step(&program(5000), &RunOptions::default(), 200_000, 20_200_000);
-    same_cost("5,000 fields", few, many, 8.0);
+    same_cost(
+        "5,000 fields",
+        8.0,
+        || ns_per_step(&program(4), &RunOptions::default(), 200_000, 20_200_000),
+        || ns_per_step(&program(5000), &RunOptions::default(), 200_000, 20_200_000),
+    );
 }
 
 #[test]
@@ -344,9 +371,12 @@ fn counting_a_clause_that_held_costs_the_same_however_many_there_are() {
             "f(x: int) -> int\n{clauses}{{\n    return x\n}}\n\nmain {{\n    mut n := 0\n    while true {{\n        n = n + f(1)\n    }}\n}}\n"
         )
     };
-    let few = ns_per_step(&program(30), &audited(), 200_000, 1_200_000);
-    let many = ns_per_step(&program(3000), &audited(), 200_000, 1_200_000);
-    same_cost("3,000 clauses", few, many, 8.0);
+    same_cost(
+        "3,000 clauses",
+        8.0,
+        || ns_per_step(&program(30), &audited(), 200_000, 1_200_000),
+        || ns_per_step(&program(3000), &audited(), 200_000, 1_200_000),
+    );
 }
 
 #[test]
@@ -357,18 +387,23 @@ fn a_long_string_literal_costs_steps_for_its_bytes() {
             "a".repeat(len)
         ))
     };
-    let short = ns_per_step(&program(1), &RunOptions::default(), 200_000, 1_200_000);
-    let long = ns_per_step(
-        &program(1 << 20),
-        &RunOptions::default(),
-        200_000,
-        1_200_000,
-    );
     // A step of the short one is a turn in registers since v0.89, and one of
     // the long one the copy of 1 KiB into memory that the system hands out
     // anew each time, which took 510 ns on a slow Windows machine beside 52.
     // Without the charge a step of it would take a hundred times as long.
-    same_cost("a 1 MiB literal", short, long, 30.0);
+    same_cost(
+        "a 1 MiB literal",
+        30.0,
+        || ns_per_step(&program(1), &RunOptions::default(), 200_000, 1_200_000),
+        || {
+            ns_per_step(
+                &program(1 << 20),
+                &RunOptions::default(),
+                200_000,
+                1_200_000,
+            )
+        },
+    );
     // Deterministically: each run of the literal costs a step per 1,024
     // bytes.
     let once = |len: usize| {
