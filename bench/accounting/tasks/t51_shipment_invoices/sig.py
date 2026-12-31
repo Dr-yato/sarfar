@@ -167,8 +167,7 @@ def read_request(text: str) -> BillingRequest:
 
 
 def compute(request: BillingRequest) -> Billing:
-    """The invoices and the held shipments. Raise ValueError when the request must be refused for a reason
-    that no check above covers."""
+    """The invoices and the held shipments. Raise ValueError when the request must be refused."""
     ...
 
 

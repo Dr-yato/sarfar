@@ -7,7 +7,7 @@ Each morning we match the bank statement to the open invoices. You get the openi
 - **Money out.** A line with a negative amount (fees, payments to suppliers) is matched to nothing.
 - **References.** A line that names at least one invoice of the request pays the invoices it names and no others. Numbers we do not know are ignored. It pays them by due date, earliest first, not in the order in which they are named. This holds whoever pays.
 - **No usable reference.** Then we go by the customer. If one of the customer's invoices has exactly the line's amount open, the line pays that one. Otherwise it pays the customer's open invoices by due date, earliest first. Without a customer, nothing is matched.
-- **Ties.** Among several invoices of exactly that amount, the earliest due date wins; on the same due date, the order of the request decides.
+- **Ties.** Among several invoices of exactly that amount, the earliest due date wins. Wherever we go by due date, invoices with the same due date come in the order of the request.
 - **Paying.** Each invoice in turn takes what is open on it, as far as the money goes. What is left over stays unapplied, however little it is: it goes to no other invoice and is no gain. An invoice settled by an earlier line takes nothing, so a double payment stays unapplied.
 - **Tolerance.** If a line pays an invoice but not all of it, and what is left is within the tolerance, we write the rest off and the invoice is settled. The tolerance of an invoice is the tolerance amount or the percentage of its original amount (rounded commercially to the cent), whichever is less. An invoice that gets no money from a line is not written off by it, however little is open.
 

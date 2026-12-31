@@ -145,8 +145,7 @@ def read_request(text: str) -> ScheduleRequest:
 
 
 def compute(request: ScheduleRequest) -> Schedule:
-    """The schedule of the year. Raise ValueError when the request must be refused for a reason that no check
-    above covers."""
+    """The schedule of the year. Raise ValueError when the request must be refused."""
     ...
 
 

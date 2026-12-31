@@ -16,11 +16,11 @@ The schedule has one row for each asset we owned on at least one day of the year
 The whole request is refused, without a result, for any of these, also when the asset would not be on the schedule.
 
 Business:
-- a new useful life that has already run out on 31 December before the change takes effect;
+- a new useful life that has already run out on 31 December before the change takes effect, whatever the year of the schedule;
 - a change decided before the purchase or after the sale, or a sale before the purchase;
 - a cost of zero or less, a residual value below zero or above the cost, negative proceeds;
 - a useful life, old or new, of less than one month;
-- an asset number that is there twice, or a year before 1900 or after 2200.
+- an asset number that is there twice, or a year of the schedule before 1900 or after 2200.
 
 Bad data:
 - an amount written as a number: they are strings;

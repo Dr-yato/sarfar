@@ -271,8 +271,7 @@ def read_request(text: str) -> RebateRequest:
 
 
 def compute(request: RebateRequest) -> Rebates:
-    """The rebates of the year. Raise ValueError when the request must be refused for a reason that no check
-    above covers."""
+    """The rebates of the year. Raise ValueError when the request must be refused."""
     net = {d.number: d.amount for d in request.documents if d.kind == "invoice"}   # each invoice less its returns
     for d in request.documents:
         if d.kind == "return":
