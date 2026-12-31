@@ -28,6 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SARFAR = os.environ.get("SARFAR_BIN", str(HERE.parent.parent / "target" / "release" / "sarfar"))
 SARFAR_CARD = Path(os.environ.get("SARFAR_CARD", str(HERE / "cards" / "sarfar.md")))   # the card must match SARFAR_BIN
+PYTHON_CARD = Path(os.environ.get("PYTHON_CARD", str(HERE / "cards" / "python.md")))
 MODEL = os.environ.get("BENCH_MODEL", "claude-sonnet-5-5")   # the main runs use Sonnet 5.5
 MAX_ATTEMPTS = 5
 CASE_TIMEOUT = 10
@@ -64,6 +65,10 @@ def task_meta(task):
 RULES_REFUSE = {
     "sarfar": "A request that must be refused is refused by the declarations before your code runs, or by your code: return `Result.Err` with any message, where the function returns a `Result`. ",
     "python": "A request that must be refused is refused by a `ValueError` with any message, from the given checks or from your code. "}
+
+
+def card_of(lang):
+    return SARFAR_CARD if lang == "sarfar" else PYTHON_CARD
 
 
 def is_rules(task):
@@ -286,7 +291,7 @@ def json_examples(t):
 def json_prompt(lang, task, t, prev=None, feedback=None):
     L = LANGS[lang]
     fn = task_meta(task)["function"]
-    card = (SARFAR_CARD if lang == "sarfar" else HERE / "cards" / f"{lang}.md").read_text()
+    card = card_of(lang).read_text()
     extra = "and types " if lang == "sarfar" else ", classes "
     if lang == "sarfar":
         how = (f"The file is saved as `solution.sfr`. A test program calls it with `sarfar call solution.sfr {fn} --args-file document.json`: "
@@ -315,7 +320,7 @@ def prompt(lang, task, t, prev=None, feedback=None):
     if is_json(task):
         return json_prompt(lang, task, t, prev, feedback)
     L = LANGS[lang]
-    card = (SARFAR_CARD if lang == "sarfar" else HERE / "cards" / f"{lang}.md").read_text()
+    card = card_of(lang).read_text()
     extra = "and types " if lang == "sarfar" else ", classes "
     no_main = "Do not write a `main` block." if lang == "sarfar" else "Do not write code that runs on import (no tests, no `if __name__ == ...`)."
     p = (f"You will write a {L['name']} function to a specification.\n\n# {L['name']} reference\n\n{card}\n\n"
@@ -457,12 +462,14 @@ def main():
                 print(f"{task} {lang}: {sum(r['status'] == 'pass' for r in res)}/{len(res)}")
         sys.exit(1 if bad else 0)
     if any(is_rules(task) for task in tasks):
+        if (SARFAR_CARD.name, PYTHON_CARD.name) != ("sarfar-0.91.md", "python-5.md"):
+            sys.exit("round 5 uses SARFAR_CARD=cards/sarfar-0.91.md and PYTHON_CARD=cards/python-5.md")
         check_freeze()
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     outdir = Path(a.out) if a.out else HERE / "results" / f"run-{stamp}"
     (outdir / "code").mkdir(parents=True, exist_ok=True)
     (outdir / "config.json").write_text(json.dumps({"model": MODEL, "max_attempts": MAX_ATTEMPTS, "reps": a.reps,
-                                                    "tasks": tasks, "langs": a.langs.split(","), "sarfar_card": SARFAR_CARD.name, "sarfar": subprocess.run([SARFAR, "--version"], capture_output=True, text=True).stdout.strip(),
+                                                    "tasks": tasks, "langs": a.langs.split(","), "sarfar_card": SARFAR_CARD.name, "python_card": PYTHON_CARD.name, "sarfar": subprocess.run([SARFAR, "--version"], capture_output=True, text=True).stdout.strip(),
                                                     "python": sys.version.split()[0]}, indent=1))
     jobs = [(lang, task, rep) for rep in range(1, a.reps + 1) for task in tasks for lang in a.langs.split(",")]
     if (outdir / "runs.jsonl").exists():   # resume: keep finished runs, redo the ones that hit a harness error

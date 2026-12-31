@@ -1,0 +1,84 @@
+// A made-up task solved from cards/sarfar-0.91.md alone (the task: across.py).
+struct Member {
+    name: string,
+    kind: string,
+    fees: money[EUR]
+    invariant kind == "adult" || kind == "child"
+    invariant sign(fees) >= 0
+}
+
+struct Loan {
+    title: string,
+    due: date
+}
+
+struct Wish {
+    title: string,
+    price: money[EUR],
+    days: Option[int]
+    invariant sign(price) > 0
+}
+
+struct Lent {
+    title: string,
+    due: date
+}
+
+struct Answer {
+    lent: [Lent],
+    waiting: [string],
+    deposit: money[EUR],
+    next_due: Option[date]
+}
+
+@entry
+lend(member: Member, today: date, open_loans: [Loan], wishes: [Wish], deposit_rate: decimal) -> Result[Answer, string]
+    requires deposit_rate >= 0d && deposit_rate <= 1d
+    ensures len(result.lent) + len(result.waiting) == len(wishes)
+    ensures len(result.lent) + len(open_loans) <= limit_of(member.kind) || len(result.lent) == 0
+    ensures all(&result.lent, fn(l) { l.due > today })
+{
+    if member.fees > money(10d, "EUR") {
+        return Result.Err(error: "{member.name} owes {member.fees}")
+    }
+    if any(&open_loans, fn(l) { l.due < today }) {
+        return Result.Err(error: "a loan is overdue")
+    }
+    room := limit_of(member.kind) - len(open_loans)
+    mut lent: [Lent] := []
+    mut waiting: [string] := []
+    mut prices: [money[EUR]] := []
+    for w in &wishes {
+        if len(lent) < room && !has(open_loans, w.title) {
+            lent.push(Lent(title: w.title, due: add_days(today, w.days.unwrap_or(28))))
+            prices.push(w.price)
+        } else {
+            waiting.push(w.title)
+        }
+    }
+    deposit := mul(sum(prices, money(0d, "EUR")), deposit_rate, Rounding.HalfUp)
+    return Result.Ok(value: Answer(next_due: earliest(open_loans, lent), lent: lent, waiting: waiting, deposit: deposit))
+}
+
+limit_of(kind: string) -> int {
+    return if kind == "child" { 2 } else { 4 }
+}
+
+has(loans: [Loan], title: string) -> bool {
+    return any(&loans, fn(l) { l.title == title })
+}
+
+earliest(loans: [Loan], lent: [Lent]) -> Option[date] {
+    mut dues: [date] := []
+    for l in loans { dues.push(l.due) }
+    add_dues(&mut dues, lent)
+    if len(dues) == 0 {
+        return Option.None
+    }
+    sort(&mut dues)
+    return Option.Some(value: dues[0])
+}
+
+add_dues(dues: &mut [date], lent: [Lent]) {
+    for l in lent { push(dues, l.due) }
+}
