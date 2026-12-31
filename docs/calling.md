@@ -71,7 +71,7 @@ The path starts at the object, so `$.net` is the parameter `net`; the line and c
 
 ### A decimal is a string, not a number
 
-*Proposed after v0.91.1, not released.* SARFAR reads every digit of a number exactly, but many programs keep a JSON number as a binary float, and one that did has changed the number before it got here: `90071992547409.93` is sent as `90071992547409.94`, and `0.1 + 0.2` as `0.30000000000000004`. Both look like any other number, and nothing can tell. So the arguments of a call take a `decimal` and the amount of a `money` only in the form `to_json` writes, a string:
+*New in the release after v0.91.1, and a [breaking change](../CHANGELOG.md): until v0.91.1 a number was accepted here.* SARFAR reads every digit of a number exactly, but many programs keep a JSON number as a binary float, and one that did has changed the number before it got here: `90071992547409.93` is sent as `90071992547409.94`, and `0.1 + 0.2` as `0.30000000000000004`. Both look like any other number, and nothing can tell. So the arguments of a call take a `decimal` and the amount of a `money` only in the form `to_json` writes, a string:
 
 ```console
 $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": 90071992547409.94, "currency": "EUR"}, "rate": "0.19"}'

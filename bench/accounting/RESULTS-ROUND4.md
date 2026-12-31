@@ -1,5 +1,10 @@
 # Fourth round: ERP tasks that read and write JSON, on SARFAR 0.78 (2026-12-21)
 
+> **Note added on 2026-12-31.** This round measured SARFAR 0.78, which reads an amount from a JSON number. That held
+> up to v0.91.1. The release after it refuses such a number in the arguments of a call unless `--numbers` is given
+> ([release notes](../../CHANGELOG.md)). The three rows "as the JSON number" below therefore describe the old behaviour.
+> The figures are left as they were measured; the round was not run again.
+
 Earlier rounds: [RESULTS.md](RESULTS.md) (SARFAR 0.67 against Python), [RESULTS-RERUN.md](RESULTS-RERUN.md)
 (0.67 against 0.70) and [RESULTS-ROUND3.md](RESULTS-ROUND3.md) (banking tasks, 0.74). In those rounds a
 test program built the values and handed them to the function. Since then the language gained four

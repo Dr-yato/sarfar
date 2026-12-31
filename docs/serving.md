@@ -39,7 +39,7 @@ $ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Team", "se
 
 A function that is not marked `@entry` cannot be called, and the server does not say whether there is one: it gives the same 404 for it as for a name nobody declared.
 
-**Decimals and amounts are strings in a body**, `"0.19"`, as they are in the answer. A JSON number there is a 422 (`SFR-E0122`), because a client that keeps numbers as binary floats has changed some of them before they are sent, and the server could not tell ([calling.md](calling.md#a-decimal-is-a-string-not-a-number); proposed after v0.91.1, not released). For clients that keep every digit, start the server with `--numbers`: it then takes strings and numbers, at `/call/NAME` and from an agent's tools, and writes numbers. `/entries`, `/openapi.json`, and `tools/list` say which of the two this server does. No request can choose.
+**Decimals and amounts are strings in a body**, `"0.19"`, as they are in the answer. A JSON number there is a 422 (`SFR-E0122`), because a client that keeps numbers as binary floats has changed some of them before they are sent, and the server could not tell ([calling.md](calling.md#a-decimal-is-a-string-not-a-number); new in the release after v0.91.1, a [breaking change](../CHANGELOG.md)). For clients that keep every digit, start the server with `--numbers`: it then takes strings and numbers, at `/call/NAME` and from an agent's tools, and writes numbers. `/entries`, `/openapi.json`, and `tools/list` say which of the two this server does. No request can choose.
 
 ## The answer
 

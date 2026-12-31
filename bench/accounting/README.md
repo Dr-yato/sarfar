@@ -45,6 +45,10 @@ new way (`"mode": "json"` in meta.json): the function receives one JSON document
     SARFAR_BIN=/path/to/sarfar-0.78 python3 -I check_card.py cards/sarfar-0.78.md
     python3 -I cards/checks/python_json.py
 
+**Since the release after v0.91.1** a `decimal` or an amount in the arguments of a call must be a string. The card
+`cards/sarfar-0.78.md` says that a number is read as well, which is true up to v0.91.1: use it, `check_card.py` and
+`probe_bad_json.py` with the binary they were written for. The card is kept as the models saw it.
+
 `probe_bad_json.py` runs every finished, fully correct program again on its first example with one thing
 wrong in the document (13 kinds; no model calls). `check_card.py` runs every code sample and every
 checked statement of a SARFAR card on the binary (`cards/checks/`).
