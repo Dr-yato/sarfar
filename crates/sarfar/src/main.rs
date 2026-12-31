@@ -376,7 +376,9 @@ COMMANDS:
         --args JSON                      The arguments: {{"name": value, ...}} (default {{}})
         --args-file FILE                 Read the arguments from FILE
         --args-stdin                     Read the arguments from standard input
-        --numbers                        Write decimals and amounts as JSON numbers (to_json_numbers)
+        --numbers                        This host speaks JSON numbers: take decimals and amounts of
+                                         the arguments as numbers too, not only as strings, and write
+                                         those of the result as numbers (to_json_numbers)
         --list                           List the file's entries, their types and contracts
         --allow-read[=DIR], --allow-write[=DIR], --allow-env[=NAME,...],
         --allow-db-read, --allow-db-write, --db-seconds, --db-plain-host

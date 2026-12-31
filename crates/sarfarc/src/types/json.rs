@@ -331,6 +331,7 @@ impl Checker {
                 root,
                 target: ty.to_string(),
                 defaults: defaults.len(),
+                numbers: true,
             };
             return Some((codec, defaults));
         };

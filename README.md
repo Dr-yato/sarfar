@@ -6,6 +6,8 @@
 
 > **Status: v0.91.1 prototype.** SARFAR programs are lexed, parsed, type-checked, move- and borrow-checked, and then run by an **interpreter**. SARFAR does **not** compile to native code. There is no LLVM backend. A worker process bounds a program's memory and time, and under `--strict` on 64-bit Linux the kernel keeps it to the files and databases it was granted; on macOS and Windows only the interpreter's capability checks do. The [benchmarks](docs/benchmarks.md) measure the interpreter against optimized Rust and Python, not native SARFAR code. Written in Rust.
 
+> **Breaking change in the next release:** an amount or a decimal sent to an `@entry` function as a plain JSON number (`19.99`) is refused. Send a string (`"19.99"`), or allow numbers with `--numbers`. See the [release notes](CHANGELOG.md).
+
 `.sfr` files · CLI `sarfar` · compiler library `sarfarc` · license MIT OR Apache-2.0 · 2941 tests passing
 
 ## What SARFAR is built to be
@@ -92,7 +94,7 @@ A Python `Decimal` carries no currency, so a Python program cannot notice a mixe
 | An amount as the JSON number 1234567.89 where the shape says a string | 45 / 4 / 0 | 0 / 50 / 0 |
 | All 13 kinds together | 479 / 65 / 20 | 450 / 125 / 0 |
 
-No SARFAR program returned a different result for a wrong document; Python programs did 20 times. The Python card for this round tells the model how to validate (`parse_float=Decimal`, repeated keys, a third decimal), and with it Sonnet's Python programs stopped 85% of the cases on their own checks: the gap is much smaller than in round 3. On one kind SARFAR is the less strict language: it reads a JSON number exactly where the shape says a string, and returns the same result, where most Python programs refuse.
+No SARFAR program returned a different result for a wrong document; Python programs did 20 times. The Python card for this round tells the model how to validate (`parse_float=Decimal`, repeated keys, a third decimal), and with it Sonnet's Python programs stopped 85% of the cases on their own checks: the gap is much smaller than in round 3. On one kind SARFAR is the less strict language: it reads a JSON number exactly where the shape says a string, and returns the same result, where most Python programs refuse. That is SARFAR up to v0.91.1: the next release refuses such a number in the arguments of a call ([release notes](CHANGELOG.md)); round 4 was not run again.
 
 **What this does not show.**
 
@@ -255,6 +257,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 | Document | Contents |
 | --- | --- |
 | [docs/tour.md](docs/tour.md) | The language tour: every feature with a program and its real output |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes: what a release changes for people who already use SARFAR, breaking changes first |
 | [docs/status.md](docs/status.md) | What is implemented, what is planned, and the per-version verification transcripts |
 | [docs/architecture.md](docs/architecture.md) | Project structure and the compiler pipeline |
 | [docs/cli.md](docs/cli.md) | The command line in full |

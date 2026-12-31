@@ -56,6 +56,7 @@ impl Build {
             root,
             target: "T".into(),
             defaults: self.defaults,
+            numbers: true,
         }
     }
 }
@@ -64,6 +65,48 @@ fn scalar(shape: Shape) -> Codec {
     let mut b = Build::default();
     let root = b.add(shape);
     b.codec(root)
+}
+
+/// The arguments of a call (`numbers: false`): a decimal and an amount are
+/// strings, and everything else is read as before.
+#[test]
+fn a_codec_without_numbers_takes_decimals_only_as_strings() {
+    let strict = |shape: Shape| Codec {
+        numbers: false,
+        ..scalar(shape)
+    };
+    let refused = |at: &str, found: &str, column: u32| {
+        Err(format!("{at}: expected a decimal as a string, such as \"19.99\", found the number {found}: a JSON number may have lost digits in a float before it got here (line 1, column {column})"))
+    };
+    let decimal = strict(Shape::Decimal);
+    assert_eq!(
+        decode("\"19.990\"", &decimal),
+        Ok(Tree::Decimal(dec("19.990")))
+    );
+    for number in ["19.99", "0", "-1", "1e2", "0.1234567890123456789"] {
+        assert_eq!(decode(number, &decimal), refused("$", number, 1));
+    }
+    // Of a long number a short piece is quoted.
+    let long = decode(&"1".repeat(900), &decimal).unwrap_err();
+    assert!(long.len() < 250, "{long}");
+    // No number at all, and one JSON does not have.
+    assert_eq!(
+        decode("true", &decimal).unwrap_err(),
+        "$: expected a decimal as a string, such as \"19.99\", found true (line 1, column 1)"
+    );
+    assert!(decode("01", &decimal).unwrap_err().contains("leading zero"));
+    let money = strict(Shape::Money(None));
+    assert!(decode(r#"{"amount": "5", "currency": "EUR"}"#, &money).is_ok());
+    assert_eq!(
+        decode(r#"{"amount": 5, "currency": "EUR"}"#, &money),
+        refused("$.amount", "5", 12)
+    );
+    assert_eq!(
+        decode(r#"{"amount": null, "currency": "EUR"}"#, &money).unwrap_err(),
+        "$.amount: expected the amount as a decimal in a string, such as \"19.99\", found null (line 1, column 12)"
+    );
+    assert_eq!(decode("7", &strict(Shape::Int)), Ok(Tree::Int(7)));
+    assert_eq!(decode("1.5", &strict(Shape::Float)), Ok(Tree::Float(1.5)));
 }
 
 fn dec(text: &str) -> Dec {
@@ -519,6 +562,7 @@ fn arrays_sets_tuples_and_maps() {
         root,
         target: "T".into(),
         defaults: 0,
+        numbers: true,
     };
     assert_eq!(
         decode("[1, 2,3]", &with(ints)),

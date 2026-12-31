@@ -15,7 +15,7 @@ mod canary;
 
 use sarfarc::entry::{CallReport, CallStatus};
 use sarfarc::{
-    call_source_with, check_source, entries_source_with, format_source, render_human,
+    call_source_with, check_source, entries_source_with, format_source, load_service, render_human,
     run_source_with, Access, Diagnostic, Input, RunOptions,
 };
 
@@ -125,7 +125,7 @@ fn an_entry_is_called_with_json_and_answers_with_json() {
     returns(
         VAT,
         "vat",
-        r#" { "lines" : [ { "vat_rate": 0.07, "net": {"currency": "EUR", "amount": 10}, "description": "b" } ] } "#,
+        r#" { "lines" : [ { "vat_rate": "0.07", "net": {"currency": "EUR", "amount": "10"}, "description": "b" } ] } "#,
         r#"{"amount":"0.70","currency":"EUR"}"#,
     );
     // `main` is not run by a call, and a file needs none.
@@ -153,6 +153,181 @@ fn numbers_writes_decimals_and_amounts_as_json_numbers() {
     assert_eq!(
         report.result.as_deref(),
         Some(r#"{"amount":19.00,"currency":"EUR"}"#)
+    );
+}
+
+/// A call with `--numbers`: the host speaks JSON numbers.
+fn call_numbers(src: &str, function: &str, arguments: &str) -> CallReport {
+    let options = RunOptions::default();
+    call_source_with("test.sfr", src, function, arguments, &options, true)
+}
+
+/// Every place a decimal or an amount can stand in: the type, and a value of
+/// it with `N` where the number is.
+const DECIMAL_PLACES: [(&str, &str, &str); 13] = [
+    ("decimal", "N", "$.x"),
+    ("money", r#"{"amount": N, "currency": "EUR"}"#, "$.x.amount"),
+    (
+        "money[EUR]",
+        r#"{"amount": N, "currency": "EUR"}"#,
+        "$.x.amount",
+    ),
+    ("Rate", r#"{"of": N, "net": null}"#, "$.x.of"),
+    (
+        "Rate",
+        r#"{"of": "1", "net": {"amount": N, "currency": "EUR"}}"#,
+        "$.x.net.amount",
+    ),
+    ("[decimal]", r#"["1", N]"#, "$.x[1]"),
+    ("(int, decimal)", "[1, N]", "$.x[1]"),
+    ("Map[string, decimal]", r#"{"USD": N}"#, "$.x.USD"),
+    ("Option[decimal]", "N", "$.x"),
+    ("Kind", r#"{"Percent": {"of": N}}"#, "$.x.Percent.of"),
+    (
+        "Result[money[EUR], string]",
+        r#"{"Ok": {"value": {"amount": N, "currency": "EUR"}}}"#,
+        "$.x.Ok.value.amount",
+    ),
+    ("&decimal", "N", "$.x"),
+    (
+        "[Option[Rate]]",
+        r#"[null, {"of": N, "net": null}]"#,
+        "$.x[1].of",
+    ),
+];
+
+const DECIMAL_TYPES: &str = "struct Rate {\n    of: decimal,\n    net: Option[money[EUR]]\n}\n\nenum Kind {\n    Free,\n    Percent(of: decimal)\n}\n\n";
+
+#[test]
+fn a_number_is_refused_wherever_a_decimal_or_an_amount_is_expected() {
+    for (ty, value, path) in DECIMAL_PLACES {
+        let src = format!("{DECIMAL_TYPES}@entry\nf(x: {ty}) -> string {{\n    echo(\"ran\")\n    return \"read\"\n}}\n");
+        let with = |number: &str| format!("{{\"x\": {}}}", value.replace('N', number));
+        returns_after_echo(&src, &with("\"12.50\""));
+        for number in ["12.50", "0", "-3", "1e2"] {
+            let d = refused(&src, "f", &with(number), "SFR-E0122");
+            let or_null = if ty.starts_with("Option") {
+                " or null"
+            } else {
+                ""
+            };
+            let expected = format!("{path}: expected a decimal as a string, such as \"19.99\"{or_null}, found the number {number}: a JSON number may have lost digits in a float before it got here (line 1, column ");
+            assert!(d.message.contains(&expected), "{ty}: {}", d.message);
+            let fix = d.suggested_fix.unwrap();
+            assert!(fix.contains("`\"19.99\"`"), "{fix}");
+            assert!(fix.contains("`--numbers`"), "{fix}");
+            assert!(fix.contains("Nothing of `f` ran."), "{fix}");
+            // The host that speaks numbers is taken at its word.
+            let report = call_numbers(&src, "f", &with(number));
+            assert_eq!(report.status, CallStatus::Returned, "{ty}: {report:?}");
+        }
+        // It may write strings too.
+        let report = call_numbers(&src, "f", &with("\"12.50\""));
+        assert_eq!(report.status, CallStatus::Returned, "{ty}: {report:?}");
+    }
+}
+
+fn returns_after_echo(src: &str, arguments: &str) {
+    let report = call(src, "f", arguments);
+    assert_eq!(report.result.as_deref(), Some("\"read\""), "{report:?}");
+    assert_eq!(report.stdout, "ran\n");
+}
+
+/// What a sender's binary float made of 90071992547409.93 and of 0.1 + 0.2:
+/// every digit is read, and no reader could tell that they are not the ones
+/// that were meant.
+#[test]
+fn a_number_that_a_float_damaged_is_refused_and_not_taken_for_money() {
+    let src = "@entry\npay(due: money[EUR]) -> money[EUR] {\n    return due\n}\n\n@entry\nrate(r: decimal) -> decimal {\n    return r\n}\n";
+    assert_eq!(90071992547409.93_f64.to_string(), "90071992547409.94");
+    let due = r#"{"due": {"amount": 90071992547409.94, "currency": "EUR"}}"#;
+    let d = refused(src, "pay", due, "SFR-E0122");
+    assert!(
+        d.message
+            .contains("$.due.amount: expected a decimal as a string"),
+        "{}",
+        d.message
+    );
+    assert!(
+        d.message.contains("found the number 90071992547409.94"),
+        "{}",
+        d.message
+    );
+    assert_eq!(d.expected_type.as_deref(), Some("money[EUR]"));
+    assert_eq!((0.1_f64 + 0.2).to_string(), "0.30000000000000004");
+    let r = r#"{"r": 0.30000000000000004}"#;
+    let d = refused(src, "rate", r, "SFR-E0122");
+    assert!(
+        d.message.contains("$.r: expected a decimal"),
+        "{}",
+        d.message
+    );
+    // As strings, the digits that were meant.
+    returns(
+        src,
+        "pay",
+        r#"{"due": {"amount": "90071992547409.93", "currency": "EUR"}}"#,
+        r#"{"amount":"90071992547409.93","currency":"EUR"}"#,
+    );
+    returns(src, "rate", r#"{"r": "0.3"}"#, "\"0.3\"");
+    // With `--numbers` the damage goes unnoticed: the host answers for it.
+    assert_eq!(
+        call_numbers(src, "pay", due).result.as_deref(),
+        Some(r#"{"amount":90071992547409.94,"currency":"EUR"}"#)
+    );
+    assert_eq!(
+        call_numbers(src, "rate", r).result.as_deref(),
+        Some("0.30000000000000004")
+    );
+}
+
+#[test]
+fn a_refused_number_that_is_a_secret_is_not_shown() {
+    let src = "struct Pay {\n    who: string,\n    salary: secret[money[EUR]]\n}\n\n@entry\nf(p: Option[Pay], r: Option[secret[decimal]], open: Option[decimal]) -> int {\n    return 1\n}\n";
+    for (arguments, path) in [
+        (r#"{"r": 7731.25}"#, "$.r"),
+        (
+            r#"{"p": {"who": "Ada", "salary": {"amount": 7731.25, "currency": "EUR"}}}"#,
+            "$.p.salary",
+        ),
+        // Not a secret itself, in arguments that hold one.
+        (r#"{"open": 7731.25}"#, "$.open"),
+    ] {
+        let d = refused(src, "f", arguments, "SFR-E0122");
+        let shown = format!("{d:?}");
+        assert!(!shown.contains("7731"), "{shown}");
+        assert!(d.message.contains(&format!("{path}: expected ")), "{shown}");
+        let fix = d.suggested_fix.unwrap();
+        assert!(fix.contains("as a JSON string"), "{fix}");
+        assert_eq!(
+            call_numbers(src, "f", arguments).status,
+            CallStatus::Returned
+        );
+    }
+    // The advice is only for a decimal, and only without `--numbers`.
+    let d = refused(src, "f", r#"{"p": 1}"#, "SFR-E0122");
+    assert!(!d.suggested_fix.unwrap().contains("--numbers"));
+    let report = call_numbers(src, "f", r#"{"r": true}"#);
+    let fix = report.diagnostics[0].suggested_fix.clone().unwrap();
+    assert!(!fix.contains("--numbers"), "{fix}");
+}
+
+/// Text that a program parses itself is the program's: `from_json` reads
+/// both forms, in an entry too.
+#[test]
+fn from_json_of_an_entrys_own_code_reads_numbers_as_before() {
+    let src = "struct Rate {\n    of: decimal\n}\n\n@entry\nf(text: string, rate: Rate) -> decimal {\n    inner: Result[decimal, string] := from_json(text)\n    back: Result[decimal, string] := from_json(to_json_numbers(inner.expect(\"read\")))\n    return back.expect(\"round trip\") + rate.of\n}\n";
+    returns(
+        src,
+        "f",
+        r#"{"text": "19.99", "rate": {"of": "1"}}"#,
+        "\"20.99\"",
+    );
+    refused(
+        src,
+        "f",
+        r#"{"text": "19.99", "rate": {"of": 1}}"#,
+        "SFR-E0122",
     );
 }
 
@@ -1087,6 +1262,9 @@ fn a_schema_never_refuses_what_the_decoder_accepts() {
         "(Gen[int], Gen[string])",
         "(Result[int, string], Result[string, int])",
         "[Option[decimal]]",
+        "secret[decimal]",
+        "Map[string, money]",
+        "Result[decimal, money[EUR]]",
     ];
     let candidates = [
         "0",
@@ -1141,21 +1319,48 @@ fn a_schema_never_refuses_what_the_decoder_accepts() {
         r#"{"net": {"amount": "1.00", "currency": "EUR"}, "note": null, "count": 0}"#,
         r#"{"net": {"amount": "1.00", "currency": "EUR"}, "note": "n", "count": 2}"#,
         r#"{"net": {"amount": "1.00", "currency": "USD"}}"#,
+        r#"{"net": {"amount": 1.00, "currency": "EUR"}}"#,
+        "[null, \"1.5\"]",
+        r#"{"a": {"amount": 1.5, "currency": "EUR"}}"#,
+        r#"{"a": {"amount": "1.5", "currency": "EUR"}}"#,
+        r#"{"Ok": {"value": 1.5}}"#,
+        r#"{"Ok": {"value": "1.5"}}"#,
+        r#"{"Err": {"error": {"amount": 1, "currency": "EUR"}}}"#,
     ];
     let (mut accepted, mut both_refuse) = (0, 0);
-    for ty in types {
+    // Without `--numbers`, and with it the types that hold a decimal, each
+    // with the schema that is published.
+    let holds_decimal = |ty: &&&str| {
+        ["decimal", "money", "Line"]
+            .iter()
+            .any(|part| ty.contains(part))
+    };
+    let with = types.iter().filter(holds_decimal).map(|ty| (ty, true));
+    for (ty, numbers) in types.iter().map(|ty| (ty, false)).chain(with) {
         let src = format!("{decls}@entry\nf(x: {ty}) -> int {{\n    return 0\n}}\n");
-        let listed = entries_source_with("test.sfr", &src, &RunOptions::default());
-        assert!(listed.ok, "{ty}: {}", render_human(&listed.diagnostics));
-        let schema = serde_json::to_value(&listed.entries[0].parameters[0].schema).unwrap();
+        let options = RunOptions::default();
+        let entries = load_service("test.sfr", &src, &options, numbers)
+            .unwrap_or_else(|diagnostics| panic!("{ty}: {}", render_human(&diagnostics)))
+            .entries;
+        let schema = serde_json::to_value(&entries[0].parameters[0].schema).unwrap();
         for doc in candidates {
             let value: serde_json::Value = serde_json::from_str(doc).unwrap();
-            let decoded =
-                call(&src, "f", &format!("{{\"x\": {doc}}}")).status == CallStatus::Returned;
+            let arguments = format!("{{\"x\": {doc}}}");
+            let report = if numbers {
+                call_numbers(&src, "f", &arguments)
+            } else {
+                call(&src, "f", &arguments)
+            };
+            let decoded = report.status == CallStatus::Returned;
             let valid = schema_accepts(&schema, &schema, &value);
             assert!(
                 !decoded || valid,
-                "the decoder reads {doc} as `{ty}`, and the schema refuses it:\n{schema:#}"
+                "the decoder reads {doc} as `{ty}` (numbers: {numbers}), and the schema refuses it:\n{schema:#}"
+            );
+            // And a schema does not promise a number that is refused.
+            assert!(
+                !valid || !format!("{report:?}").contains("a JSON number may have lost digits"),
+                "the schema takes {doc} for `{ty}`, and the decoder refuses its number:\n{schema:#}"
             );
             if decoded {
                 accepted += 1;
@@ -1167,6 +1372,50 @@ fn a_schema_never_refuses_what_the_decoder_accepts() {
     // The table exercises both sides.
     assert!(accepted >= 40, "{accepted}");
     assert!(both_refuse >= 400, "{both_refuse}");
+}
+
+/// The three forms a schema can give a decimal: a string by default, both in
+/// the arguments and a number in the result with `--numbers`.
+#[test]
+fn a_schema_says_which_form_of_a_decimal_is_taken_and_which_is_written() {
+    let src = "@entry\nf(x: decimal, m: money) -> (decimal, money[EUR]) {\n    return (x, money(1d, \"EUR\"))\n}\n";
+    let forms = |entry: &sarfarc::entry::EntryInfo| {
+        let entry = serde_json::to_value(entry).unwrap();
+        let pattern = |schema: &serde_json::Value| {
+            (schema["type"].to_string(), schema["pattern"].is_string())
+        };
+        let result = &entry["result"]["schema"]["prefixItems"];
+        [
+            pattern(&entry["parameters"][0]["schema"]),
+            pattern(&entry["parameters"][1]["schema"]["properties"]["amount"]),
+            pattern(&result[0]),
+            pattern(&result[1]["properties"]["amount"]),
+        ]
+    };
+    let options = RunOptions::default();
+    let string = ("\"string\"".to_string(), true);
+    let either = ("[\"string\",\"number\"]".to_string(), true);
+    let number = ("\"number\"".to_string(), false);
+    let listed = entries_source_with("test.sfr", src, &options);
+    assert_eq!(forms(&listed.entries[0]), [(); 4].map(|()| string.clone()));
+    let served = |numbers| load_service("test.sfr", src, &options, numbers).unwrap();
+    assert_eq!(served(false).entries, listed.entries);
+    assert_eq!(
+        forms(&served(true).entries[0]),
+        [either.clone(), either, number.clone(), number]
+    );
+    // What is written is what the schema says.
+    let arguments = r#"{"x": "1.5", "m": {"amount": "1", "currency": "USD"}}"#;
+    returns(
+        src,
+        "f",
+        arguments,
+        r#"["1.5",{"amount":"1.00","currency":"EUR"}]"#,
+    );
+    assert_eq!(
+        call_numbers(src, "f", arguments).result.as_deref(),
+        Some(r#"[1.5,{"amount":1.00,"currency":"EUR"}]"#)
+    );
 }
 
 #[test]

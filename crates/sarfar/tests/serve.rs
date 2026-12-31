@@ -435,8 +435,13 @@ fn a_call_is_answered_with_the_report_of_sarfar_call() {
                 ),
                 (
                     "apply_payment",
-                    r#"{"payment": {"amount": 100.00, "currency": "EUR"}, "invoices": [{"number": "A-1", "open": {"amount": "30.00", "currency": "EUR"}}]}"#,
+                    r#"{"payment": {"amount": "100.00", "currency": "EUR"}, "invoices": [{"number": "A-1", "open": {"amount": "30.00", "currency": "EUR"}}]}"#,
                     200,
+                ),
+                (
+                    "apply_payment",
+                    r#"{"payment": {"amount": 100.00, "currency": "EUR"}, "invoices": [{"number": "A-1", "open": {"amount": "30.00", "currency": "EUR"}}]}"#,
+                    422,
                 ),
             ][..],
         ),
@@ -560,6 +565,56 @@ fn what_can_be_called_is_listed_and_described() {
         }
     }
     assert!(references > 5);
+}
+
+/// A decimal is a string in both directions; with `--numbers` it may be a
+/// number in a body and is one in a result, and the description says each,
+/// also of a type that is both a parameter's and a result's.
+#[test]
+fn numbers_are_taken_and_described_only_with_numbers() {
+    let dir = temp_dir("numbers");
+    let file = write(
+        &dir,
+        "rates.sfr",
+        "struct Rate {\n    of: decimal\n}\n\nstruct Rates {\n    all: [Rate]\n}\n\n@entry\nsame(rates: Rates) -> Rates {\n    return rates\n}\n",
+    );
+    let number = r#"{"rates": {"all": [{"of": 0.5}]}}"#;
+    let string = r#"{"rates": {"all": [{"of": "0.5"}]}}"#;
+    let types = |server: &Server| {
+        let api = server.send("GET", "/openapi.json", &[], "").json();
+        let post = &api["paths"]["/call/same"]["post"];
+        let answer = &post["responses"]["200"]["content"]["application/json"]["schema"];
+        let parameter =
+            &post["requestBody"]["content"]["application/json"]["schema"]["properties"]["rates"];
+        [parameter, &answer["allOf"][1]["properties"]["result"]].map(|rates| {
+            let follow = |to: &Value| {
+                let to = to["$ref"].as_str().unwrap();
+                api.pointer(&to[1..]).unwrap().clone()
+            };
+            follow(&follow(rates)["properties"]["all"]["items"])["properties"]["of"]["type"].clone()
+        })
+    };
+    let server = Server::start(&[&file]);
+    let answer = server.call("same", number);
+    assert_eq!(answer.status, 422);
+    let diagnostic = &answer.json()["diagnostics"][0];
+    assert_eq!(diagnostic["id"], "SFR-E0122");
+    assert!(diagnostic["message"]
+        .as_str()
+        .unwrap()
+        .contains("$.rates.all[0].of: expected a decimal as a string"));
+    assert_eq!(server.call("same", string).status, 200);
+    assert_eq!(types(&server), [json!("string"), json!("string")]);
+    let server = Server::start(&[&file, "--numbers"]);
+    for body in [number, string] {
+        let answer = server.call("same", body);
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.json()["result"]["all"][0]["of"], 0.5);
+    }
+    assert_eq!(
+        types(&server),
+        [json!(["string", "number"]), json!("number")]
+    );
 }
 
 #[test]

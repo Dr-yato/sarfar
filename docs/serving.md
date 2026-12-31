@@ -39,6 +39,8 @@ $ python3 request.py examples/serving.sfr POST /call/quote '{"plan": "Team", "se
 
 A function that is not marked `@entry` cannot be called, and the server does not say whether there is one: it gives the same 404 for it as for a name nobody declared.
 
+**Decimals and amounts are strings in a body**, `"0.19"`, as they are in the answer. A JSON number there is a 422 (`SFR-E0122`), because a client that keeps numbers as binary floats has changed some of them before they are sent, and the server could not tell ([calling.md](calling.md#a-decimal-is-a-string-not-a-number); new in the release after v0.91.1, a [breaking change](../CHANGELOG.md)). For clients that keep every digit, start the server with `--numbers`: it then takes strings and numbers, at `/call/NAME` and from an agent's tools, and writes numbers. `/entries`, `/openapi.json`, and `tools/list` say which of the two this server does. No request can choose.
+
 ## The answer
 
 The body is always JSON. For a call it is the report of the call ([calling.md](calling.md), "The result"): `ok`, `status`, `function`, `result`, `stdout`, `diagnostics`, and `audit_seal` when a log is written. A request that never became a call gets a smaller object with `ok` `false`, `status` `not_called`, a `reason` in one word, a `message`, and a `suggested_fix`.
@@ -285,12 +287,9 @@ $ python3 agent.py examples/approval.sfr -- tools/list
               "additionalProperties": false,
               "properties": {
                 "amount": {
-                  "description": "an exact decimal, at most 18 places: a JSON number or a string of one, \"19.99\"",
+                  "description": "an exact decimal, at most 18 places, as a string: \"19.99\"",
                   "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$",
-                  "type": [
-                    "string",
-                    "number"
-                  ]
+                  "type": "string"
                 },
                 "currency": {
                   "const": "EUR"
@@ -447,7 +446,7 @@ A request that makes a call takes a few milliseconds, and nearly all of it is th
 ## Serving entries over HTTP
 
 - `sarfar serve file.sfr` serves the `@entry` functions of the file on http://127.0.0.1:7370. The last line of its start names the address; `--listen 127.0.0.1:0` takes a free port.
-- Call one: `POST /call/NAME`, `Content-Type: application/json`, body `{"param": value, ...}` as for `sarfar call --args`. The answer is the report of `sarfar call --output json`: read `ok`, `status`, `result`, `diagnostics`.
+- Call one: `POST /call/NAME`, `Content-Type: application/json`, body `{"param": value, ...}` as for `sarfar call --args`; decimals and amounts are strings, `"19.99"`, unless the server was started with `--numbers`. The answer is the report of `sarfar call --output json`: read `ok`, `status`, `result`, `diagnostics`.
 - `GET /openapi.json` or `GET /entries` lists what can be called, with JSON Schemas.
 - 200: returned, also an `Err` (`"status": "returned_err"`). 400: the body is not JSON. 422: the arguments are refused; `diagnostics[0].message` says which one, and nothing ran. 404: no such entry. 401: send `Authorization: Bearer TOKEN`. 500: the program stopped, and it may have done some of its work. 503: nothing ran; send it again after `Retry-After` seconds.
 - After you change the file, start the server again: it serves the program as it was when it started.

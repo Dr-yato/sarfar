@@ -62,8 +62,9 @@ pub fn code(text: &str) -> String {
 /// The OpenAPI 3.1 description of a server. Its schemas are those of
 /// `sarfar_entries`, each definition (`$defs`) moved to
 /// `components/schemas`, where the references of an OpenAPI document are
-/// looked up.
-pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value {
+/// looked up. With `numbers` a type is not the same in the arguments and in
+/// a result: decimals may be strings in the one and never are in the other.
+pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool, numbers: bool) -> Value {
     let mut schemas = Schemas::default();
     let mut paths = Map::new();
     let answer = |what: &str, schema: Value| json!({"description": what, "content": {"application/json": {"schema": schema}}});
@@ -86,9 +87,13 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value
             }
         }
         let result = match &entry.result {
-            Some(result) => schemas.add(&result.schema),
+            Some(result) => {
+                schemas.apart = numbers;
+                schemas.add(&result.schema)
+            }
             None => json!({"type": "null"}),
         };
+        schemas.apart = false;
         let mut operation = json!({
             "operationId": entry.name,
             "summary": format!("Call `{}`", entry.name),
@@ -211,6 +216,9 @@ struct Schemas {
     found: Map<String, Value>,
     /// Each type as the program writes it, with its name here.
     names: Vec<(String, String)>,
+    /// What is added now is a result whose types have definitions of their
+    /// own, `Invoice_result` beside `Invoice`.
+    apart: bool,
 }
 
 impl Schemas {
@@ -218,6 +226,12 @@ impl Schemas {
     /// component's name may hold (`Page[int]` is `Page_int_`), and a number
     /// where two types would get the same.
     fn name(&mut self, ty: &str) -> String {
+        // `T result` is the name of no type.
+        let ty = &if self.apart {
+            format!("{ty} result")
+        } else {
+            ty.to_string()
+        };
         if let Some((_, name)) = self.names.iter().find(|(known, _)| known == ty) {
             return name.clone();
         }

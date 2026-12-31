@@ -38,14 +38,15 @@ $ sarfar call examples/calling.sfr vat --args '{"net": {"amount": "100.00", "cur
 {"amount":"19.00","currency":"EUR"}
 ```
 
-`sarfar call FILE FUNCTION` takes the arguments with `--args JSON`, `--args-file FILE`, or `--args-stdin` (at most one; none is `{}`), and the grants of `sarfar run` (`--allow-read[=DIR]`, `--allow-write[=DIR]`, `--allow-env[=NAMES]`). `--numbers` writes decimals and amounts of the result as JSON numbers (`to_json_numbers`) instead of strings. `--list` lists the file's entries instead of calling one, and takes no arguments and no `--numbers` (a usage error, exit 2). Under `sarfar mcp` the same call is the `sarfar_call` tool, and the list is `sarfar_entries` (`mcp.md`).
+`sarfar call FILE FUNCTION` takes the arguments with `--args JSON`, `--args-file FILE`, or `--args-stdin` (at most one; none is `{}`), and the grants of `sarfar run` (`--allow-read[=DIR]`, `--allow-write[=DIR]`, `--allow-env[=NAMES]`). `--numbers` says that this host speaks JSON numbers: decimals and amounts of the arguments may then be numbers too, not only strings, and those of the result are written as numbers (`to_json_numbers`). `--list` lists the file's entries instead of calling one, and takes no arguments and no `--numbers` (a usage error, exit 2). Under `sarfar mcp` the same call is the `sarfar_call` tool, and the list is `sarfar_entries` (`mcp.md`).
 
 ### The arguments
 
-One JSON object with one key for each parameter, by the parameter's name, each value as `from_json` reads the parameter's type (`json.md`): an amount is `{"amount": "19.99", "currency": "EUR"}`, a decimal `"19.99"` or `19.99`, a date `"2026-12-15"`, a struct an object of its fields. Every rule of `json.md` holds, for every argument:
+One JSON object with one key for each parameter, by the parameter's name, each value as `from_json` reads the parameter's type (`json.md`): an amount is `{"amount": "19.99", "currency": "EUR"}`, a decimal `"19.99"`, a date `"2026-12-15"`, a struct an object of its fields. Every rule of `json.md` holds, for every argument:
 
 - An unknown key, a key written twice, and a missing key are refused, except that a parameter of type `Option[...]` may be left out or `null` (`Option.None`).
 - Nothing is converted, defaulted, rounded, or ignored: an amount in another currency than `money[EUR]` names, an amount finer than its currency, `"12"` for an `int`, `1.0` for an `int`, are refused.
+- A `decimal` and the amount of a `money` are JSON strings, at any depth. A number there is refused, whatever its digits, unless the call has `--numbers` (next section).
 - Every struct in an argument meets its `invariant` clauses.
 - A parameter declared `secret[T]` is read as a `T` and is a secret inside the function (`secrets.md`): a host can pass an account number the code cannot print. A refusal never quotes it.
 - Nesting is bounded as in `json.md` (1,000 levels), and the arguments are at most 64 MiB: more is `SFR-E0122`, exit 5, whether they come from `--args`, `--args-file` (not read when it is larger), `--args-stdin`, or `sarfar_call`. Empty arguments (`--args-stdin` with nothing on standard input) are refused like any text that is no object (`SFR-E0122`); no `--args` at all means `{}`.
@@ -67,6 +68,28 @@ error[SFR-E0122]: the arguments of `vat` are refused: $.net.currency: expected a
 ```
 
 The path starts at the object, so `$.net` is the parameter `net`; the line and column are in the arguments. The diagnostic points at the parameter.
+
+### A decimal is a string, not a number
+
+*New in the release after v0.91.1, and a [breaking change](../CHANGELOG.md): until v0.91.1 a number was accepted here.* SARFAR reads every digit of a number exactly, but many programs keep a JSON number as a binary float, and one that did has changed the number before it got here: `90071992547409.93` is sent as `90071992547409.94`, and `0.1 + 0.2` as `0.30000000000000004`. Both look like any other number, and nothing can tell. So the arguments of a call take a `decimal` and the amount of a `money` only in the form `to_json` writes, a string:
+
+```console
+$ sarfar call examples/calling.sfr vat --args '{"net": {"amount": 90071992547409.94, "currency": "EUR"}, "rate": "0.19"}'
+error[SFR-E0122]: the arguments of `vat` are refused: $.net.amount: expected a decimal as a string, such as "19.99", found the number 90071992547409.94: a JSON number may have lost digits in a float before it got here (line 1, column 20)
+  --> examples/calling.sfr:29:5
+   |
+29 | vat(net: money[EUR], rate: decimal) -> money[EUR]
+   |     ^^^^^^^^^^^^^^^
+   |
+   = expected type: money[EUR]
+   = suggested fix: Send a decimal, and the amount of a `money`, as a JSON string with the digits it has at its source: `"19.99"`, `{"amount": "19.99", "currency": "EUR"}`. Quoting a number that already went through a float does not bring its digits back. For a host that writes JSON numbers and keeps every digit, whoever starts the call allows them with `--numbers` (`"numbers": true` of `sarfar_call`); the result then has numbers too. Nothing of `vat` ran.
+   = docs: docs/diagnostics.md#sfr-e0122
+```
+
+- **`--numbers` takes both.** It is for a host that keeps every digit of a number (Python's `json` with `parse_float=Decimal`, Java's `BigDecimal`), and one decision for both directions: the result has numbers too. It is given by whoever starts the call: `--numbers` of `sarfar call` and `sarfar serve`, `"numbers": true` of `sarfar_call`. No request to `sarfar serve` can set it.
+- **A string is no proof.** A sender that computes with floats and then writes `"90071992547409.94"` is believed. The rule stops the damage that happens where JSON is written and read, not the one before it.
+- **`int` and `float` are numbers**, as before. An `int` above 2^53 can be damaged in the same way: declare an identifier that large as a `string`.
+- **A program that parses text itself is not protected.** `from_json` reads both forms wherever a program calls it, also inside an entry ([json.md](json.md)), so a document that an entry takes as a `string` parameter is outside this rule. Take the struct as the parameter instead.
 
 ### The rules: `requires` and `ensures`
 
@@ -133,7 +156,7 @@ $ sarfar call examples/calling.sfr --list
 @entry account_tail(account: secret[string]) -> string
 ```
 
-With `--output json`, and from the `sarfar_entries` tool, each entry has its `signature`, its `parameters` (`name`, `type`, `required`, `lent`, and a JSON Schema of the value), its `result` (`type` and schema, `null` for nothing), `returns_result`, and its `contracts` as text. The schemas are made from the same table the decoder reads by, and every definition under `$defs` is keyed by the whole type as the program writes it (`Page[int]` apart from `Page[string]`, `a.P` apart from `b.P`), escaped for a JSON pointer. An `int` has the bounds of 64 bits, a `float` those of a finite double, a decimal and an amount's string form a `pattern` of a JSON number, a `date` a `pattern` of `YYYY-MM-DD`, a currency the codes of the table (`enum`) or the one a type names (`const`), and every struct `additionalProperties: false`; a field with a default or of an `Option` type is not `required`. A schema is necessary, not sufficient: it cannot express `1.0` for an int, the places of an amount's currency, invariants or `requires`, and the decoder is the authority. A test runs a table of candidate documents through both and asserts that the schema never refuses what the decoder accepts; the `contracts` list the rules a schema cannot say.
+With `--output json`, and from the `sarfar_entries` tool, each entry has its `signature`, its `parameters` (`name`, `type`, `required`, `lent`, and a JSON Schema of the value), its `result` (`type` and schema, `null` for nothing), `returns_result`, and its `contracts` as text. The schemas are made from the same table the decoder reads by, and every definition under `$defs` is keyed by the whole type as the program writes it (`Page[int]` apart from `Page[string]`, `a.P` apart from `b.P`), escaped for a JSON pointer. An `int` has the bounds of 64 bits, a `float` those of a finite double, a decimal and an amount are a `string` with a `pattern` of a JSON number, a `date` a `pattern` of `YYYY-MM-DD`, a currency the codes of the table (`enum`) or the one a type names (`const`), and every struct `additionalProperties: false`; a field with a default or of an `Option` type is not `required`. A schema is necessary, not sufficient: it cannot express `1.0` for an int, the places of an amount's currency, invariants or `requires`, and the decoder is the authority. The schemas of `--list` and `sarfar_entries` are those of a call without `--numbers`; `sarfar serve --numbers` publishes its own, where a decimal is a string or a number in the arguments and a number in the result. A test runs a table of candidate documents through both and asserts that the schema never refuses what the decoder accepts; the `contracts` list the rules a schema cannot say.
 
 A function a host may not call is answered with the list:
 
@@ -185,7 +208,7 @@ This is the text a model writing SARFAR, or an integration calling it, is given,
 
 - `@entry` on the line before a top-level function marks one a host may call; nothing else can be called. Not on a method, a struct, or `main`; not on a generic function or one with a `&mut` parameter (`SFR-E0120`). Parameters and the result are types JSON carries; the result holds no `secret[...]`.
 - Call it: `sarfar call file.sfr vat --args '{"net": {"amount": "100.00", "currency": "EUR"}, "rate": "0.19"}'` prints `{"amount":"19.00","currency":"EUR"}`. List the entries: `sarfar call file.sfr --list`. Under MCP: `sarfar_call` with `function` and `arguments`, `sarfar_entries`.
-- The arguments are one object with a key per parameter, decoded like `from_json` (an amount `{"amount": "19.99", "currency": "EUR"}`, a decimal `"19.99"`, a date `"2026-12-15"`); an unknown, missing, or repeated key, a wrong currency, or a broken invariant is refused (`SFR-E0122`, exit 5). An `Option` parameter may be left out.
+- The arguments are one object with a key per parameter, decoded like `from_json` (an amount `{"amount": "19.99", "currency": "EUR"}`, a decimal `"19.99"`, always strings: a JSON number there is refused unless the call has `--numbers`; a date `"2026-12-15"`); an unknown, missing, or repeated key, a wrong currency, or a broken invariant is refused (`SFR-E0122`, exit 5). An `Option` parameter may be left out.
 - `requires` the arguments break: `SFR-E0122`, the caller's fault. `ensures` the result breaks: `SFR-E0105`, the program's fault.
 - A `Result` comes back as `{"Ok":{"value":...}}` or `{"Err":{"error":...}}`; an `Err` exits 4. Nothing to return: `null`.
 - A file of entries needs no `main`. A `secret[T]` parameter is read as a `T` and stays secret.

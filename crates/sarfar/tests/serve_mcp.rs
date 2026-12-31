@@ -489,6 +489,41 @@ fn the_tools_are_the_entries_with_their_schemas() {
     }
 }
 
+/// A tool takes a decimal as a string, and as a number only of a server
+/// that was started with `--numbers`; its schemas say which.
+#[test]
+fn a_tool_takes_a_number_for_a_decimal_only_with_numbers() {
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"vat","arguments":{"net":{"amount":100.00,"currency":"EUR"},"rate":0.19}}}"#;
+    for (more, taken, written) in [
+        (None, json!("string"), json!("string")),
+        (
+            Some("--numbers"),
+            json!(["string", "number"]),
+            json!("number"),
+        ),
+    ] {
+        let mut args = vec!["examples/calling.sfr"];
+        args.extend(more);
+        let mut stdio = Stdio2::ready(&args);
+        stdio.line(list);
+        let vat = stdio.reply()["result"]["tools"][0].clone();
+        assert_eq!(vat["inputSchema"]["properties"]["rate"]["type"], taken);
+        let result = &vat["outputSchema"]["properties"]["result"]["anyOf"][0];
+        assert_eq!(result["properties"]["amount"]["type"], written);
+        stdio.line(call);
+        let answer = stdio.reply()["result"].clone();
+        let report = &answer["structuredContent"];
+        assert_eq!(answer["isError"], more.is_none(), "{answer}");
+        if more.is_none() {
+            assert_eq!(report["status"], "refused");
+            assert_eq!(report["diagnostics"][0]["id"], "SFR-E0122");
+        } else {
+            assert_eq!(report["result"]["amount"], 19.0);
+        }
+    }
+}
+
 /// Every reference in `value` is to a definition of `root`.
 fn assert_references(value: &Value, root: &Value) {
     match value {
@@ -586,11 +621,13 @@ fn a_tool_gives_the_report_of_the_same_call_over_http() {
             assert!(result["_meta"]["sarfar/call"].is_string(), "{result}");
         }
     }
-    // Every digit goes in and comes back as it was written.
+    // Every digit goes in and comes back as it was written, also of a number
+    // where the server takes them.
+    let server = Http::start(&[&ways, "--numbers"]);
     let long = "123456789012345678901.234567890123456789";
     let body = call(1, "exact", &format!(r#"{{"d": {long}}}"#));
     let answer = server.post(&[], &body);
-    let expected = format!(r#""result":"{long}""#);
+    let expected = format!(r#""result":{long},"#);
     assert!(answer.body.contains(&expected), "{}", answer.body);
     // The call's id is the one of the header, and of the log.
     let id = answer.header("sarfar-call").unwrap();
