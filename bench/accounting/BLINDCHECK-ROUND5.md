@@ -11,7 +11,7 @@ Scored on the hidden tests, with the tickets as they stood before the changes be
 - Python: ten of ten tasks correct.
 - SARFAR 0.91.1: every test correct but "amount as a JSON number", one in each task, which no SARFAR program
   can pass on this version (PLAN-ROUND5.md counts it against SARFAR). The first program for t53 did not
-  compile when it was scored; it was repaired afterwards and was not scored again.
+  compile; the checker repaired it without a change of logic, and it then had the same score.
 
 ## What was changed because of it
 
