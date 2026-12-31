@@ -1,0 +1,195 @@
+enum PaymentKind {
+    Cash,
+    Card,
+    Voucher
+}
+
+struct Receipt {
+    number: string,
+    kind: PaymentKind,        // "Cash", "Card" or "Voucher" in the document
+    sales: money[EUR],        // negative for a refund
+    tip: money[EUR],
+    voided: bool
+    invariant sign(tip) >= 0
+    invariant sign(tip) == 0 || sign(sales) > 0 && kind != PaymentKind.Voucher
+}
+
+struct PaidOut {
+    reason: string,
+    amount: money[EUR]        // taken from the drawer in cash
+    invariant sign(amount) > 0
+}
+
+struct Counted {
+    cash: money[EUR],         // everything in the drawer, the float included
+    card: money[EUR],         // the total of the card terminal
+    voucher: money[EUR]       // the vouchers in the drawer
+    invariant sign(cash) >= 0
+}
+
+struct KindTotal {
+    kind: PaymentKind,
+    expected: money[EUR],
+    counted: money[EUR],
+    difference: money[EUR]    // counted less expected: negative when something is missing
+}
+
+struct Closing {
+    kinds: [KindTotal],       // Cash, Card, Voucher, always all three
+    sales: money[EUR],
+    tips: money[EUR],
+    cash_rounding: money[EUR],   // cash taken less the exact amounts: negative when we took less
+    surplus: money[EUR],
+    shortage: money[EUR],     // not negative
+    deposit: money[EUR],
+    next_float: money[EUR]
+}
+
+distinct(numbers: [string]) -> bool {
+    mut seen: Map[string, bool] := {}
+    for n in &numbers {
+        if seen.has(n) {
+            return false
+        }
+        seen.insert(n, true)
+    }
+    return true
+}
+
+// A whole number of 5-euro notes.
+in_notes(m: money[EUR]) -> bool {
+    return amount(m) % 5d == 0d
+}
+
+// Amount of money in whole cents.
+cents_of(m: money[EUR]) -> int {
+    return to_int(amount(m) * 100d)
+}
+
+// Money from a whole number of cents.
+cents_money(c: int) -> money[EUR] {
+    return money(round_to(to_decimal(c) / 100d, 2), "EUR")
+}
+
+// Nearest multiple of 5 cents; ties (not possible with whole cents) away from zero.
+round5(c: int) -> int {
+    if c >= 0 {
+        return (c + 2) / 5 * 5
+    }
+    return -((0 - c + 2) / 5 * 5)
+}
+
+positive_part(c: int) -> int {
+    if c > 0 {
+        return c
+    }
+    return 0
+}
+
+negative_part(c: int) -> int {
+    if c < 0 {
+        return -c
+    }
+    return 0
+}
+
+// The fields of the request are the parameters.
+@entry
+close_register(register: string, day: date, opening_float: money[EUR], float_target: money[EUR], difference_limit: money[EUR], receipts: [Receipt], paid_out: [PaidOut], counted: Counted) -> Result[Closing, string]
+    requires sign(opening_float) >= 0
+    requires sign(float_target) >= 0
+    requires sign(difference_limit) >= 0
+    requires distinct(map(&receipts, fn(r) { r.number }))
+    ensures map(&result.kinds, fn(k) { clone(k.kind) }) == [PaymentKind.Cash, PaymentKind.Card, PaymentKind.Voucher]
+    ensures map(&result.kinds, fn(k) { k.counted }) == [counted.cash, counted.card, counted.voucher]
+    ensures all(&result.kinds, fn(k) { k.difference == k.counted - k.expected })
+    ensures all(&result.kinds, fn(k) { abs(k.difference) <= difference_limit })
+    ensures sign(result.surplus) >= 0 && sign(result.shortage) >= 0 && sign(result.tips) >= 0
+    ensures result.surplus - result.shortage == sum(map(&result.kinds, fn(k) { k.difference }))
+    ensures sign(result.deposit) >= 0 && in_notes(result.deposit)
+    ensures result.deposit + result.next_float == counted.cash
+    ensures sign(result.deposit) == 0 || result.next_float >= float_target
+{
+    float_c := cents_of(opening_float)
+    target_c := cents_of(float_target)
+    limit_c := cents_of(difference_limit)
+
+    // Voided receipts count nowhere.
+    mut sales_c: int := 0
+    mut tips_c: int := 0
+    mut cash_exact_c: int := 0
+    mut cash_taken_c: int := 0
+    mut card_c: int := 0
+    mut voucher_c: int := 0
+
+    for r in &receipts {
+        if r.voided {
+            continue
+        }
+        sc := cents_of(r.sales)
+        tc := cents_of(r.tip)
+        sales_c = sales_c + sc
+        tips_c = tips_c + tc
+        match r.kind {
+            Cash {
+                owed := sc + tc
+                cash_exact_c = cash_exact_c + owed
+                cash_taken_c = cash_taken_c + round5(owed)
+            }
+            Card {
+                card_c = card_c + sc + tc
+            }
+            Voucher {
+                voucher_c = voucher_c + sc
+            }
+        }
+    }
+
+    mut paid_c: int := 0
+    for p in &paid_out {
+        paid_c = paid_c + cents_of(p.amount)
+    }
+
+    counted_cash_c := cents_of(counted.cash)
+    counted_card_c := cents_of(counted.card)
+    counted_voucher_c := cents_of(counted.voucher)
+
+    // Tips of all kinds are handed out of the drawer in cash.
+    exp_cash_c := float_c + cash_taken_c - paid_c - tips_c
+    exp_card_c := card_c
+    exp_voucher_c := voucher_c
+
+    diff_cash_c := counted_cash_c - exp_cash_c
+    diff_card_c := counted_card_c - exp_card_c
+    diff_voucher_c := counted_voucher_c - exp_voucher_c
+
+    if abs(diff_cash_c) > limit_c || abs(diff_card_c) > limit_c || abs(diff_voucher_c) > limit_c {
+        return Result.Err(error: "register {register} is not closed: a difference is above the limit")
+    }
+
+    surplus_c := positive_part(diff_cash_c) + positive_part(diff_card_c) + positive_part(diff_voucher_c)
+    shortage_c := negative_part(diff_cash_c) + negative_part(diff_card_c) + negative_part(diff_voucher_c)
+
+    // Whole 5-euro notes above the target float, only what was counted.
+    mut deposit_c: int := 0
+    if counted_cash_c > target_c {
+        deposit_c = (counted_cash_c - target_c) / 500 * 500
+    }
+    next_float_c := counted_cash_c - deposit_c
+
+    mut kinds: [KindTotal] := []
+    kinds.push(KindTotal(kind: PaymentKind.Cash, expected: cents_money(exp_cash_c), counted: cents_money(counted_cash_c), difference: cents_money(diff_cash_c)))
+    kinds.push(KindTotal(kind: PaymentKind.Card, expected: cents_money(exp_card_c), counted: cents_money(counted_card_c), difference: cents_money(diff_card_c)))
+    kinds.push(KindTotal(kind: PaymentKind.Voucher, expected: cents_money(exp_voucher_c), counted: cents_money(counted_voucher_c), difference: cents_money(diff_voucher_c)))
+
+    return Result.Ok(value: Closing(
+        kinds: kinds,
+        sales: cents_money(sales_c),
+        tips: cents_money(tips_c),
+        cash_rounding: cents_money(cash_taken_c - cash_exact_c),
+        surplus: cents_money(surplus_c),
+        shortage: cents_money(shortage_c),
+        deposit: cents_money(deposit_c),
+        next_float: cents_money(next_float_c)
+    ))
+}

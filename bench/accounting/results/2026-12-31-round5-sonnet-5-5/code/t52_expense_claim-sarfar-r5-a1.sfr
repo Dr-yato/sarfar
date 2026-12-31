@@ -1,0 +1,216 @@
+struct Rates {
+    full_rate: money[EUR],
+    partial_rate: money[EUR],
+    hotel_cap: money[EUR],        // for one night
+    local_cap: money[EUR],        // for one day
+    manager_limit: money[EUR],
+    director_limit: money[EUR]
+    invariant sign(partial_rate) >= 0 && partial_rate <= full_rate
+    invariant sign(hotel_cap) >= 0 && sign(local_cap) >= 0
+    invariant sign(manager_limit) >= 0 && manager_limit <= director_limit
+}
+
+// The meals that were free of charge on one day.
+struct ProvidedMeals {
+    day: date,
+    breakfast: bool,
+    lunch: bool,
+    dinner: bool
+}
+
+struct Receipt {
+    receipt_id: string,
+    day: date,
+    kind: string,                 // "ticket", "hotel", "local", or "meal"
+    amount: money[EUR],
+    nights: int                   // 0 unless it is a hotel
+    invariant contains(["ticket", "hotel", "local", "meal"], kind)
+    invariant sign(amount) > 0
+    invariant kind != "hotel" || nights > 0
+    invariant kind == "hotel" || nights == 0
+}
+
+struct DayAllowance {
+    day: date,
+    allowance: money[EUR]
+}
+
+struct SettledReceipt {
+    receipt_id: string,
+    claimed: money[EUR],
+    paid: money[EUR],
+    not_paid: money[EUR]
+}
+
+struct Settlement {
+    days: [DayAllowance],         // every day of the trip, in order
+    receipts: [SettledReceipt],   // in the order of the claim
+    total: money[EUR],
+    to_employee: money[EUR],
+    to_company: money[EUR],
+    approval: string              // "none", "manager", or "director"
+}
+
+receipts_are_different(receipts: &[Receipt]) -> bool {
+    for i, a in receipts {
+        for j, b in receipts {
+            if i < j && a.receipt_id == b.receipt_id { return false }
+        }
+    }
+    return true
+}
+
+// Each day with provided meals is a day of the trip, and is there once.
+meals_fit_trip(meals: &[ProvidedMeals], first_day: date, last_day: date) -> bool {
+    for i, a in meals {
+        if a.day < first_day || a.day > last_day { return false }
+        for j, b in meals {
+            if i < j && a.day == b.day { return false }
+        }
+    }
+    return true
+}
+
+// One entry for each day from the first to the last, in order.
+covers_trip(days: &[DayAllowance], first_day: date, last_day: date) -> bool {
+    if len(days) != days_between(first_day, last_day) + 1 { return false }
+    for i, d in days {
+        if d.day != add_days(first_day, i) { return false }
+    }
+    return true
+}
+
+// One entry for each receipt, in the same order, with the amount claimed.
+answers_claim(settled: &[SettledReceipt], receipts: &[Receipt]) -> bool {
+    if len(settled) != len(receipts) { return false }
+    for i, r in receipts {
+        if settled[i].receipt_id != r.receipt_id || settled[i].claimed != r.amount { return false }
+    }
+    return true
+}
+
+hotels_within_cap(settled: &[SettledReceipt], receipts: &[Receipt], cap: money[EUR]) -> bool {
+    for i, r in receipts {
+        if r.kind == "hotel" && settled[i].paid > cap * r.nights { return false }
+    }
+    return true
+}
+
+// What is paid on the local receipts of any one day.
+local_within_cap(settled: &[SettledReceipt], receipts: &[Receipt], cap: money[EUR]) -> bool {
+    for a in receipts {
+        mut paid := money(0d, "EUR")
+        for i, b in receipts {
+            if b.kind == "local" && b.day == a.day { paid = paid + settled[i].paid }
+        }
+        if paid > cap { return false }
+    }
+    return true
+}
+
+// The fields of the claim are the parameters.
+@entry
+settle_claim(first_day: date, last_day: date, submitted_on: date, rates: Rates, advance: money[EUR], meals: [ProvidedMeals], receipts: [Receipt]) -> Settlement
+    requires first_day <= last_day
+    requires last_day <= submitted_on
+    requires sign(advance) >= 0
+    requires receipts_are_different(&receipts)
+    requires all(&receipts, fn(r) { r.day <= last_day && (r.day >= first_day || r.kind == "ticket") })
+    requires meals_fit_trip(&meals, first_day, last_day)
+    ensures covers_trip(&result.days, first_day, last_day)
+    ensures all(&result.days, fn(d) { sign(d.allowance) >= 0 })
+    ensures answers_claim(&result.receipts, &receipts)
+    ensures all(&result.receipts, fn(r) { sign(r.paid) >= 0 && sign(r.not_paid) >= 0 && r.paid + r.not_paid == r.claimed })
+    ensures hotels_within_cap(&result.receipts, &receipts, rates.hotel_cap)
+    ensures local_within_cap(&result.receipts, &receipts, rates.local_cap)
+    ensures result.total == sum(map(&result.days, fn(d) { d.allowance }), sum(map(&result.receipts, fn(r) { r.paid }), money(0d, "EUR")))
+    ensures sign(result.to_employee) >= 0 && sign(result.to_company) >= 0
+    ensures sign(result.to_employee) == 0 || sign(result.to_company) == 0
+    ensures result.to_employee - result.to_company == result.total - advance
+    ensures contains(["none", "manager", "director"], result.approval)
+{
+    zero: money[EUR] := money(0d, "EUR")
+    n := days_between(first_day, last_day) + 1
+
+    mut days: [DayAllowance] := []
+    mut allowances: [money[EUR]] := []
+    for i in 0..n {
+        d := add_days(first_day, i)
+        mut base: money[EUR] := rates.full_rate
+        if i == 0 || i == n - 1 {
+            base = rates.partial_rate
+        }
+        mut red: money[EUR] := zero
+        for m in &meals {
+            if m.day == d {
+                if m.breakfast {
+                    red = red + mul(rates.full_rate, 0.2d, Rounding.HalfUp)
+                }
+                if m.lunch {
+                    red = red + mul(rates.full_rate, 0.4d, Rounding.HalfUp)
+                }
+                if m.dinner {
+                    red = red + mul(rates.full_rate, 0.4d, Rounding.HalfUp)
+                }
+            }
+        }
+        allowance: money[EUR] := max(zero, base - red)
+        allowances.push(allowance)
+        days.push(DayAllowance(day: d, allowance: allowance))
+    }
+
+    mut settled: [SettledReceipt] := []
+    mut paid_list: [money[EUR]] := []
+    mut claimed_total: money[EUR] := zero
+    mut hotel_over := false
+    for i, r in &receipts {
+        claimed_total = claimed_total + r.amount
+        late := days_between(r.day, submitted_on) > 90
+        mut paid: money[EUR] := zero
+        if r.kind == "hotel" {
+            cap: money[EUR] := rates.hotel_cap * r.nights
+            if r.amount > cap {
+                hotel_over = true
+            }
+            if !late {
+                paid = min(r.amount, cap)
+            }
+        } else if r.kind == "ticket" {
+            if !late {
+                paid = r.amount
+            }
+        } else if r.kind == "local" {
+            if !late {
+                mut used: money[EUR] := zero
+                for j in 0..i {
+                    if receipts[j].kind == "local" && receipts[j].day == r.day {
+                        used = used + paid_list[j]
+                    }
+                }
+                remaining: money[EUR] := max(zero, rates.local_cap - used)
+                paid = min(r.amount, remaining)
+            }
+        }
+        paid_list.push(paid)
+        settled.push(SettledReceipt(receipt_id: r.receipt_id, claimed: r.amount, paid: paid, not_paid: r.amount - paid))
+    }
+
+    total: money[EUR] := sum(allowances, zero) + sum(paid_list, zero)
+    diff: money[EUR] := total - advance
+    mut to_employee: money[EUR] := zero
+    mut to_company: money[EUR] := zero
+    if sign(diff) > 0 {
+        to_employee = diff
+    } else {
+        to_company = zero - diff
+    }
+
+    mut approval := "none"
+    if claimed_total > rates.director_limit {
+        approval = "director"
+    } else if claimed_total > rates.manager_limit || hotel_over {
+        approval = "manager"
+    }
+
+    return Settlement(days: days, receipts: settled, total: total, to_employee: to_employee, to_company: to_company, approval: approval)
+}

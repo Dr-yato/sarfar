@@ -1,0 +1,25 @@
+{
+ "model": "claude-sonnet-5-5",
+ "max_attempts": 5,
+ "reps": 5,
+ "tasks": [
+  "t51_shipment_invoices",
+  "t52_expense_claim",
+  "t53_asset_schedule",
+  "t54_customer_rebates",
+  "t55_bank_matching",
+  "t56_loan_holiday",
+  "t57_contract_revenue",
+  "t58_register_close",
+  "t59_vat_figures",
+  "t60_service_charges"
+ ],
+ "langs": [
+  "sarfar",
+  "python"
+ ],
+ "sarfar_card": "sarfar-0.91.md",
+ "python_card": "python-5.md",
+ "sarfar": "sarfar 0.91.1",
+ "python": "3.12.3"
+}

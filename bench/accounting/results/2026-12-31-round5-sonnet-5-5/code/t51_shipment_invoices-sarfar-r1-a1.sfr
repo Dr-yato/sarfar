@@ -1,0 +1,212 @@
+struct OrderLine {
+    line: int,
+    article: string,
+    quantity: int,            // ordered
+    unit_price: money[EUR],
+    discount_pct: decimal     // percent; 0 when there is no discount
+    invariant quantity > 0
+    invariant sign(unit_price) >= 0
+    invariant discount_pct >= 0d && discount_pct <= 100d
+}
+
+struct Order {
+    order_number: string,
+    freight: money[EUR],
+    prepayment: money[EUR],   // received for this order
+    lines: [OrderLine]
+    invariant sign(freight) >= 0
+    invariant sign(prepayment) >= 0
+}
+
+struct ShippedLine {
+    line: int,                // the line of the order
+    quantity: int
+    invariant quantity > 0
+}
+
+struct Shipment {
+    shipment_number: string,
+    shipped_on: date,
+    lines: [ShippedLine]
+    invariant len(lines) > 0
+}
+
+struct Invoice {
+    shipment_number: string,
+    shipped_on: date,
+    goods: money[EUR],
+    freight: money[EUR],
+    prepayment_used: money[EUR],
+    to_pay: money[EUR]
+}
+
+struct Billing {
+    invoices: [Invoice],      // in the order in which the shipments were examined
+    held: [string],           // shipment numbers, in the same order
+    prepayment_left: money[EUR],
+    balance_after: money[EUR]
+}
+
+lines_are_different(lines: &[OrderLine]) -> bool {
+    for i, a in lines {
+        for j, b in lines {
+            if i < j && a.line == b.line { return false }
+        }
+    }
+    return true
+}
+
+shipments_are_different(shipments: &[Shipment]) -> bool {
+    for i, a in shipments {
+        for j, b in shipments {
+            if i < j && a.shipment_number == b.shipment_number { return false }
+        }
+    }
+    return true
+}
+
+// Every shipped line is on the order, and none is twice in one shipment.
+shipments_fit_order(shipments: &[Shipment], order: &Order) -> bool {
+    for s in shipments {
+        for i, a in &s.lines {
+            number := a.line
+            if !any(&order.lines, fn(l) { l.line == number }) { return false }
+            for j, b in &s.lines {
+                if i < j && a.line == b.line { return false }
+            }
+        }
+    }
+    return true
+}
+
+// Every shipment number is in the result once, invoiced or held.
+every_shipment_once(shipments: &[Shipment], billing: &Billing) -> bool {
+    for s in shipments {
+        number := s.shipment_number
+        invoiced := filter(&billing.invoices, fn(i) { i.shipment_number == number })
+        held := filter(&billing.held, fn(h) { h == number })
+        if len(invoiced) + len(held) != 1 { return false }
+    }
+    return true
+}
+
+in_date_order(invoices: &[Invoice]) -> bool {
+    for i in 1..len(invoices) {
+        if invoices[i].shipped_on < invoices[i - 1].shipped_on { return false }
+    }
+    return true
+}
+
+// The goods of the whole order, each line less its discount.
+order_value(order: &Order) -> money[EUR] {
+    mut value := money(0d, "EUR")
+    for l in &order.lines {
+        value = value + prorate(l.unit_price * l.quantity, 100d - l.discount_pct, 100d, Rounding.HalfUp)
+    }
+    return value
+}
+
+struct Key {
+    d: date,
+    idx: int
+}
+
+find_line(lines: &[OrderLine], number: int) -> int {
+    for i, l in lines {
+        if l.line == number { return i }
+    }
+    return -1
+}
+
+// The fields of the request are the parameters. `open_balance` is what the customer already owes.
+@entry
+invoice_shipments(order: Order, credit_limit: money[EUR], open_balance: money[EUR], shipments: [Shipment]) -> Result[Billing, string]
+    requires sign(credit_limit) >= 0
+    requires sign(open_balance) >= 0
+    requires lines_are_different(&order.lines)
+    requires shipments_are_different(&shipments)
+    requires shipments_fit_order(&shipments, &order)
+    ensures len(result.invoices) + len(result.held) == len(shipments)
+    ensures every_shipment_once(&shipments, &result)
+    ensures in_date_order(&result.invoices)
+    ensures all(&result.invoices, fn(i) { sign(i.goods) >= 0 && sign(i.freight) >= 0 && sign(i.prepayment_used) >= 0 && sign(i.to_pay) >= 0 })
+    ensures all(&result.invoices, fn(i) { i.to_pay == i.goods + i.freight - i.prepayment_used })
+    ensures sum(map(&result.invoices, fn(i) { i.goods }), money(0d, "EUR")) <= order_value(&order)
+    ensures sum(map(&result.invoices, fn(i) { i.freight }), money(0d, "EUR")) <= order.freight
+    ensures sign(result.prepayment_left) >= 0
+    ensures sum(map(&result.invoices, fn(i) { i.prepayment_used }), result.prepayment_left) == order.prepayment
+    ensures sum(map(&result.invoices, fn(i) { i.to_pay }), open_balance) == result.balance_after
+    ensures result.balance_after <= credit_limit || result.balance_after == open_balance
+{
+    n := len(order.lines)
+    mut shipped: [int] := []
+    mut cum: [int] := []
+    mut billed: [money[EUR]] := []
+    for i in 0..n {
+        shipped.push(0)
+        cum.push(0)
+        billed.push(money(0d, "EUR"))
+    }
+    for s in &shipments {
+        for sl in &s.lines {
+            idx := find_line(&order.lines, sl.line)
+            if idx < 0 { return Result.Err(error: "unknown line") }
+            shipped[idx] = shipped[idx] + sl.quantity
+        }
+    }
+    for i in 0..n {
+        if shipped[i] > order.lines[i].quantity {
+            return Result.Err(error: "over-delivery")
+        }
+    }
+
+    mut keys: [Key] := []
+    for i, s in &shipments {
+        keys.push(Key(d: s.shipped_on, idx: i))
+    }
+    sort_by(&mut keys, fn(a: Key, b: Key) -> bool { a.d < b.d || (a.d == b.d && a.idx < b.idx) })
+
+    mut invoices: [Invoice] := []
+    mut held: [string] := []
+    mut prepay_left: money[EUR] := order.prepayment
+    mut balance: money[EUR] := open_balance
+    mut first := true
+
+    for k in &keys {
+        t := &shipments[k.idx]
+        mut goods: money[EUR] := money(0d, "EUR")
+        mut pidx: [int] := []
+        mut pcum: [int] := []
+        mut pbill: [money[EUR]] := []
+        for sl in &t.lines {
+            idx := find_line(&order.lines, sl.line)
+            ol := &order.lines[idx]
+            nc := cum[idx] + sl.quantity
+            nb := prorate(ol.unit_price * nc, 100d - ol.discount_pct, 100d, Rounding.HalfUp)
+            goods = goods + nb - billed[idx]
+            pidx.push(idx)
+            pcum.push(nc)
+            pbill.push(nb)
+        }
+        mut freight: money[EUR] := money(0d, "EUR")
+        if first {
+            freight = order.freight
+        }
+        used := min(prepay_left, goods)
+        to_pay := goods + freight - used
+        if sign(to_pay) == 0 || balance + to_pay <= credit_limit {
+            for j in 0..len(pidx) {
+                cum[pidx[j]] = pcum[j]
+                billed[pidx[j]] = pbill[j]
+            }
+            first = false
+            prepay_left = prepay_left - used
+            balance = balance + to_pay
+            invoices.push(Invoice(shipment_number: t.shipment_number, shipped_on: t.shipped_on, goods: goods, freight: freight, prepayment_used: used, to_pay: to_pay))
+        } else {
+            held.push(t.shipment_number)
+        }
+    }
+
+    return Result.Ok(value: Billing(invoices: invoices, held: held, prepayment_left: prepay_left, balance_after: balance))
+}

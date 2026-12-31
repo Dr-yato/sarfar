@@ -1,0 +1,188 @@
+struct Change {
+    effective: date,          // the first day of the new terms
+    added: money[EUR],        // added to the price; negative when the scope is reduced
+    new_end: date             // the last day of the contract from now on
+    invariant effective <= new_end
+}
+
+struct Cancellation {
+    last_day: date,           // the last day of service
+    refund_pct: decimal       // percent of the price not earned that the customer gets back
+    invariant refund_pct >= 0d && refund_pct <= 100d
+}
+
+struct MonthLine {
+    month_end: date,          // the last day of the calendar month
+    revenue: money[EUR],      // earned by service in this month
+    cancellation_fee: money[EUR],
+    deferred: money[EUR]      // billed and neither recognised nor given back, at the end of the month
+}
+
+struct RevenueSchedule {
+    months: [MonthLine],
+    total_revenue: money[EUR],   // without cancellation fees
+    total_fees: money[EUR],
+    refund: money[EUR]
+}
+
+// The first change starts after the contract, and each later one after the one before.
+changes_rise(start: date, changes: &[Change]) -> bool {
+    mut last := start
+    for c in changes {
+        if c.effective <= last {
+            return false
+        }
+        last = c.effective
+    }
+    return true
+}
+
+// No change starts after the end that applies until then.
+changes_before_end(end: date, changes: &[Change]) -> bool {
+    mut current := end
+    for c in changes {
+        if c.effective > current {
+            return false
+        }
+        current = c.new_end
+    }
+    return true
+}
+
+// The last day of service lies between the start of the terms now in force and their end.
+cancelled_in_term(start: date, end: date, changes: &[Change], cancellation: &Option[Cancellation]) -> bool {
+    mut from := start
+    mut to := end
+    for c in changes {
+        from = c.effective
+        to = c.new_end
+    }
+    match cancellation {
+        Some(value) { return value.last_day >= from && value.last_day <= to }
+        None { return true }
+    }
+}
+
+// Every calendar month once and in order, from the month of `start`.
+month_after_month(start: date, months: &[MonthLine]) -> bool {
+    for i, m in months {
+        if m.month_end != end_of_month(add_months(start_of_month(start), i, MonthEnd.Clamp)) {
+            return false
+        }
+    }
+    return true
+}
+
+// The fields of the request are the parameters. `cancellation` is null, or left out, for a contract that runs to its end.
+@entry
+recognise_revenue(contract_number: string, start: date, end: date, price: money[EUR], changes: [Change], cancellation: Option[Cancellation]) -> Result[RevenueSchedule, string]
+    requires start <= end
+    requires sign(price) > 0
+    requires changes_rise(start, &changes)
+    requires changes_before_end(end, &changes)
+    requires cancelled_in_term(start, end, &changes, &cancellation)
+    ensures len(result.months) >= 1
+    ensures month_after_month(start, &result.months)
+    ensures all(&result.months, fn(m) { sign(m.revenue) >= 0 && sign(m.cancellation_fee) >= 0 && sign(m.deferred) >= 0 })
+    ensures sign(result.refund) >= 0
+    ensures result.total_revenue == sum(map(&result.months, fn(m) { m.revenue }))
+    ensures result.total_fees == sum(map(&result.months, fn(m) { m.cancellation_fee }))
+    ensures cancellation.is_some() || sign(result.total_fees) == 0 && sign(result.refund) == 0
+    ensures result.total_revenue + result.total_fees + result.refund == sum(map(&changes, fn(c) { c.added }), price)
+    ensures sign(result.months[len(result.months) - 1].deferred) == 0
+{
+    // Terms in force, one segment per stretch of terms. Each segment earns its base
+    // evenly over its own days, starting afresh; earned_before is what was earned
+    // before the segment began and stays as posted.
+    mut segs: [Seg] := []
+    mut cur_first: date := start
+    mut cur_until: date := end
+    mut cur_days: int := days_between(start, end) + 1
+    mut cur_before: money[EUR] := money(0d, "EUR")
+    mut cur_base: money[EUR] := price
+    mut billed: money[EUR] := price
+
+    for c in &changes {
+        prev_end := add_days(c.effective, -1)
+        earned_prev: money[EUR] := cur_before + prorate(cur_base, days_between(cur_first, prev_end) + 1, cur_days, Rounding.HalfUp)
+        rest: money[EUR] := billed - earned_prev
+        if sign(rest + c.added) < 0 {
+            return Result.Err(error: "a change takes away more than is not yet earned")
+        }
+        push(&mut segs, Seg(first_day: cur_first, until_day: prev_end, days: cur_days, earned_before: cur_before, base_amount: cur_base))
+        cur_first = c.effective
+        cur_until = c.new_end
+        cur_days = days_between(c.effective, c.new_end) + 1
+        cur_before = earned_prev
+        cur_base = rest + c.added
+        billed = billed + c.added
+    }
+    push(&mut segs, Seg(first_day: cur_first, until_day: cur_until, days: cur_days, earned_before: cur_before, base_amount: cur_base))
+
+    // Last day of service, cancellation refund and fee.
+    mut svc_end: date := cur_until
+    mut fee_total: money[EUR] := money(0d, "EUR")
+    mut refund_total: money[EUR] := money(0d, "EUR")
+    match clone(cancellation) {
+        Some(cn) {
+            svc_end = cn.last_day
+            not_earned: money[EUR] := billed - earned_upto(&segs, cn.last_day)
+            refund_total = prorate(not_earned, cn.refund_pct, 100d, Rounding.HalfUp)
+            fee_total = not_earned - refund_total
+        }
+        None { }
+    }
+
+    // One line per calendar month up to the month of the last day of service.
+    mut lines: [MonthLine] := []
+    mut prev_cum: money[EUR] := money(0d, "EUR")
+    mut i := 0
+    while true {
+        month_end_day := end_of_month(add_months(start_of_month(start), i, MonthEnd.Clamp))
+        upto := if month_end_day < svc_end { month_end_day } else { svc_end }
+        cum: money[EUR] := earned_upto(&segs, upto)
+        mut billed_now: money[EUR] := price
+        for c in &changes {
+            if c.effective <= month_end_day {
+                billed_now = billed_now + c.added
+            }
+        }
+        is_final := month_end_day >= svc_end
+        fee_here: money[EUR] := if is_final { fee_total } else { money(0d, "EUR") }
+        refund_here: money[EUR] := if is_final { refund_total } else { money(0d, "EUR") }
+        deferred: money[EUR] := billed_now - cum - fee_here - refund_here
+        push(&mut lines, MonthLine(month_end: month_end_day, revenue: cum - prev_cum, cancellation_fee: fee_here, deferred: deferred))
+        prev_cum = cum
+        if is_final {
+            break
+        }
+        i = i + 1
+    }
+
+    return Result.Ok(value: RevenueSchedule(months: lines, total_revenue: prev_cum, total_fees: fee_total, refund: refund_total))
+}
+
+// Terms in force: the days from first_day to until_day earn earned_before plus base_amount
+// spread evenly over `days` days, rounded once.
+struct Seg {
+    first_day: date,
+    until_day: date,
+    days: int,
+    earned_before: money[EUR],
+    base_amount: money[EUR]
+}
+
+// Cumulative earned amount up to and including day d.
+earned_upto(segs: &[Seg], d: date) -> money[EUR] {
+    mut acc: money[EUR] := money(0d, "EUR")
+    for s in segs {
+        if d < s.first_day {
+            return acc
+        }
+        if d <= s.until_day {
+            return s.earned_before + prorate(s.base_amount, days_between(s.first_day, d) + 1, s.days, Rounding.HalfUp)
+        }
+        acc = s.earned_before + s.base_amount
+    }
+    return acc
+}
