@@ -104,7 +104,7 @@ No SARFAR program returned a different result for a wrong document; Python progr
 
 ## An example
 
-[`examples/payment_split.sfr`](examples/payment_split.sfr): an invoice with VAT, paid in three instalments. The rule under `instalments` was written by a person.
+[`examples/payment_split.sfr`](examples/payment_split.sfr): an invoice with VAT, paid in three instalments. The rule under `instalments` was written by a person. The same example for readers who do not program: [The missing cent](docs/demo.md).
 
 ```sfr
 gross(net: money[EUR], vat: decimal) -> money[EUR] {
@@ -254,6 +254,7 @@ bash scripts/ci.sh readme       # one step: re-run the transcripts against targe
 
 | Document | Contents |
 | --- | --- |
+| [docs/demo.md](docs/demo.md) | A two-minute demo without programming: an AI's mistake, and the rule that stops it |
 | [docs/tour.md](docs/tour.md) | The language tour: every feature with a program and its real output |
 | [docs/status.md](docs/status.md) | What is implemented, what is planned, and the per-version verification transcripts |
 | [docs/architecture.md](docs/architecture.md) | Project structure and the compiler pipeline |

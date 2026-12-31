@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
@@ -18,8 +19,15 @@ fn sarfar() -> Command {
     command
 }
 
+/// A directory of its own for each call: tests run side by side, and more
+/// than one asks `whole_sandbox`.
 fn temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sarfar-boxtest-{label}-{}", std::process::id()));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "sarfar-boxtest-{label}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     sarfarc::paths::canonicalize(&dir).unwrap()
@@ -43,6 +51,7 @@ fn whole_sandbox() -> bool {
         &dir,
         &["run", "--sandbox=required", "--allow-read=.", "a.sfr"],
     );
+    fs::remove_dir_all(&dir).unwrap();
     if !ran.status.success() {
         eprintln!("not run: {}", text(&ran.stderr));
     }
