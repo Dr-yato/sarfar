@@ -281,6 +281,101 @@ fn a_number_that_a_float_damaged_is_refused_and_not_taken_for_money() {
     );
 }
 
+/// 2^53 + 1 is sent as 2^53 by a program that keeps numbers as floats: from
+/// there on, a whole number may be another one than was meant.
+#[test]
+fn a_whole_number_that_a_float_may_have_changed_is_refused() {
+    assert_eq!(9007199254740993_i64 as f64 as i64, 9007199254740992);
+    let src = "struct Order {\n    id: int,\n    parts: [int]\n}\n\n@entry\nf(id: int) -> int {\n    return id\n}\n\n@entry\ng(order: Option[Order], by_name: Option[Map[string, int]]) -> string {\n    return \"read\"\n}\n\n@entry\nlarge() -> int {\n    return 9007199254740993\n}\n\n@entry\ndocument(text: string) -> Result[int, string] {\n    return from_json(text)\n}\n";
+    for safe in ["9007199254740991", "-9007199254740991", "0", "-0"] {
+        let back = if safe == "-0" { "0" } else { safe };
+        returns(src, "f", &format!("{{\"id\": {safe}}}"), back);
+    }
+    for unsafe_one in [
+        "9007199254740992",
+        "-9007199254740992",
+        "9007199254740993",
+        "9223372036854775807",
+        "-9223372036854775808",
+    ] {
+        let arguments = format!("{{\"id\": {unsafe_one}}}");
+        let d = refused(src, "f", &arguments, "SFR-E0122");
+        let says = format!("$.id: expected an int from -9007199254740991 to 9007199254740991, found the number {unsafe_one}: a JSON number may have lost digits");
+        assert!(d.message.contains(&says), "{}", d.message);
+        let fix = d.suggested_fix.unwrap();
+        assert!(
+            fix.contains("declare a `string`") && fix.contains("`--numbers`"),
+            "{fix}"
+        );
+        // A host that keeps every digit says so.
+        assert_eq!(
+            call_numbers(src, "f", &arguments).result.as_deref(),
+            Some(unsafe_one)
+        );
+    }
+    // At any depth.
+    for (arguments, path) in [
+        (
+            r#"{"order": {"id": 9007199254740993, "parts": []}}"#,
+            "$.order.id",
+        ),
+        (
+            r#"{"order": {"id": 1, "parts": [1, 9007199254740993]}}"#,
+            "$.order.parts[1]",
+        ),
+        (r#"{"by_name": {"a": 9007199254740993}}"#, "$.by_name"),
+    ] {
+        let d = refused(src, "g", arguments, "SFR-E0122");
+        assert!(d.message.contains(path), "{}", d.message);
+        assert!(d.message.contains("expected an int from"), "{}", d.message);
+    }
+    // What is no number of 64 bits is refused as before, in both.
+    let past = r#"{"id": 9223372036854775808}"#;
+    let d = refused(src, "f", past, "SFR-E0122");
+    assert!(
+        d.message.contains("outside the 64-bit range"),
+        "{}",
+        d.message
+    );
+    assert_eq!(call_numbers(src, "f", past).status, CallStatus::Refused);
+    // A result, and a document that the program reads itself, are as before.
+    returns(src, "large", "{}", "9007199254740993");
+    let report = call(src, "document", r#"{"text": "9007199254740993"}"#);
+    assert_eq!(report.status, CallStatus::Returned, "{report:?}");
+    // A secret, and what stands beside one, do not show what it was: the
+    // range is told, and not the number.
+    let src = "@entry\nf(id: Option[secret[int]], open: Option[int]) -> int {\n    return 1\n}\n";
+    for arguments in [
+        r#"{"id": 9007199254777777}"#,
+        r#"{"open": 9007199254777777}"#,
+    ] {
+        let shown = format!("{:?}", refused(src, "f", arguments, "SFR-E0122"));
+        assert!(!shown.contains("77777"), "{shown}");
+    }
+}
+
+#[test]
+fn a_schema_gives_an_int_of_the_arguments_the_range_that_is_taken() {
+    let src = "@entry\nf(x: int) -> int {\n    return x\n}\n";
+    let options = RunOptions::default();
+    let ranges = |numbers| {
+        let entry = &load_service("test.sfr", src, &options, numbers)
+            .unwrap()
+            .entries[0];
+        let entry = serde_json::to_value(entry).unwrap();
+        let of =
+            |schema: &serde_json::Value| (schema["minimum"].as_i64(), schema["maximum"].as_i64());
+        (
+            of(&entry["parameters"][0]["schema"]),
+            of(&entry["result"]["schema"]),
+        )
+    };
+    let safe = (Some(-9007199254740991), Some(9007199254740991));
+    let whole = (Some(i64::MIN), Some(i64::MAX));
+    assert_eq!(ranges(false), (safe, whole));
+    assert_eq!(ranges(true), (whole, whole));
+}
+
 #[test]
 fn a_refused_number_that_is_a_secret_is_not_shown() {
     let src = "struct Pay {\n    who: string,\n    salary: secret[money[EUR]]\n}\n\n@entry\nf(p: Option[Pay], r: Option[secret[decimal]], open: Option[decimal]) -> int {\n    return 1\n}\n";

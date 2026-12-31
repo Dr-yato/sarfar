@@ -316,6 +316,8 @@ Structured concurrency, and permissions such as `@allow(read: "data/")` enforced
 
 **Next release (after v0.91.1), breaking:** a decimal in the arguments of a call is a string. A `string` always refused a JSON number, but a `decimal` and the amount of a `money` took one, and round 4 of the accounting benchmark left open whether a host can demand the declared form. SARFAR reads every digit of a number, and a sender that kept it as a binary float has already changed it: `90071992547409.93` arrived as `90071992547409.94` and was accepted as euros. Now, where a host hands data to an `@entry` function (`sarfar call`, `sarfar serve` over HTTP and as tools, `sarfar_call`) a number there is `SFR-E0122` before anything runs, and `--numbers`, which until now only made results write numbers, says that the host speaks JSON numbers in both directions. No new flag, built-in, or id. The published schemas say what is taken and written. It breaks hosts that send numbers without `--numbers`. What it leaves: `from_json` called by a program reads both, as before, and an `int` above 2^53 is still a number (`calling.md`, "A decimal is a string, not a number"). Decided by the owner on 2026-12-31; what a host has to change is in the release notes, `CHANGELOG.md`.
 
+**Proposed, not decided:** an `int` past 2^53 - 1 from zero is refused in the arguments of a call for the same reason, unless the host says `--numbers`: a sender's float turns `9007199254740993` into `9007199254740992`, another customer's number. No new flag, built-in, or id. Results and `from_json` stay as they are.
+
 ### 12. Benchmarking
 
 A reproducible suite against optimized Rust. Publish a result only after the suite has actually run.

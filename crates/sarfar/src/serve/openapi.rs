@@ -62,10 +62,14 @@ pub fn code(text: &str) -> String {
 /// The OpenAPI 3.1 description of a server. Its schemas are those of
 /// `sarfar_entries`, each definition (`$defs`) moved to
 /// `components/schemas`, where the references of an OpenAPI document are
-/// looked up. With `numbers` a type is not the same in the arguments and in
-/// a result: decimals may be strings in the one and never are in the other.
-pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool, numbers: bool) -> Value {
-    let mut schemas = Schemas::default();
+/// looked up. A type with an `int` is not the same in the arguments and in a
+/// result, nor is one with a decimal under `--numbers`: such a type has two
+/// definitions, if it is used in both.
+pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool) -> Value {
+    let mut schemas = Schemas {
+        two_forms: two_forms(entries),
+        ..Schemas::default()
+    };
     let mut paths = Map::new();
     let answer = |what: &str, schema: Value| json!({"description": what, "content": {"application/json": {"schema": schema}}});
     let refused = |what: &str| {
@@ -88,7 +92,7 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool, numbers:
         }
         let result = match &entry.result {
             Some(result) => {
-                schemas.apart = numbers;
+                schemas.apart = true;
                 schemas.add(&result.schema)
             }
             None => json!({"type": "null"}),
@@ -209,6 +213,61 @@ pub fn openapi(entries: &[EntryInfo], snapshot: &Snapshot, token: bool, numbers:
     })
 }
 
+/// The types with one definition in arguments and another in results, or
+/// with a reference to such a type.
+fn two_forms(entries: &[EntryInfo]) -> Vec<String> {
+    let definitions = |schema: &sarfarc::entry::Json| -> Map<String, Value> {
+        let mut schema = serde_json::to_value(schema).unwrap_or_default();
+        match schema.get_mut("$defs").map(Value::take) {
+            Some(Value::Object(found)) => found,
+            _ => Map::new(),
+        }
+    };
+    let mut taken = Map::new();
+    let mut written = Map::new();
+    for entry in entries {
+        for parameter in &entry.parameters {
+            taken.extend(definitions(&parameter.schema));
+        }
+        if let Some(result) = &entry.result {
+            written.extend(definitions(&result.schema));
+        }
+    }
+    let (mut two, mut same): (Vec<_>, Vec<_>) = taken
+        .into_iter()
+        .filter(|(ty, _)| written.contains_key(ty))
+        .partition(|(ty, taken)| written[ty] != *taken);
+    loop {
+        let names: Vec<&str> = two.iter().map(|(ty, _)| ty.as_str()).collect();
+        let (more, rest): (Vec<_>, Vec<_>) = same
+            .into_iter()
+            .partition(|(_, definition)| names.iter().any(|ty| refers(definition, ty)));
+        same = rest;
+        if more.is_empty() {
+            return two.into_iter().map(|(ty, _)| ty).collect();
+        }
+        two.extend(more);
+    }
+}
+
+/// The type that a reference into `$defs` names.
+fn referred(to: &str) -> Option<String> {
+    // The escapes of a JSON pointer, in this order.
+    to.strip_prefix("#/$defs/")
+        .map(|ty| ty.replace("~1", "/").replace("~0", "~"))
+}
+
+fn refers(value: &Value, ty: &str) -> bool {
+    match value {
+        Value::Object(members) => members.iter().any(|(key, value)| {
+            (key == "$ref" && value.as_str().and_then(referred).as_deref() == Some(ty))
+                || refers(value, ty)
+        }),
+        Value::Array(items) => items.iter().any(|item| refers(item, ty)),
+        _ => false,
+    }
+}
+
 /// The definitions of an OpenAPI document, by a name such a document
 /// allows.
 #[derive(Default)]
@@ -216,8 +275,11 @@ struct Schemas {
     found: Map<String, Value>,
     /// Each type as the program writes it, with its name here.
     names: Vec<(String, String)>,
-    /// What is added now is a result whose types have definitions of their
-    /// own, `Invoice_result` beside `Invoice`.
+    /// The types that are used in arguments and in results and are not the
+    /// same there.
+    two_forms: Vec<String>,
+    /// What is added now is a result, where those types have definitions of
+    /// their own, `Invoice_result` beside `Invoice`.
     apart: bool,
 }
 
@@ -227,7 +289,7 @@ impl Schemas {
     /// where two types would get the same.
     fn name(&mut self, ty: &str) -> String {
         // `T result` is the name of no type.
-        let ty = &if self.apart {
+        let ty = &if self.apart && self.two_forms.iter().any(|known| known == ty) {
             format!("{ty} result")
         } else {
             ty.to_string()
@@ -275,9 +337,8 @@ impl Schemas {
         match value {
             Value::Object(members) => {
                 for (key, value) in members {
-                    let ty = match value.as_str().and_then(|to| to.strip_prefix("#/$defs/")) {
-                        // The escapes of a JSON pointer, in this order.
-                        Some(ty) if key == "$ref" => ty.replace("~1", "/").replace("~0", "~"),
+                    let ty = match value.as_str().and_then(referred) {
+                        Some(ty) if key == "$ref" => ty,
                         _ => {
                             self.point(value);
                             continue;
