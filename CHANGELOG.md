@@ -4,6 +4,20 @@ What a release changes for people who already use SARFAR. Breaking changes come 
 
 ## Next release (after v0.91.1)
 
+### Breaking: a whole number past 2^53 is refused as an argument
+
+**Who is affected.** Hosts that send an `int` below -9007199254740991 or above 9007199254740991 to an `@entry` function, mostly long identifiers.
+
+**What happens.** The call is refused with `SFR-E0122`, as for amounts below.
+
+**Why.** A binary float does not hold every whole number that large: `9007199254740993` arrives as `9007199254740992`, which is another customer's number and looks like any other.
+
+**What to do.** Declare the identifier as a `string` and send its digits as one, or allow numbers with `--numbers` if the sender keeps every digit.
+
+**Also:** the schemas of arguments have the smaller range. In the OpenAPI description a type with an `int` that is used in arguments and in results has two definitions, `Invoice` and `Invoice_result`, so generated clients get a second type.
+
+**Not affected:** results, `from_json` inside a program, and databases.
+
 ### Breaking: an amount sent as a plain JSON number is refused
 
 **Who is affected.** Every program that calls an `@entry` function, through `sarfar call`, `sarfar serve` (HTTP and an agent's tools) or the `sarfar_call` tool of `sarfar mcp`, and sends a `decimal` or the amount of a `money` as a JSON number. Whole numbers such as `"amount": 5` are included.

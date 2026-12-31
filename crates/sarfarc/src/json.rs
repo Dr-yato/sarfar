@@ -47,10 +47,13 @@ pub struct Codec {
     /// How many default values of struct fields the shapes name
     /// ([`Field::default`]). The call is given them in that order.
     pub defaults: usize,
-    /// Whether a `decimal` and the amount of a `money` may be read from a
-    /// JSON number as well as from a string. A program's own `from_json`
-    /// takes both; the arguments of a call are strings unless the host says
-    /// that it speaks JSON numbers (`--numbers`).
+    /// Whether a JSON number is trusted to have every digit it was meant to
+    /// have. If so, a `decimal` and the amount of a `money` may be read from
+    /// one as well as from a string, and an `int` may be any of 64 bits, as
+    /// in a program's own `from_json`. The arguments of a call are not
+    /// trusted so, unless the host says that it speaks JSON numbers
+    /// (`--numbers`): decimals are strings, and an `int` is at most
+    /// 2^53 - 1 from zero.
     pub numbers: bool,
 }
 
@@ -201,6 +204,11 @@ pub enum EncodeError {
 
 /// What a decimal is where only a string is taken, for a message.
 pub(crate) const DECIMAL_STRING: &str = "a decimal as a string, such as \"19.99\"";
+
+/// The largest whole number of which a binary float also holds both
+/// neighbours, 2^53 - 1 (RFC 8259, section 6; JavaScript's
+/// `Number.MAX_SAFE_INTEGER`). 2^53 itself is what 2^53 + 1 becomes in one.
+pub(crate) const SAFE_INT: i64 = (1 << 53) - 1;
 
 /// Why a number is refused there: the end of the message, before its place.
 pub(crate) const NUMBER_REFUSED: &str =
@@ -647,9 +655,14 @@ impl<'a> Parser<'a> {
                     Ok(tree) => Ok(Tree::Secret(Box::new(tree))),
                     Err(_) => {
                         self.path.truncate(depth);
+                        let wanted = match self.codec.shapes[*inner] {
+                            Shape::Int if !self.codec.numbers => {
+                                format!("an int from -{SAFE_INT} to {SAFE_INT}")
+                            }
+                            _ => self.wanted(*inner),
+                        };
                         let what = format!(
-                            "expected {}, found <secret>: this value is read as a secret, and nothing of it is shown",
-                            self.wanted(*inner)
+                            "expected {wanted}, found <secret>: this value is read as a secret, and nothing of it is shown"
                         );
                         Err(Fail { at, what })
                     }
@@ -669,6 +682,17 @@ impl<'a> Parser<'a> {
                     );
                 }
                 match num.raw.parse::<i64>() {
+                    Ok(n) if !self.codec.numbers && !(-SAFE_INT..=SAFE_INT).contains(&n) => {
+                        let found = if self.quiet {
+                            "a larger number".to_string()
+                        } else {
+                            format!("the number {}", piece(num.raw))
+                        };
+                        self.fail(
+                            num.at,
+                            format!("expected an int from -{SAFE_INT} to {SAFE_INT}, found {found}: {NUMBER_REFUSED}"),
+                        )
+                    }
                     Ok(n) => Ok(Tree::Int(n)),
                     Err(_) => self.fail(
                         num.at,

@@ -224,12 +224,7 @@ pub fn work_load() -> i32 {
             snapshot: None,
         },
         Ok(service) => {
-            let openapi = openapi(
-                &service.entries,
-                &service.snapshot,
-                terms.token.is_some(),
-                terms.numbers,
-            );
+            let openapi = openapi(&service.entries, &service.snapshot, terms.token.is_some());
             Loaded {
                 names: service.entries.iter().map(|e| e.name.clone()).collect(),
                 openapi: format!("{openapi:#}\n"),
